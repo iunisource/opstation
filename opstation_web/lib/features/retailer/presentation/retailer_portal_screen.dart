@@ -10,6 +10,7 @@ import '../../../core/widgets/map_tiles.dart';
 import 'package:latlong2/latlong.dart';
 import '../../auth/retailer_auth_controller.dart';
 import '../../erp/services/voucher_pdf.dart';
+import '../../../core/notifications/push_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/format/money.dart';
 import 'retailer_web_order_flow.dart';
@@ -40,6 +41,11 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
   // once on open; the Ledger tab is appended only when true.
   bool _ledgerEnabled = false;
   String? _orgName; // supplier org this shop buys from
+  // Browser push (order decisions, supplier updates, complaint replies).
+  bool _pushChecked = false;
+  bool _pushOn = false;
+  bool _pushBusy = false;
+  bool _pushDismissed = false;
 
   static const _baseTabs = [
     (icon: Icons.home_outlined, label: 'Home'),
@@ -63,7 +69,94 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybePromptPassword());
     _loadLedgerFlag();
     _loadOrgName();
+    try {
+      _pushDismissed = html.window.localStorage['retailer_push_dismissed'] == '1';
+    } catch (_) {}
+    _loadPush();
   }
+
+  Future<void> _loadPush() async {
+    bool on = false;
+    try {
+      on = await PushService.isEnabled()
+          .timeout(const Duration(seconds: 4), onTimeout: () => false);
+    } catch (_) {}
+    if (mounted) setState(() { _pushOn = on; _pushChecked = true; });
+  }
+
+  Future<void> _togglePush() async {
+    if (_pushBusy) return;
+    final r = ref.read(currentRetailerProvider);
+    setState(() => _pushBusy = true);
+    String msg;
+    try {
+      if (_pushOn) {
+        await PushService.disable().timeout(const Duration(seconds: 15), onTimeout: () {});
+        msg = 'Notifications turned off on this device.';
+      } else {
+        final err = await PushService
+            .enable(orgId: r?.orgId ?? '', userId: r?.userId ?? '')
+            .timeout(const Duration(seconds: 15), onTimeout: () => 'Timed out — try again.');
+        msg = err ?? 'Notifications turned on. You will get order and update alerts here.';
+      }
+    } catch (_) {
+      msg = 'Could not change notifications. Please try again.';
+    }
+    await _loadPush();
+    if (mounted) {
+      setState(() => _pushBusy = false);
+      _snack(context, msg);
+    }
+  }
+
+  void _dismissPushBanner() {
+    try { html.window.localStorage['retailer_push_dismissed'] = '1'; } catch (_) {}
+    setState(() => _pushDismissed = true);
+  }
+
+  List<PopupMenuEntry<String>> _accountItems() => [
+        const PopupMenuItem(value: 'profile', child: Text('Profile')),
+        const PopupMenuItem(value: 'password', child: Text('Change password')),
+        const PopupMenuItem(value: 'pay', child: Text('Payment details')),
+        if (PushService.isSupported)
+          PopupMenuItem(
+              value: 'push',
+              child: Text(_pushOn ? 'Turn off notifications' : 'Turn on notifications')),
+        const PopupMenuItem(value: 'signout', child: Text('Sign out')),
+      ];
+
+  Widget _pushBanner() {
+    if (!_pushChecked || _pushOn || _pushDismissed || !PushService.isSupported) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFEEF4FF),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(children: [
+        const Icon(Icons.notifications_active_outlined, size: 18, color: Color(0xFF1E3A8A)),
+        const SizedBox(width: 10),
+        const Expanded(
+          child: Text('Get an alert when your order is accepted or your supplier posts an update.',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF1E3A8A))),
+        ),
+        const SizedBox(width: 8),
+        _pushBusy
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : TextButton(onPressed: _togglePush, child: const Text('Turn on')),
+        IconButton(
+          tooltip: 'Not now',
+          icon: const Icon(Icons.close, size: 18),
+          onPressed: _dismissPushBanner,
+        ),
+      ]),
+    );
+  }
+
+  Widget _contentWithBanner() => Column(children: [
+        _pushBanner(),
+        Expanded(child: _content()),
+      ]);
 
   Future<void> _loadOrgName() async {
     try {
@@ -209,6 +302,7 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
     if (v == 'profile') _showProfile();
     if (v == 'password') _showChangePassword();
     if (v == 'pay') _showPayDetails(context);
+    if (v == 'push') _togglePush();
     if (v == 'signout') {
       ref.read(retailerAuthControllerProvider.notifier).signOut();
     }
@@ -319,13 +413,7 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
               PopupMenuButton<String>(
                 tooltip: 'Settings',
                 onSelected: _onAccountMenu,
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'profile', child: Text('Profile')),
-                  PopupMenuItem(
-                      value: 'password', child: Text('Change password')),
-                  PopupMenuItem(value: 'pay', child: Text('Payment details')),
-                  PopupMenuItem(value: 'signout', child: Text('Sign out')),
-                ],
+                itemBuilder: (_) => _accountItems(),
                 child: Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -388,14 +476,7 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
                   PopupMenuButton<String>(
                     tooltip: 'Account',
                     onSelected: _onAccountMenu,
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'profile', child: Text('Profile')),
-                      PopupMenuItem(
-                          value: 'password', child: Text('Change password')),
-                      PopupMenuItem(
-                          value: 'pay', child: Text('Payment details')),
-                      PopupMenuItem(value: 'signout', child: Text('Sign out')),
-                    ],
+                    itemBuilder: (_) => _accountItems(),
                     child: CircleAvatar(
                       radius: 20,
                       backgroundColor: AppTheme.primary.withOpacity(0.10),
@@ -407,7 +488,7 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
                   ),
                 ]),
               ),
-              Expanded(child: _content()),
+              Expanded(child: _contentWithBanner()),
             ]),
           ),
         ),
@@ -472,14 +553,7 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.account_circle_outlined),
                   onSelected: _onAccountMenu,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'profile', child: Text('Profile')),
-                    PopupMenuItem(
-                        value: 'password', child: Text('Change password')),
-                    PopupMenuItem(
-                        value: 'pay', child: Text('Payment details')),
-                    PopupMenuItem(value: 'signout', child: Text('Sign out')),
-                  ],
+                  itemBuilder: (_) => _accountItems(),
                 ),
               ]),
             ),
@@ -503,7 +577,7 @@ class _RetailerPortalScreenState extends ConsumerState<RetailerPortalScreen> {
               ),
             ),
             const Divider(height: 1),
-            Expanded(child: _content()),
+            Expanded(child: _contentWithBanner()),
           ],
         ),
       ),
