@@ -460,10 +460,12 @@ class _DeliveryWizardScreenState
       try {
         final t = await client
             .from('delivery_stops')
-            .select('do_id, deliveries(status)')
+            .select('do_id, status, deliveries(status)')
             .not('do_id', 'is', null);
         for (final s in t as List) {
-          if ((s['deliveries']?['status']) != 'cancelled') {
+          // Cancelled deliveries and failed stops release their DO.
+          if ((s['deliveries']?['status']) != 'cancelled' &&
+              s['status'] != 'failed') {
             final id = s['do_id'] as String?;
             if (id != null) taken.add(id);
           }
