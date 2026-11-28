@@ -1027,42 +1027,9 @@ class _OrdersTabState extends ConsumerState<_OrdersTab> {
       final res = await Supabase.instance.client.rpc('retailer_invoice_detail',
           params: {'p_invoice_id': inv['id']});
       final m = Map<String, dynamic>.from(res as Map);
-      final header = Map<String, dynamic>.from(m['invoice'] as Map);
-      final lines = (m['lines'] as List?) ?? [];
-      final orgName = m['org_name'] as String? ?? 'Opstation';
-
-      final vlines = lines.map((e) {
-        final l = Map<String, dynamic>.from(e as Map);
-        return VoucherLine(
-          product: l['product'] as String? ?? '-',
-          sku: l['sku'] as String?,
-          uom: l['uom'] as String?,
-          qty: (l['qty'] as num?)?.toDouble() ?? 0,
-          unitPrice: (l['unit_price'] as num?)?.toDouble(),
-          discountPct: (l['discount'] as num?)?.toDouble(),
-          lineTotal: (l['line_total'] as num?)?.toDouble(),
-        );
-      }).toList();
-
-      final dateStr = header['voucher_date'] != null
-          ? DateFormat('d MMM yyyy')
-              .format(DateTime.parse('${header['voucher_date']}'))
-          : null;
-
-      await VoucherPdf.printVoucher(
-      watermark: VoucherPdf.voidMark(header),
-        voucherNumber: header['voucher_number'] as String? ?? '-',
-        voucherTypeLabel: 'Sales Invoice',
-        orgName: orgName,
-        date: dateStr,
-        customerOrSupplier: ref.read(currentRetailerProvider)?.name,
-        lines: vlines,
-        subtotal: (header['subtotal'] as num?)?.toDouble(),
-        discountTotal: (header['discount_total'] as num?)?.toDouble(),
-        grandTotal: (header['grand_total'] as num?)?.toDouble(),
-        preparedBy: header['prepared_by'] as String?,
-        createdAt: _stampLabel(header['created_at']),
-      );
+      await _printPortalVoucher(m,
+          isReturn: false,
+          retailerName: ref.read(currentRetailerProvider)?.name);
     } catch (e) {
       if (mounted) _snack(context, 'Could not open invoice');
     } finally {
@@ -1489,40 +1456,10 @@ class _LedgerTabState extends ConsumerState<_LedgerTab> {
         params: isReturn ? {'p_return_id': id} : {'p_invoice_id': id},
       );
       final m = Map<String, dynamic>.from(res as Map);
-      final header = Map<String, dynamic>.from(m['invoice'] as Map);
-      final lines = (m['lines'] as List?) ?? [];
-      final orgName = m['org_name'] as String? ?? 'Opstation';
-      final vlines = lines.map((x) {
-        final l = Map<String, dynamic>.from(x as Map);
-        return VoucherLine(
-          product: l['product'] as String? ?? '-',
-          sku: l['sku'] as String?,
-          uom: l['uom'] as String?,
-          qty: (l['qty'] as num?)?.toDouble() ?? 0,
-          unitPrice: (l['unit_price'] as num?)?.toDouble(),
-          discountPct: (l['discount'] as num?)?.toDouble(),
-          lineTotal: (l['line_total'] as num?)?.toDouble(),
-        );
-      }).toList();
-      final dateStr = header['voucher_date'] != null
-          ? DateFormat('d MMM yyyy')
-              .format(DateTime.parse('${header['voucher_date']}'))
-          : null;
-      await VoucherPdf.printVoucher(
-      watermark: VoucherPdf.voidMark(header),
-        voucherNumber: header['voucher_number'] as String? ??
-            (e['voucher']?.toString() ?? '-'),
-        voucherTypeLabel: isReturn ? 'Sales Return' : 'Sales Invoice',
-        orgName: orgName,
-        date: dateStr,
-        customerOrSupplier: ref.read(currentRetailerProvider)?.name,
-        lines: vlines,
-        subtotal: (header['subtotal'] as num?)?.toDouble(),
-        discountTotal: (header['discount_total'] as num?)?.toDouble(),
-        grandTotal: (header['grand_total'] as num?)?.toDouble(),
-        preparedBy: header['prepared_by'] as String?,
-        createdAt: _stampLabel(header['created_at']),
-      );
+      await _printPortalVoucher(m,
+          isReturn: isReturn,
+          retailerName: ref.read(currentRetailerProvider)?.name,
+          fallbackNumber: e['voucher']?.toString());
     } catch (_) {
       if (mounted) _snack(context, 'Could not open the document');
     } finally {
@@ -2556,6 +2493,90 @@ class _ComplaintCardWebState extends State<_ComplaintCardWeb> {
       ]),
     );
   }
+}
+
+
+/// Prints a Sales Invoice / Sales Return Invoice from the retailer_*_detail
+/// payload with the SAME fields the staff screens print (branch, customer
+/// details, salesperson, remarks, free-of-cost lines, SO/DO/SRN refs, approval
+/// block and footer note), so the retailer's PDF matches the one on the web.
+Future<void> _printPortalVoucher(
+  Map<String, dynamic> m, {
+  required bool isReturn,
+  required String? retailerName,
+  String? fallbackNumber,
+}) async {
+  final header = Map<String, dynamic>.from(m['invoice'] as Map);
+  final x = Map<String, dynamic>.from((m['extra'] as Map?) ?? const {});
+  final cust = Map<String, dynamic>.from((x['customer'] as Map?) ?? const {});
+  final orgName = m['org_name'] as String? ?? 'Opstation';
+  String? t(dynamic v) {
+    final s = (v ?? '').toString().trim();
+    return s.isEmpty ? null : s;
+  }
+
+  final paid = <VoucherLine>[];
+  final foc = <VoucherLine>[];
+  for (final e in (m['lines'] as List?) ?? const []) {
+    final l = Map<String, dynamic>.from(e as Map);
+    if (l['is_foc'] == true) {
+      foc.add(VoucherLine(
+        product: l['product'] as String? ?? '-',
+        sku: l['sku'] as String?,
+        uom: l['uom'] as String?,
+        qty: (l['qty'] as num?)?.toDouble() ?? 0,
+      ));
+    } else {
+      paid.add(VoucherLine(
+        product: l['product'] as String? ?? '-',
+        sku: l['sku'] as String?,
+        uom: l['uom'] as String?,
+        qty: (l['qty'] as num?)?.toDouble() ?? 0,
+        unitPrice: (l['unit_price'] as num?)?.toDouble(),
+        discountPct: (l['discount'] as num?)?.toDouble(),
+        lineTotal: (l['line_total'] as num?)?.toDouble(),
+      ));
+    }
+  }
+
+  final dateStr = header['voucher_date'] != null
+      ? DateFormat('d MMM yyyy').format(DateTime.parse('${header['voucher_date']}'))
+      : null;
+  final refs = <String, String>{
+    if (t(x['so_number']) != null) 'SO #': t(x['so_number'])!,
+    if (t(x['do_number']) != null) 'DO #': t(x['do_number'])!,
+    if (t(x['srn_number']) != null) 'SRN #': t(x['srn_number'])!,
+  };
+
+  await VoucherPdf.printVoucher(
+    watermark: VoucherPdf.voidMark(header),
+    voucherNumber: header['voucher_number'] as String? ?? fallbackNumber ?? '-',
+    voucherTypeLabel: isReturn ? 'Sales Return Invoice' : 'Sales Invoice',
+    checkedByLabel: isReturn ? null : 'Received By',
+    orgName: orgName,
+    branchName: t(x['branch_name']),
+    date: dateStr,
+    customerOrSupplier: t(cust['shop_name']) ?? retailerName,
+    customerCode: t(cust['code']),
+    customerAddress: t(cust['address']),
+    customerContact: t(cust['contact_person']),
+    customerPhone: t(cust['phone']),
+    salespersonName: t(x['salesperson_name']),
+    remarks: t(header['remarks']),
+    lines: paid,
+    focLines: foc.isEmpty ? null : foc,
+    subtotal: (header['subtotal'] as num?)?.toDouble(),
+    discountTotal: (header['discount_total'] as num?)?.toDouble(),
+    grandTotal: (header['grand_total'] as num?)?.toDouble(),
+    preparedBy: header['prepared_by'] as String?,
+    createdAt: _stampLabel(header['created_at']),
+    footerNote: t(x['footer_note']),
+    relatedRefs: refs.isNotEmpty ? refs : null,
+    approvedBy: isReturn ? null : t(header['reviewed_by_name']),
+    approvedAt: isReturn ? null : _stampLabel(header['reviewed_at']),
+    approvedSignatureUrl: isReturn ? null : t(header['reviewer_signature_url']),
+    stampUrl: isReturn ? null : t(header['review_stamp_url']),
+  );
 }
 
 
