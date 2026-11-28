@@ -628,26 +628,36 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-        child: Row(children: [
-          Expanded(child: Text('Agreed / suggested prices for $_shopName',
-              style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary))),
-          IconButton(
-            tooltip: 'Print / Save PDF',
-            icon: const Icon(Icons.print_outlined, size: 20),
-            onPressed: _prices.isEmpty ? null : _printPriceList,
-          ),
-          IconButton(
-            tooltip: 'Share PDF',
-            icon: const Icon(Icons.share_outlined, size: 20),
-            onPressed: _prices.isEmpty ? null : _sharePriceList,
-          ),
-          const SizedBox(width: 4),
-          FilledButton.icon(
-            onPressed: () => _priceDialog(),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Add price'),
-          ),
-        ]),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 4,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: _narrow ? double.infinity : 520),
+              child: Text('Agreed / suggested prices for $_shopName',
+                  style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+            ),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(
+                tooltip: 'Print / Save PDF',
+                icon: const Icon(Icons.print_outlined, size: 20),
+                onPressed: _prices.isEmpty ? null : _printPriceList,
+              ),
+              IconButton(
+                tooltip: 'Share PDF',
+                icon: const Icon(Icons.share_outlined, size: 20),
+                onPressed: _prices.isEmpty ? null : _sharePriceList,
+              ),
+              const SizedBox(width: 4),
+              FilledButton.icon(
+                onPressed: () => _priceDialog(),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('Add price'),
+              ),
+            ]),
+          ],
+        ),
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
@@ -697,6 +707,44 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                 itemBuilder: (_, i) {
                   final r = shown[i];
                   final note = (r['note'] as String? ?? '');
+                  if (_narrow) {
+                    // Phone: price + actions on their own row under the name.
+                    return InkWell(
+                      onTap: () => _priceHistoryDialog(r['product_id'] as String, '${r['name']}'),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 6, 4),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${r['name']}',
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                          const SizedBox(height: 2),
+                          Text([
+                            if ('${r['sku'] ?? ''}'.isNotEmpty) '${r['sku']}',
+                            if (note.isNotEmpty) note,
+                          ].join('  ·  '),
+                              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                          Row(children: [
+                            Text('Rs. ${money((r['price'] as num?)?.toDouble() ?? 0)}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800, fontSize: 15, color: AppTheme.primary)),
+                            const Spacer(),
+                            IconButton(
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.history, size: 18),
+                                tooltip: 'Price history',
+                                onPressed: () => _priceHistoryDialog(r['product_id'] as String, '${r['name']}')),
+                            IconButton(
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                onPressed: () => _priceDialog(existing: r)),
+                            IconButton(
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
+                                onPressed: () => _deletePrice(r['id'] as String)),
+                          ]),
+                        ]),
+                      ),
+                    );
+                  }
                   return ListTile(
                     onTap: () => _priceHistoryDialog(r['product_id'] as String, '${r['name']}'),
                     title: Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
@@ -1287,6 +1335,8 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
               color: Colors.white,
               child: TabBar(
                 controller: _tabs,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
                 labelColor: AppTheme.primary,
                 unselectedLabelColor: AppTheme.textSecondary,
                 indicatorColor: AppTheme.primary,
@@ -1354,10 +1404,14 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     );
   }
 
+  /// Phone-width layout switch + side padding used by every tab.
+  bool get _narrow => MediaQuery.of(context).size.width < 700;
+  double get _pad => _narrow ? 14 : 32;
+
   Widget _header() {
     return Container(
       color: Colors.white,
-      padding: const EdgeInsets.fromLTRB(20, 16, 32, 16),
+      padding: _narrow ? const EdgeInsets.fromLTRB(4, 10, 4, 10) : const EdgeInsets.fromLTRB(20, 16, 32, 16),
       child: Row(
         children: [
           IconButton(
@@ -1381,8 +1435,9 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(_shopName,
-                    style: const TextStyle(
-                        fontSize: 22, fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                        fontSize: _narrow ? 17 : 22, fontWeight: FontWeight.w800),
+                    maxLines: _narrow ? 2 : 1,
                     overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 2),
                 Text(
@@ -1399,6 +1454,8 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                   ].whereType<String>().join('  ·  '),
                   style: const TextStyle(
                       fontSize: 13, color: AppTheme.textSecondary),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -1422,7 +1479,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     final creditLimit = (c['credit_limit'] as num?)?.toDouble();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(32, 20, 32, 32),
+      padding: EdgeInsets.fromLTRB(_pad, 20, _pad, 32),
       children: [
         PendingCustomerChanges(data: _reviews, onDone: _afterReview),
         // Credit vs outstanding — the headline.
@@ -1581,9 +1638,12 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
               const Icon(Icons.flag_outlined,
                   size: 18, color: AppTheme.textSecondary),
               const SizedBox(width: 8),
-              const Text('Sales target — this month',
-                  style:
-                      TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+              const Flexible(
+                child: Text('Sales target — this month',
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+              ),
               const Spacer(),
               if (_loadingTarget)
                 const SizedBox(
@@ -1610,16 +1670,15 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             const Text('No target set for this customer.',
                 style: TextStyle(fontSize: 13, color: AppTheme.textSecondary))
           else ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 6,
               children: [
                 Text('Rs ${_money.format(_achieved)}',
                     style: TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w800,
                         color: barColor)),
-                const SizedBox(width: 6),
                 Text('/ Rs ${_money.format(_target)}',
                     style: const TextStyle(
                         fontSize: 14, color: AppTheme.textSecondary)),
@@ -1699,21 +1758,21 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             ),
           ),
           const SizedBox(height: 12),
-          Row(
+          Wrap(
+            spacing: 24,
+            runSpacing: 10,
             children: [
               _miniStat(
                   'Credit limit',
                   creditLimit == null || creditLimit == 0
                       ? 'No limit'
                       : 'Rs ${_money.format(creditLimit)}'),
-              const SizedBox(width: 24),
               if (creditLimit != null && creditLimit > 0)
                 _miniStat(
                   'Available',
                   'Rs ${_money.format(creditLimit - owed)}',
                   color: overLimit ? AppTheme.danger : AppTheme.success,
                 ),
-              const SizedBox(width: 24),
               _miniStat('Open items', '${_openItems.length}'),
             ],
           ),
@@ -1731,12 +1790,14 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                   const Icon(Icons.warning_amber_rounded,
                       size: 15, color: AppTheme.danger),
                   const SizedBox(width: 6),
-                  Text(
-                    'Over credit limit by Rs ${_money.format(owed - creditLimit)}',
-                    style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.danger,
-                        fontWeight: FontWeight.w600),
+                  Flexible(
+                    child: Text(
+                      'Over credit limit by Rs ${_money.format(owed - creditLimit)}',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.danger,
+                          fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
               ),
@@ -1809,7 +1870,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
       );
     }
     return ListView(
-      padding: const EdgeInsets.fromLTRB(32, 20, 32, 32),
+      padding: EdgeInsets.fromLTRB(_pad, 20, _pad, 32),
       children: [
         Align(
           alignment: Alignment.centerRight,
@@ -1820,21 +1881,29 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
           ),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
+        LayoutBuilder(builder: (context, cs) {
+          final cards = <Widget>[
             _bucketCard('Current (0-30)', _current, AppTheme.success),
-            const SizedBox(width: 10),
             _bucketCard('31-60', _b1, AppTheme.warning),
-            const SizedBox(width: 10),
             _bucketCard('61-90', _b2, Colors.orange),
-            const SizedBox(width: 10),
             _bucketCard('91-120', _b3, Colors.deepOrange),
-            const SizedBox(width: 10),
             _bucketCard('120+', _b4, AppTheme.danger),
-            const SizedBox(width: 10),
             _bucketCard('Total', _arTotal, AppTheme.primary, bold: true),
-          ],
-        ),
+          ];
+          if (cs.maxWidth >= 640) {
+            return Row(children: [
+              for (var i = 0; i < cards.length; i++) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(child: cards[i]),
+              ],
+            ]);
+          }
+          // Phone: two cards per row.
+          final w = (cs.maxWidth - 10) / 2;
+          return Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final c in cards) SizedBox(width: w, child: c),
+          ]);
+        }),
         const SizedBox(height: 20),
         const Text('Open items',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
@@ -1859,6 +1928,51 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
               style: TextStyle(color: AppTheme.textSecondary)),
         ),
       );
+    }
+    if (_narrow) {
+      // Phone: one compact card per open item instead of a 5-column table.
+      final df = DateFormat('d MMM yyyy');
+      return Column(children: [
+        for (final inv in _openItems)
+          Builder(builder: (_) {
+            final age = inv['ageDays'] as int;
+            final (label, color) = _bucketOf(age);
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(
+                    child: Text('${inv['voucher_number']}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  ),
+                  Text(_money2.format(inv['outstanding'] as double),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.primary)),
+                ]),
+                const SizedBox(height: 4),
+                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(df.format(inv['voucher_date'] as DateTime),
+                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                  Text('$age days',
+                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                        color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
+                    child: Text(label,
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+                  ),
+                ]),
+              ]),
+            );
+          }),
+      ]);
     }
     return Container(
       decoration: BoxDecoration(
@@ -1987,7 +2101,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(32, 16, 32, 8),
+          padding: EdgeInsets.fromLTRB(_pad, 16, _pad, 8),
           child: Row(
             children: [
               Text('${_visits.length} recent visit${_visits.length == 1 ? "" : "s"}',
@@ -2018,7 +2132,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                       child: Text('No visits recorded yet',
                           style: TextStyle(color: AppTheme.textSecondary)))
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+                      padding: EdgeInsets.fromLTRB(_pad, 8, _pad, 32),
                       itemCount: _visits.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => _visitCard(_visits[i]),
@@ -2059,7 +2173,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(children: [
+                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 6, vertical: 2),
@@ -2073,7 +2187,6 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                             color: color,
                             fontWeight: FontWeight.w700)),
                   ),
-                  const SizedBox(width: 8),
                   if (ts != null)
                     Text(DateFormat(orgTime('d MMM y · HH:mm')).format(ts),
                         style: const TextStyle(
@@ -2129,7 +2242,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
       );
     }
     return ListView(
-      padding: const EdgeInsets.fromLTRB(32, 20, 32, 32),
+      padding: EdgeInsets.fromLTRB(_pad, 20, _pad, 32),
       children: [
         _card(
           title: 'Our product placement',
@@ -2799,23 +2912,28 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(32, 16, 32, 8),
-          child: Row(
+          padding: EdgeInsets.fromLTRB(_pad, 16, _pad, 8),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               const Text('Activities & follow-ups',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-              const Spacer(),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.note_add_outlined, size: 16),
-                label: const Text('Log activity'),
-                onPressed: () => _activityDialog(false),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.add_task, size: 16),
-                label: const Text('Add follow-up'),
-                onPressed: () => _activityDialog(true),
-              ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.note_add_outlined, size: 16),
+                  label: const Text('Log activity'),
+                  onPressed: () => _activityDialog(false),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.add_task, size: 16),
+                  label: const Text('Add follow-up'),
+                  onPressed: () => _activityDialog(true),
+                ),
+              ]),
             ],
           ),
         ),
@@ -2826,7 +2944,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                       'No activities yet — log a note or add a follow-up',
                       style: TextStyle(color: AppTheme.textSecondary)))
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+                  padding: EdgeInsets.fromLTRB(_pad, 8, _pad, 32),
                   children: [
                     if (open.isNotEmpty) ...[
                       const Text('Open follow-ups',
@@ -2880,9 +2998,8 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(children: [
+                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   _typeChip(a['type'] as String?),
-                  const SizedBox(width: 8),
                   if (due != null)
                     Text(DateFormat('d MMM y').format(due),
                         style: TextStyle(
@@ -2893,7 +3010,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                                 : AppTheme.textSecondary)),
                   if (overdue)
                     const Padding(
-                      padding: EdgeInsets.only(left: 6),
+                      padding: EdgeInsets.zero,
                       child: Text('overdue',
                           style: TextStyle(
                               fontSize: 11,
@@ -2960,16 +3077,15 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(children: [
+                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   _typeChip(a['type'] as String?),
-                  const SizedBox(width: 8),
                   if (created != null)
                     Text(DateFormat(orgTime('d MMM y · HH:mm')).format(created),
                         style: const TextStyle(
                             fontSize: 11, color: AppTheme.textSecondary)),
                   if (isTask && done)
                     const Padding(
-                      padding: EdgeInsets.only(left: 6),
+                      padding: EdgeInsets.zero,
                       child: Text('done',
                           style: TextStyle(
                               fontSize: 11,
@@ -3125,28 +3241,30 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
   }
 
   Widget _bucketCard(String label, double v, Color c, {bool bold = false}) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label,
-                style: const TextStyle(
-                    fontSize: 11, color: AppTheme.textSecondary)),
-            const SizedBox(height: 4),
-            Text(_money2.format(v),
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 11, color: AppTheme.textSecondary)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(_money2.format(v),
                 style: TextStyle(
                     fontSize: bold ? 16 : 14,
                     fontWeight: FontWeight.w800,
                     color: v.abs() > 0.005 ? c : AppTheme.textSecondary)),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -502,14 +502,15 @@ class _RetailersAdminScreenState extends ConsumerState<RetailersAdminScreen> {
       }
     });
 
+    final narrow = MediaQuery.of(context).size.width < 760;
     return Container(
       color: AppTheme.background,
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+      padding: narrow ? const EdgeInsets.fromLTRB(12, 14, 12, 8) : const EdgeInsets.fromLTRB(24, 24, 24, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Retailer Accounts',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+          Text('Retailer Accounts',
+              style: TextStyle(fontSize: narrow ? 22 : 28, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           const Text(
               'Give a customer a portal/app login, block or re-enable it, and control whether they can share their location or see their account ledger.',
@@ -589,88 +590,71 @@ class _RetailersAdminScreenState extends ConsumerState<RetailersAdminScreen> {
                       final blocked = hasLogin && !loginOn;
                       final locOn = c['location_capture_allowed'] == true;
                       final ledgerOn = c['retailer_ledger_visible'] == true;
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        child: Row(children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(c['shop_name'] as String? ?? '',
-                                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  [
-                                    c['code'] as String? ?? '',
-                                    if (blocked)
-                                      'Login blocked'
-                                    else if (hasLogin)
-                                      'Login active'
-                                    else
-                                      'No login',
-                                  ].join('  •  '),
+                      final info = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(c['shop_name'] as String? ?? '',
+                              style: const TextStyle(fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 2),
+                          Text(
+                            [
+                              c['code'] as String? ?? '',
+                              if (blocked)
+                                'Login blocked'
+                              else if (hasLogin)
+                                'Login active'
+                              else
+                                'No login',
+                            ].join('  •  '),
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: blocked ? FontWeight.w700 : FontWeight.w400,
+                                color: blocked
+                                    ? AppTheme.danger
+                                    : hasLogin
+                                        ? AppTheme.success
+                                        : AppTheme.textSecondary),
+                          ),
+                        ],
+                      );
+                      final Widget? brandBtn = hasLogin
+                          ? Builder(builder: (_) {
+                              final n = (_brands[c['id']] ?? const <String>{}).length;
+                              final none = n == 0;
+                              return OutlinedButton.icon(
+                                icon: Icon(Icons.sell_outlined,
+                                    size: 15,
+                                    color: none ? AppTheme.warning : AppTheme.primary),
+                                label: Text(
+                                  none ? 'No brands' : '$n brand${n == 1 ? '' : 's'}',
                                   style: TextStyle(
                                       fontSize: 12,
-                                      fontWeight: blocked ? FontWeight.w700 : FontWeight.w400,
-                                      color: blocked
-                                          ? AppTheme.danger
-                                          : hasLogin
-                                              ? AppTheme.success
-                                              : AppTheme.textSecondary),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Row(mainAxisSize: MainAxisSize.min, children: [
-                            if (hasLogin) ...[
-                              Builder(builder: (_) {
-                                final n = (_brands[c['id']] ?? const <String>{}).length;
-                                final none = n == 0;
-                                return OutlinedButton.icon(
-                                  icon: Icon(Icons.sell_outlined,
-                                      size: 15,
+                                      fontWeight: none ? FontWeight.w700 : FontWeight.w500,
                                       color: none ? AppTheme.warning : AppTheme.primary),
-                                  label: Text(
-                                    none ? 'No brands' : '$n brand${n == 1 ? '' : 's'}',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: none ? FontWeight.w700 : FontWeight.w500,
-                                        color: none ? AppTheme.warning : AppTheme.primary),
-                                  ),
-                                  style: OutlinedButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    side: BorderSide(
-                                        color: none
-                                            ? AppTheme.warning.withValues(alpha: 0.5)
-                                            : AppTheme.border),
-                                  ),
-                                  onPressed: canProvision ? () => _editBrands(c) : null,
-                                );
-                              }),
-                              const SizedBox(width: 12),
-                            ],
-                            const Text('Location',
-                                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                            Switch(
-                              value: locOn,
-                              onChanged: (v) => _toggleLocation(c, v),
-                            ),
-                            const SizedBox(width: 8),
-                            const Text('Ledger',
-                                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                            Switch(
-                              value: ledgerOn,
-                              onChanged: (v) => _toggleLedger(c, v),
-                            ),
-                          ]),
-                          const SizedBox(width: 12),
-                          if (hasLogin)
-                            Row(mainAxisSize: MainAxisSize.min, children: [
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  side: BorderSide(
+                                      color: none
+                                          ? AppTheme.warning.withValues(alpha: 0.5)
+                                          : AppTheme.border),
+                                ),
+                                onPressed: canProvision ? () => _editBrands(c) : null,
+                              );
+                            })
+                          : null;
+                      final locCtl = Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('Location',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                        Switch(value: locOn, onChanged: (v) => _toggleLocation(c, v)),
+                      ]);
+                      final ledgerCtl = Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('Ledger',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                        Switch(value: ledgerOn, onChanged: (v) => _toggleLedger(c, v)),
+                      ]);
+                      final Widget loginCtl = hasLogin
+                          ? Row(mainAxisSize: MainAxisSize.min, children: [
                               Text('Login',
                                   style: TextStyle(
                                       fontSize: 12,
@@ -689,13 +673,41 @@ class _RetailersAdminScreenState extends ConsumerState<RetailersAdminScreen> {
                                 onPressed: canProvision ? () => _resetPassword(c) : null,
                               ),
                             ])
-                          else
-                            ElevatedButton.icon(
+                          : ElevatedButton.icon(
                               icon: const Icon(Icons.person_add_alt, size: 16),
                               label: const Text('Create login'),
                               onPressed: canProvision ? () => _provision(c) : null,
-                            ),
-                        ]),
+                            );
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 16, vertical: 12),
+                        child: narrow
+                            // Phone: name on top, controls wrap underneath.
+                            ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                info,
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 12,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [if (brandBtn != null) brandBtn, locCtl, ledgerCtl, loginCtl],
+                                ),
+                              ])
+                            : Row(children: [
+                                Expanded(child: info),
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  if (brandBtn != null) ...[brandBtn, const SizedBox(width: 12)],
+                                  locCtl,
+                                  const SizedBox(width: 8),
+                                  ledgerCtl,
+                                ]),
+                                const SizedBox(width: 12),
+                                loginCtl,
+                              ]),
                       );
                     },
                   ),
