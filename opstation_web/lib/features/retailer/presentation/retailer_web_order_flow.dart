@@ -30,6 +30,13 @@ class _RetailerOrderFlowState extends ConsumerState<_RetailerOrderFlow> {
   bool _loading = true;
   bool _placing = false;
   bool _loadingOffers = false;
+  bool _reviewing = false; // review step before the order is sent
+  bool _confirmed = false; // order placed — show the confirmation
+  bool _loadingSuggest = false;
+  List<Map<String, dynamic>> _suggested = []; // schemes that apply to this cart
+  String? _placedRef;
+  int _placedCount = 0;
+  double _placedTotal = 0;
   String _q = '';
   double? _balance; // current outstanding
   double? _limit; // credit limit (0/null = none)
@@ -87,10 +94,24 @@ class _RetailerOrderFlowState extends ConsumerState<_RetailerOrderFlow> {
         for (final l in _cart.values)
           {'product_id': (l['product'] as Map)['id'], 'qty': l['qty']},
       ];
-      await Supabase.instance.client
+      final res = await Supabase.instance.client
           .rpc('retailer_place_order', params: {'p_items': items});
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      String? ref;
+      if (res is Map) {
+        for (final k in const ['voucher_number', 'order_number', 'so_number']) {
+          final v = '${res[k] ?? ''}'.trim();
+          if (v.isNotEmpty) { ref = v; break; }
+        }
+      }
+      setState(() {
+        _placedRef = ref;
+        _placedCount = _count;
+        _placedTotal = _total;
+        _placing = false;
+        _confirmed = true;
+        _reviewing = false;
+      });
     } catch (e) {
       if (mounted) {
         setState(() => _placing = false);
@@ -98,6 +119,401 @@ class _RetailerOrderFlowState extends ConsumerState<_RetailerOrderFlow> {
             content: Text('Could not place the order. Please try again.')));
       }
     }
+  }
+
+  // ── Review step ──
+  Future<void> _goReview() async {
+    if (_cart.isEmpty) return;
+    setState(() {
+      _reviewing = true;
+      _suggested = [];
+      _loadingSuggest = true;
+    });
+    try {
+      final items = [
+        for (final l in _cart.values)
+          {
+            'product_id': (l['product'] as Map)['id'],
+            'qty': l['qty'],
+            'unit_price': _price(l['product'] as Map),
+          },
+      ];
+      final res = await Supabase.instance.client
+          .rpc('retailer_suggest_schemes', params: {'p_items': items});
+      if (res is List && mounted) {
+        _suggested = [for (final x in res) Map<String, dynamic>.from(x as Map)];
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loadingSuggest = false);
+  }
+
+  void _backToItems() => setState(() => _reviewing = false);
+
+  Widget _offersStrip() {
+    if (_loadingSuggest) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: LinearProgressIndicator(minHeight: 2),
+      );
+    }
+    if (_suggested.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEEF4FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFC7D8FF)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.local_offer_outlined, size: 16, color: Color(0xFF1E3A8A)),
+          const SizedBox(width: 6),
+          Text('${_suggested.length} offer${_suggested.length == 1 ? '' : 's'} on your order',
+              style: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF1E3A8A))),
+        ]),
+        for (final o in _suggested.take(3)) ...[
+          const SizedBox(height: 6),
+          Text('${o['name'] ?? ''}${_OffersDialog._benefit(o).isEmpty ? '' : ' — ${_OffersDialog._benefit(o)}'}',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF1E3A8A))),
+        ],
+      ]),
+    );
+  }
+
+  Widget _balanceNote() {
+    final after = _balance == null ? null : _balance! + _total;
+    if (after == null) return const SizedBox.shrink();
+    final lim = _limit ?? 0;
+    final over = lim > 0 && after > lim;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const Text('Balance after this order',
+              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+          Text('Rs ${money(after)}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+        ]),
+        if (lim > 0) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: (over ? AppTheme.danger : AppTheme.success).withOpacity(0.12),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+                over
+                    ? 'Above your credit limit of Rs ${money(lim)}'
+                    : 'Within your limit of Rs ${money(lim)}',
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: over ? AppTheme.danger : AppTheme.success)),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _totalsCard({required bool withButtons}) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text('Total ($_count item${_count == 1 ? '' : 's'})',
+              style: const TextStyle(fontSize: 14)),
+          Text('Rs ${money(_total)}',
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+        ]),
+        _balanceNote(),
+        const SizedBox(height: 12),
+        _disclaimer(),
+        if (withButtons) ...[
+          const SizedBox(height: 14),
+          _placeButton(),
+          const SizedBox(height: 4),
+          Center(
+            child: TextButton.icon(
+              onPressed: _placing ? null : _backToItems,
+              icon: const Icon(Icons.arrow_back, size: 16),
+              label: const Text('Back to items'),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _placeButton() => SizedBox(
+        width: double.infinity,
+        height: 52,
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          onPressed: (_cart.isEmpty || _placing) ? null : _placeOrder,
+          child: _placing
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : Text(_cart.isEmpty ? 'Place order' : 'Place order · Rs ${money(_total)}',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        ),
+      );
+
+  Widget _emptyReview() => Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Your order is empty.',
+              style: TextStyle(color: AppTheme.textSecondary)),
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: _backToItems, child: const Text('Back to items')),
+        ]),
+      );
+
+  // Phone / narrow review
+  Widget _reviewNarrow() {
+    if (_cart.isEmpty) return _emptyReview();
+    final lines = _cart.values.toList();
+    return Column(children: [
+      Expanded(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(padding: const EdgeInsets.all(14), children: [
+              for (final l in lines) _reviewLineCard(l),
+              _offersStrip(),
+              _totalsCard(withButtons: false),
+            ]),
+          ),
+        ),
+      ),
+      Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: AppTheme.border)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+            14, 10, 14, 6 + MediaQuery.of(context).padding.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _placeButton(),
+          TextButton(
+              onPressed: _placing ? null : _backToItems,
+              child: const Text('+ Add more items')),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _reviewLineCard(Map<String, dynamic> l) {
+    final p = l['product'] as Map<String, dynamic>;
+    final qty = l['qty'] as double;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${p['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+        Text('Rs ${money(_price(p))} each',
+            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+        const SizedBox(height: 8),
+        Row(children: [
+          _Stepper(
+            qty: qty,
+            onAdd: () => _setQty(p, qty + 1),
+            onSub: () => _setQty(p, qty - 1),
+            onType: () => _askQty(p, qty),
+          ),
+          const Spacer(),
+          Text('Rs ${money(_price(p) * qty)}',
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+        ]),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            style: TextButton.styleFrom(
+                foregroundColor: AppTheme.danger,
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 30)),
+            onPressed: () => _setQty(p, 0),
+            child: const Text('Remove', style: TextStyle(fontSize: 12.5)),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  // Desktop review: editable table + totals panel
+  Widget _reviewWide() {
+    if (_cart.isEmpty) return _emptyReview();
+    final lines = _cart.values.toList();
+    const hs = TextStyle(
+        fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1280),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(32, 20, 32, 20),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Column(children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    color: AppTheme.background,
+                    child: const Row(children: [
+                      Expanded(flex: 5, child: Text('PRODUCT', style: hs)),
+                      Expanded(flex: 2, child: Text('PRICE', textAlign: TextAlign.right, style: hs)),
+                      Expanded(flex: 3, child: Center(child: Text('QTY', style: hs))),
+                      Expanded(flex: 2, child: Text('TOTAL', textAlign: TextAlign.right, style: hs)),
+                      SizedBox(width: 80),
+                    ]),
+                  ),
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: lines.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final p = lines[i]['product'] as Map<String, dynamic>;
+                        final qty = lines[i]['qty'] as double;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          child: Row(children: [
+                            Expanded(
+                              flex: 5,
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text('${p['name'] ?? ''}',
+                                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                                if ('${p['sku'] ?? ''}'.isNotEmpty)
+                                  Text('${p['sku']}',
+                                      style: const TextStyle(
+                                          fontSize: 11.5, color: AppTheme.textSecondary)),
+                              ]),
+                            ),
+                            Expanded(
+                                flex: 2,
+                                child: Text('Rs ${money(_price(p))}', textAlign: TextAlign.right)),
+                            Expanded(
+                              flex: 3,
+                              child: Center(
+                                child: _Stepper(
+                                  qty: qty,
+                                  onAdd: () => _setQty(p, qty + 1),
+                                  onSub: () => _setQty(p, qty - 1),
+                                  onType: () => _askQty(p, qty),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text('Rs ${money(_price(p) * qty)}',
+                                  textAlign: TextAlign.right,
+                                  style: const TextStyle(fontWeight: FontWeight.w800)),
+                            ),
+                            SizedBox(
+                              width: 80,
+                              child: TextButton(
+                                style: TextButton.styleFrom(foregroundColor: AppTheme.danger),
+                                onPressed: () => _setQty(p, 0),
+                                child: const Text('Remove'),
+                              ),
+                            ),
+                          ]),
+                        );
+                      },
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+            const SizedBox(width: 24),
+            SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(children: [
+                  _offersStrip(),
+                  _totalsCard(withButtons: true),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  // Shown after the order is sent
+  Widget _confirmation() {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                    color: AppTheme.success.withOpacity(0.12), shape: BoxShape.circle),
+                child: const Icon(Icons.check_rounded, size: 34, color: AppTheme.success),
+              ),
+              const SizedBox(height: 16),
+              const Text('Order placed',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Text(
+                  _placedRef == null
+                      ? 'Your supplier will confirm it shortly.'
+                      : 'Reference $_placedRef · your supplier will confirm it shortly.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppTheme.textSecondary)),
+              const SizedBox(height: 16),
+              Text('$_placedCount item${_placedCount == 1 ? '' : 's'} · Rs ${money(_placedTotal)}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Done'),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _showOffers() async {
@@ -150,16 +566,32 @@ class _RetailerOrderFlowState extends ConsumerState<_RetailerOrderFlow> {
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        title: const Text('Place Order'),
-        leading: IconButton(
-            icon: const Icon(Icons.close),
-            onPressed: () => Navigator.of(context).pop(false)),
+        title: Text(_confirmed
+            ? 'Order placed'
+            : _reviewing
+                ? 'Review your order'
+                : 'Place Order'),
+        leading: _confirmed
+            ? IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(context).pop(true))
+            : _reviewing
+                ? IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Back to items',
+                    onPressed: _placing ? null : _backToItems)
+                : IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(context).pop(false)),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : LayoutBuilder(
-              builder: (context, c) =>
-                  c.maxWidth >= 900 ? _wide(visible) : _narrow(visible)),
+          : _confirmed
+              ? _confirmation()
+              : LayoutBuilder(
+                  builder: (context, c) => _reviewing
+                      ? (c.maxWidth >= 900 ? _reviewWide() : _reviewNarrow())
+                      : (c.maxWidth >= 900 ? _wide(visible) : _narrow(visible))),
     );
   }
 
@@ -392,16 +824,10 @@ class _RetailerOrderFlowState extends ConsumerState<_RetailerOrderFlow> {
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12)),
                 ),
-                onPressed: (_cart.isEmpty || _placing) ? null : _placeOrder,
-                child: _placing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Text('Place order',
-                        style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w800)),
+                onPressed: _cart.isEmpty ? null : _goReview,
+                child: const Text('Review order',
+                    style: TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w800)),
               ),
             ),
           ]),
@@ -542,15 +968,9 @@ class _RetailerOrderFlowState extends ConsumerState<_RetailerOrderFlow> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
               ),
-              onPressed: (_cart.isEmpty || _placing) ? null : _placeOrder,
-              child: _placing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
-                  : const Text('Confirm Order',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
+              onPressed: _cart.isEmpty ? null : _goReview,
+              child: const Text('Review order →',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           ]),
         ),
@@ -606,7 +1026,7 @@ class _OffersDialog extends StatelessWidget {
   final bool cartAware;
   const _OffersDialog({required this.offers, required this.cartAware});
 
-  String _benefit(Map<String, dynamic> s) {
+  static String _benefit(Map<String, dynamic> s) {
     double d(dynamic v) => (v as num?)?.toDouble() ?? 0;
     switch (s['type'] as String?) {
       case 'foc':
