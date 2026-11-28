@@ -11,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/audit_label.dart';
 import '../widgets/schemes_banner.dart';
 import '../widgets/erp_look.dart';
+import 'do_delivery_card.dart';
 import '../../../core/permissions/access_control.dart';
 import '../../../core/widgets/pulse_attention.dart';
 import '../../../core/search/text_search.dart';
@@ -1919,6 +1920,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   final _drvContactCtrl = TextEditingController();
   final _vehicleNoCtrl = TextEditingController();
   bool _vehicleOpen = false;
+  // Stops run against this DO (delivery flow ON shows them as a Delivery card).
+  List<Map<String, dynamic>> _doDelivery = [];
 
   @override
   void initState() {
@@ -2059,6 +2062,13 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             .eq('voucher_type', 'SO').eq('voucher_id', soId).order('applied_at', ascending: true));
       } catch (_) {}
 
+      // Delivery stops for this DO (tolerant: never fails the open).
+      List<Map<String, dynamic>> doDelivery = [];
+      try {
+        doDelivery = await DoDelivery.load(
+            client: client, orgId: orgId, doId: id, voucher: do_['voucher_number'] as String?);
+      } catch (_) {}
+
       String? linkedSiId;
       final live = ((await sisF) as List).where((s) => s['is_voided'] != true).toList();
       if (live.isNotEmpty) linkedSiId = live.first['id'] as String?;
@@ -2074,6 +2084,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         _collectAmount = (do_['collect_amount'] as num?);
         _collectEnabled = _collectAmount != null;
         _linkedSiId = linkedSiId;
+        _doDelivery = doDelivery;
         _drvNameCtrl.text = (do_['vehicle_driver_name'] as String?) ?? '';
         _drvContactCtrl.text = (do_['vehicle_driver_contact'] as String?) ?? '';
         _vehicleNoCtrl.text = (do_['vehicle_number'] as String?) ?? '';
@@ -2338,6 +2349,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       if (_vt(_detail['vehicle_driver_name']) != null) 'Driver': _vt(_detail['vehicle_driver_name'])!,
       if (_vt(_detail['vehicle_driver_contact']) != null) 'Driver contact': _vt(_detail['vehicle_driver_contact'])!,
       if (_vt(_detail['vehicle_number']) != null) 'Vehicle #': _vt(_detail['vehicle_number'])!,
+      // Delivery flow ON and delivered by a driver: when, by whom, cash, GPS.
+      if (_deliveryFlow) ...DoDelivery.pdfRefs(_doDelivery),
     };
     await VoucherPdf.printVoucher(
       watermark: VoucherPdf.voidMark(_detail),
@@ -2360,6 +2373,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       createdAt: createdAt,
       footerNote: _meta.doFooter,
       relatedRefs: pdfRefs.isEmpty ? null : pdfRefs,
+      proofPhotoUrls: _deliveryFlow ? DoDelivery.pdfPhotoUrls(_doDelivery) : null,
+      proofCaption: _deliveryFlow ? DoDelivery.pdfCaption(_doDelivery) : null,
     );
   }
 
@@ -3512,6 +3527,15 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             if (_detail['id'] != null) ...[
               const SizedBox(height: 10),
               _vehicleSection(),
+            ],
+            // Delivery flow ON: what the driver did against this DO.
+            if (_deliveryFlow && _detail['id'] != null && !isVoided) ...[
+              const SizedBox(height: 12),
+              DoDeliveryCard(
+                attempts: _doDelivery,
+                collectAmount: _detail['collect_amount'] as num?,
+                onOpenDelivery: (did) => context.push('/deliveries/$did'),
+              ),
             ],
             const SizedBox(height: 16),
 

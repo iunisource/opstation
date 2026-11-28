@@ -239,6 +239,8 @@ class VoucherPdf {
     String? footerNote,
     Map<String, String>? relatedRefs, // e.g. {'SO #': 'SO-2026-0001', 'DO #': 'DO-...'}
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
+    List<String>? proofPhotoUrls, // delivery proof photos (Delivery Order, flow ON)
+    String? proofCaption,
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
     // Quotations keep their own per-print "Show company name" control, so the
@@ -264,6 +266,7 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
+      proofPhotoUrls: proofPhotoUrls, proofCaption: proofCaption,
     );
     await _output(await doc.save(), fileBase, share: share);
   }
@@ -445,6 +448,8 @@ class VoucherPdf {
     String? footerNote,
     Map<String, String>? relatedRefs,
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
+    List<String>? proofPhotoUrls, // delivery proof photos (Delivery Order, flow ON)
+    String? proofCaption,
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
     final isQuotation = voucherTypeLabel.toLowerCase().contains('quotation');
@@ -468,6 +473,7 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
+      proofPhotoUrls: proofPhotoUrls, proofCaption: proofCaption,
     );
     return doc.save();
   }
@@ -508,9 +514,15 @@ class VoucherPdf {
     String? footerNote,
     Map<String, String>? relatedRefs,
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
+    List<String>? proofPhotoUrls,
+    String? proofCaption,
     String? docTitle,
     pw.ImageProvider? logoImage, // optional company logo in the header band
   }) async {
+    final proofImgs = <pw.ImageProvider>[];
+    for (final u in (proofPhotoUrls ?? const <String>[]).take(3)) {
+      try { proofImgs.add(await networkImage(u)); } catch (_) {}
+    }
     final doc = pw.Document(
       title: docTitle,
       author: preparedBy,
@@ -743,6 +755,36 @@ class VoucherPdf {
           ),
         ],
 
+        // ── Proof of delivery (Delivery Order, delivery flow ON) ───────
+        if (proofImgs.isNotEmpty || (proofCaption != null && proofCaption.isNotEmpty)) ...[
+          pw.SizedBox(height: 10),
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.all(8),
+            decoration: pw.BoxDecoration(border: pw.Border.all(color: _border), borderRadius: pw.BorderRadius.circular(6)),
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+              pw.Text('PROOF OF DELIVERY', style: pw.TextStyle(fontSize: 8, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
+              if (proofImgs.isNotEmpty) ...[
+                pw.SizedBox(height: 5),
+                pw.Row(children: [
+                  for (final im in proofImgs)
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.only(right: 6),
+                      child: pw.ClipRRect(
+                        horizontalRadius: 4, verticalRadius: 4,
+                        child: pw.Image(im, width: 110, height: 82, fit: pw.BoxFit.cover),
+                      ),
+                    ),
+                ]),
+              ],
+              if (proofCaption != null && proofCaption.isNotEmpty) ...[
+                pw.SizedBox(height: 4),
+                pw.Text(proofCaption, style: pw.TextStyle(fontSize: 9, color: _muted)),
+              ],
+            ]),
+          ),
+        ],
+
         // ── Signature blocks ───────────────────────────────────────────
         pw.SizedBox(height: 14),
         pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -854,8 +896,16 @@ class VoucherPdf {
               : const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: _border, width: 0.6))),
           child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
             pw.SizedBox(width: 78, child: pw.Text(details[i].key, style: pw.TextStyle(fontSize: 9, color: _muted))),
-            pw.Expanded(child: pw.Text(details[i].value, textAlign: pw.TextAlign.right,
-                style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))),
+            pw.Expanded(
+              child: details[i].key == 'Location'
+                  // Coordinates open in Google Maps when the PDF is viewed.
+                  ? pw.UrlLink(
+                      destination: 'https://www.google.com/maps/search/?api=1&query=${details[i].value.replaceAll(' ', '')}',
+                      child: pw.Text(details[i].value, textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.blue800, decoration: pw.TextDecoration.underline)))
+                  : pw.Text(details[i].value, textAlign: pw.TextAlign.right,
+                      style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            ),
           ]),
         ),
     ]);
