@@ -290,14 +290,17 @@ class DispatchOrderService {
   /// automatically. Then marks the delivery itself completed.
   Future<void> markDeliveryAsDelivered({
     required String deliveryId,
+    bool onlyPending = false, // flow ON: leave failed stops as failed
   }) async {
     final now = DateTime.now().toUtc().toIso8601String();
 
-    await _client
+    final upd = _client
         .from('delivery_stops')
         .update({'status': 'delivered', 'delivered_at': now})
-        .eq('delivery_id', deliveryId)
-        .neq('status', 'delivered');
+        .eq('delivery_id', deliveryId);
+    await (onlyPending
+        ? upd.eq('status', 'pending')
+        : upd.neq('status', 'delivered'));
 
     await _client.from('deliveries').update({
       'status': 'completed',
@@ -351,6 +354,8 @@ class DispatchOrderService {
       for (final s in taken as List) {
         final delStatus = (s['deliveries']?['status']) as String?;
         if (delStatus == 'cancelled') continue;
+        // A failed / not-delivered stop releases its DO back to the pool.
+        if ((s['status'] as String?) == 'failed') continue;
         final id = s['do_id'] as String?;
         if (id != null) assign[id] = Map<String, dynamic>.from(s as Map);
       }
@@ -500,7 +505,13 @@ class DispatchOrderService {
         'do_id': o.id,
         'order_id': null,
         'driver_note': (dn == null || dn.trim().isEmpty) ? null : dn.trim(),
-        'so_invoice_number': (so == null || so.trim().isEmpty) ? null : so.trim(),
+        // Always carry the DO number (o.soInvoiceNumber is the DO voucher)
+        // even if the dispatcher blanked the override.
+        'so_invoice_number': (so != null && so.trim().isNotEmpty)
+            ? so.trim()
+            : ((o.soInvoiceNumber ?? '').trim().isEmpty
+                ? null
+                : o.soInvoiceNumber!.trim()),
       });
     }
     await _client.from('delivery_stops').insert(stopRows);

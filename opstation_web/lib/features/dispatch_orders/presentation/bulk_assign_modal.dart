@@ -51,6 +51,9 @@ class _BulkAssignModalState extends ConsumerState<BulkAssignModal> {
   List<Map<String, dynamic>> _drivers = [];
   bool _busy = false;
   bool _loadingDrivers = true;
+  // Delivery flow ON: only admins may force-mark a delivery delivered.
+  bool _canForceDeliver = false;
+  bool _flowOn = true;
   String? _error;
 
   late final Map<String, TextEditingController> _noteCtrls;
@@ -69,6 +72,7 @@ class _BulkAssignModalState extends ConsumerState<BulkAssignModal> {
       for (final o in widget.orders)
         o.id: TextEditingController(text: o.soInvoiceNumber ?? ''),
     };
+    _loadForceDeliver();
     if (_isEdit && widget.orders.isNotEmpty) {
       _driverId = widget.orders.first.driverId;
       _driverName = widget.orders.first.driverName;
@@ -182,8 +186,30 @@ class _BulkAssignModalState extends ConsumerState<BulkAssignModal> {
     }
   }
 
+  Future<void> _loadForceDeliver() async {
+    final u = ref.read(currentUserProvider);
+    final r = u?.role.name;
+    final admin = r == 'superAdmin' || r == 'masterAdmin' || r == 'admin';
+    var flow = true; // default ON when unset
+    try {
+      final cfg = await Supabase.instance.client
+          .from('app_config')
+          .select('value')
+          .eq('org_id', u?.orgId ?? '')
+          .eq('key', 'org.delivery_flow_enabled')
+          .maybeSingle();
+      if (cfg != null) flow = (cfg['value'] as String?) == 'true';
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _flowOn = flow;
+        _canForceDeliver = !flow || admin;
+      });
+    }
+  }
+
   Future<void> _doMarkDelivered() async {
-    if (widget.deliveryId == null) return;
+    if (widget.deliveryId == null || !_canForceDeliver) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -217,7 +243,8 @@ class _BulkAssignModalState extends ConsumerState<BulkAssignModal> {
     });
     try {
       await DispatchOrderService(Supabase.instance.client)
-          .markDeliveryAsDelivered(deliveryId: widget.deliveryId!);
+          .markDeliveryAsDelivered(
+              deliveryId: widget.deliveryId!, onlyPending: _flowOn);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -409,7 +436,8 @@ class _BulkAssignModalState extends ConsumerState<BulkAssignModal> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                if (_canForceDeliver) const SizedBox(width: 12),
+                if (_canForceDeliver)
                 Expanded(
                   child: SizedBox(
                     height: 44,

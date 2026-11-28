@@ -28,6 +28,8 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
   List<Map<String, dynamic>> _customers = [];
   List<Map<String, dynamic>> _suppliers = [];
   bool _loading = true;
+  // org.delivery_flow_enabled (default ON if unset).
+  bool _flowOn = true;
 
   // Filter state
   final _searchCtrl = TextEditingController();
@@ -50,12 +52,28 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
     super.dispose();
   }
 
+  /// Admin / master admin / super admin. With the delivery flow ON only
+  /// these roles may force-complete a delivery by hand.
+  bool get _isAdminRole {
+    final r = ref.read(currentUserProvider)?.role.name;
+    return r == 'superAdmin' || r == 'masterAdmin' || r == 'admin';
+  }
+
   Future<void> _load() async {
     final orgId = ref.read(currentUserProvider)?.orgId;
     if (orgId == null) return;
     setState(() => _loading = true);
     try {
       final client = Supabase.instance.client;
+      try {
+        final cfg = await client
+            .from('app_config')
+            .select('value')
+            .eq('org_id', orgId)
+            .eq('key', 'org.delivery_flow_enabled')
+            .maybeSingle();
+        _flowOn = cfg == null ? true : (cfg['value'] as String?) == 'true';
+      } catch (_) {}
       final deliveries = await client
           .from('deliveries')
           .select()
@@ -466,7 +484,8 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
                     final canCancel =
                         status != 'completed' && status != 'cancelled';
                     final canComplete =
-                        status == 'assigned' || status == 'in_progress';
+                        (status == 'assigned' || status == 'in_progress') &&
+                            (!_flowOn || _isAdminRole);
                     final createdAt = d['created_at'] != null
                         ? DateFormat(orgTime('d MMM · HH:mm')).format(
                             DateTime.parse(d['created_at'] as String)
@@ -696,6 +715,10 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
   }
 
   Future<void> _markCompleted(String id) async {
+    if (_flowOn && !_isAdminRole) {
+      _showSnack('Only an admin can mark a delivery completed manually.');
+      return;
+    }
     final confirm = await showDialog<bool>(
         context: context,
         builder: (_) => AlertDialog(
@@ -722,11 +745,15 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
       try {
         // Flip undelivered stops -> delivered. The trg_mark_do_delivered
         // trigger cascades this to each linked DO's delivered_at.
-        await Supabase.instance.client
+        // Flow ON: only still-pending stops are flipped; a stop the driver
+        // already marked failed stays failed so its DO is released.
+        final upd = Supabase.instance.client
             .from('delivery_stops')
             .update({'status': 'delivered', 'delivered_at': now})
-            .eq('delivery_id', id)
-            .neq('status', 'delivered');
+            .eq('delivery_id', id);
+        await (_flowOn
+            ? upd.eq('status', 'pending')
+            : upd.neq('status', 'delivered'));
         await Supabase.instance.client.from('deliveries').update({
           'status': 'completed',
           'completed_at': now,
@@ -808,6 +835,7 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
           draft.paymentType =
               m['payment_type'] as String? ?? 'cash';
           draft.stopType = m['stop_type'] as String? ?? 'delivery';
+          draft.doId = m['do_id'] as String?;
           draft.targetLat = (m['target_lat'] as num?)?.toDouble();
           draft.targetLng = (m['target_lng'] as num?)?.toDouble();
           stops.add(draft);
@@ -1129,10 +1157,10 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
         // break the delivery_stop_to_order_sync trigger.
         final existingStops = await client
             .from('delivery_stops')
-            .select('order_id')
+            .select('order_id, do_id')
             .eq('delivery_id', deliveryId);
-        final hasDispatchStops = (existingStops as List)
-            .any((s) => (s as Map)['order_id'] != null);
+        final hasDispatchStops = (existingStops as List).any((s) =>
+            (s as Map)['order_id'] != null || s['do_id'] != null);
         if (hasDispatchStops) {
           if (ctx.mounted) {
             Navigator.of(ctx, rootNavigator: true).pop();
@@ -1176,6 +1204,7 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
             'id': 'stp_${now.millisecondsSinceEpoch}_$i',
             'delivery_id': deliveryId,
             'stop_type': stops[i].stopType,
+            'do_id': stops[i].doId,
             'customer_id': stops[i].customerId,
             'customer_code': stops[i].customerCode,
             'customer_name': stops[i].customerName,
@@ -1475,6 +1504,7 @@ class _StopDraft {
   String? customerId;
   String? customerCode;
   String? customerName;
+  String? doId; // linked Delivery Order (set by Dispatch Orders)
   String paymentType = 'cash';
   double? targetLat;
   double? targetLng;
