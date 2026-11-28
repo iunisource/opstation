@@ -2373,8 +2373,9 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       createdAt: createdAt,
       footerNote: _meta.doFooter,
       relatedRefs: pdfRefs.isEmpty ? null : pdfRefs,
-      proofPhotoUrls: _deliveryFlow ? DoDelivery.pdfPhotoUrls(_doDelivery) : null,
-      proofCaption: _deliveryFlow ? DoDelivery.pdfCaption(_doDelivery) : null,
+      deliveryAttempts: _deliveryFlow && _doDelivery.isNotEmpty
+          ? DoDelivery.pdfAttempts(_doDelivery, collectAmount: _detail['collect_amount'] as num?)
+          : null,
     );
   }
 

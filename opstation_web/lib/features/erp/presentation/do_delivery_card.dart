@@ -88,42 +88,74 @@ class DoDelivery {
     }
   }
 
-  /// Extra lines for the DO voucher (PDF) — empty unless a stop delivered it.
+  /// Summary lines for the DO voucher header — only when a stop delivered it.
   static Map<String, String> pdfRefs(List<Map<String, dynamic>> attempts) {
     final s = delivered(attempts);
     if (s == null) return const {};
-    final lat = s['captured_lat'], lng = s['captured_lng'];
-    final cash = s['cash_received'] as num?;
     final driver = (s['deliveries'] as Map?)?['driver_name'] as String?;
     return {
       'Delivered': when(s['delivered_at']),
       if (driver != null && driver.trim().isNotEmpty) 'Delivered by': driver.trim(),
-      if (cash != null) 'Cash received': 'Rs. ${cash.toStringAsFixed(0)}',
-      if (lat is num && lng is num) 'Location': coords(lat, lng),
     };
   }
 
-  static List<String> pdfPhotoUrls(List<Map<String, dynamic>> attempts) {
-    final s = delivered(attempts);
-    if (s == null) return const [];
-    return [for (final p in photoPaths(s).take(3)) PhotoUrl.build(p)];
-  }
-
-  static String? pdfCaption(List<Map<String, dynamic>> attempts) {
-    final s = delivered(attempts);
-    if (s == null) return null;
-    final v = s['verification'] as String? ?? 'pending';
-    final dist = s['distance_meters'];
-    switch (v) {
-      case 'verified':
-        return 'Location check: Verified${dist != null ? ' (${dist}m)' : ''}';
-      case 'outside':
-        return 'Location check: Outside${dist != null ? ' (${dist}m)' : ''}';
-      case 'no_location':
-        return 'Location check: No GPS';
-      default:
-        return null;
+  /// The whole delivery history for the voucher: every attempt, newest first,
+  /// with the same facts as the on-screen card (plain data for VoucherPdf).
+  static List<Map<String, dynamic>> pdfAttempts(List<Map<String, dynamic>> attempts, {num? collectAmount}) {
+    String pay(String? p) => p == 'cash' ? 'Cash' : (p == 'credit' ? 'Credit' : (p == 'not_required' ? 'Not required' : (p ?? '-')));
+    String ver(Map<String, dynamic> s) {
+      final v = s['verification'] as String? ?? 'pending';
+      final d = s['distance_meters'];
+      switch (v) {
+        case 'verified':
+          return d != null ? 'Verified (${d}m)' : 'Verified';
+        case 'outside':
+          return d != null ? 'Outside (${d}m)' : 'Outside';
+        case 'no_location':
+          return 'No GPS';
+        default:
+          return 'Pending';
+      }
     }
+
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < attempts.length; i++) {
+      final s = attempts[i];
+      final status = s['status'] as String? ?? 'pending';
+      final delivered = status == 'delivered';
+      final failed = status == 'failed';
+      final driver = ((s['deliveries'] as Map?)?['driver_name'] as String?)?.trim();
+      final amount = s['amount'];
+      final cash = s['cash_received'];
+      final links = <List<String>>[];
+      final cl = s['captured_lat'], cg = s['captured_lng'];
+      if (cl is num && cg is num) {
+        links.add([delivered ? 'GPS where delivered' : 'GPS at the stop', coords(cl, cg), mapsUrl(cl.toDouble(), cg.toDouble())]);
+      }
+      final tl = s['target_lat'], tg = s['target_lng'];
+      if (tl is num && tg is num) {
+        links.add(['Customer location', coords(tl, tg), mapsUrl(tl.toDouble(), tg.toDouble())]);
+      }
+      out.add({
+        'title': 'Attempt ${attempts.length - i} · ${delivered ? 'Delivered' : (failed ? 'Failed' : 'Pending')}',
+        'when': s['delivered_at'] != null ? when(s['delivered_at']) : '',
+        'status': status,
+        'fields': [
+          ['Driver', (driver == null || driver.isEmpty) ? '-' : driver],
+          if (delivered) ['Delivered at', when(s['delivered_at'])],
+          ['Payment', pay(s['payment_type'] as String?)],
+          if (collectAmount != null && i == 0) ['Collect (DO)', 'Rs ${collectAmount.toStringAsFixed(0)}']
+          else if (amount is num && amount > 0) ['Amount', 'Rs ${amount.toStringAsFixed(0)}'],
+          if (cash is num) ['Received', 'Rs ${cash.toStringAsFixed(0)}'],
+          if (delivered || failed) ['Location check', ver(s)],
+        ],
+        'links': links,
+        'reason': failed ? (s['failure_reason'] as String?)?.trim() : null,
+        'note': (s['driver_note'] as String?)?.trim(),
+        'photos': [for (final p in photoPaths(s).take(6)) PhotoUrl.build(p)],
+      });
+    }
+    return out;
   }
 }
 

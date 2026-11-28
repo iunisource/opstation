@@ -239,8 +239,8 @@ class VoucherPdf {
     String? footerNote,
     Map<String, String>? relatedRefs, // e.g. {'SO #': 'SO-2026-0001', 'DO #': 'DO-...'}
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
-    List<String>? proofPhotoUrls, // delivery proof photos (Delivery Order, flow ON)
-    String? proofCaption,
+    // Delivery Order, flow ON: every driver attempt (see DoDelivery.pdfAttempts).
+    List<Map<String, dynamic>>? deliveryAttempts,
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
     // Quotations keep their own per-print "Show company name" control, so the
@@ -266,7 +266,7 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
-      proofPhotoUrls: proofPhotoUrls, proofCaption: proofCaption,
+      deliveryAttempts: deliveryAttempts,
     );
     await _output(await doc.save(), fileBase, share: share);
   }
@@ -448,8 +448,8 @@ class VoucherPdf {
     String? footerNote,
     Map<String, String>? relatedRefs,
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
-    List<String>? proofPhotoUrls, // delivery proof photos (Delivery Order, flow ON)
-    String? proofCaption,
+    // Delivery Order, flow ON: every driver attempt (see DoDelivery.pdfAttempts).
+    List<Map<String, dynamic>>? deliveryAttempts,
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
     final isQuotation = voucherTypeLabel.toLowerCase().contains('quotation');
@@ -473,7 +473,7 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
-      proofPhotoUrls: proofPhotoUrls, proofCaption: proofCaption,
+      deliveryAttempts: deliveryAttempts,
     );
     return doc.save();
   }
@@ -514,14 +514,20 @@ class VoucherPdf {
     String? footerNote,
     Map<String, String>? relatedRefs,
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
-    List<String>? proofPhotoUrls,
-    String? proofCaption,
+    List<Map<String, dynamic>>? deliveryAttempts,
     String? docTitle,
     pw.ImageProvider? logoImage, // optional company logo in the header band
   }) async {
-    final proofImgs = <pw.ImageProvider>[];
-    for (final u in (proofPhotoUrls ?? const <String>[]).take(3)) {
-      try { proofImgs.add(await networkImage(u)); } catch (_) {}
+    // Proof photos per attempt (capped so a long history stays printable).
+    final attemptImgs = <List<pw.ImageProvider>>[];
+    var imgBudget = 12;
+    for (final at in (deliveryAttempts ?? const <Map<String, dynamic>>[])) {
+      final imgs = <pw.ImageProvider>[];
+      for (final u in ((at['photos'] as List?) ?? const []).cast<String>()) {
+        if (imgBudget <= 0) break;
+        try { imgs.add(await networkImage(u)); imgBudget--; } catch (_) {}
+      }
+      attemptImgs.add(imgs);
     }
     final doc = pw.Document(
       title: docTitle,
@@ -755,34 +761,12 @@ class VoucherPdf {
           ),
         ],
 
-        // ── Proof of delivery (Delivery Order, delivery flow ON) ───────
-        if (proofImgs.isNotEmpty || (proofCaption != null && proofCaption.isNotEmpty)) ...[
+        // ── Delivery details (Delivery Order, delivery flow ON) ────────
+        if (deliveryAttempts != null && deliveryAttempts.isNotEmpty) ...[
           pw.SizedBox(height: 10),
-          pw.Container(
-            width: double.infinity,
-            padding: const pw.EdgeInsets.all(8),
-            decoration: pw.BoxDecoration(border: pw.Border.all(color: _border), borderRadius: pw.BorderRadius.circular(6)),
-            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-              pw.Text('PROOF OF DELIVERY', style: pw.TextStyle(fontSize: 8, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
-              if (proofImgs.isNotEmpty) ...[
-                pw.SizedBox(height: 5),
-                pw.Row(children: [
-                  for (final im in proofImgs)
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.only(right: 6),
-                      child: pw.ClipRRect(
-                        horizontalRadius: 4, verticalRadius: 4,
-                        child: pw.Image(im, width: 110, height: 82, fit: pw.BoxFit.cover),
-                      ),
-                    ),
-                ]),
-              ],
-              if (proofCaption != null && proofCaption.isNotEmpty) ...[
-                pw.SizedBox(height: 4),
-                pw.Text(proofCaption, style: pw.TextStyle(fontSize: 9, color: _muted)),
-              ],
-            ]),
-          ),
+          pw.Text('DELIVERY DETAILS', style: pw.TextStyle(fontSize: 8, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
+          for (var i = 0; i < deliveryAttempts.length; i++)
+            _deliveryAttemptBox(deliveryAttempts[i], i < attemptImgs.length ? attemptImgs[i] : const []),
         ],
 
         // ── Signature blocks ───────────────────────────────────────────
@@ -859,6 +843,67 @@ class VoucherPdf {
           ),
         ]),
       ),
+    );
+  }
+
+  /// One driver attempt on a Delivery Order: facts, GPS links, reason, note, photos.
+  static pw.Widget _deliveryAttemptBox(Map<String, dynamic> a, List<pw.ImageProvider> imgs) {
+    final status = a['status'] as String? ?? 'pending';
+    final accent = status == 'delivered' ? PdfColors.green700 : (status == 'failed' ? PdfColors.red700 : _muted);
+    final fields = ((a['fields'] as List?) ?? const []).cast<List>();
+    final links = ((a['links'] as List?) ?? const []).cast<List>();
+    final reason = a['reason'] as String?;
+    final note = a['note'] as String?;
+    pw.Widget kv(String k, String v) => pw.Container(
+          width: 118,
+          margin: const pw.EdgeInsets.only(right: 8, bottom: 5),
+          child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text(k.toUpperCase(), style: pw.TextStyle(fontSize: 6.5, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.5)),
+            pw.SizedBox(height: 1),
+            pw.Text(v, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+          ]),
+        );
+    return pw.Container(
+      margin: const pw.EdgeInsets.only(top: 5),
+      padding: const pw.EdgeInsets.fromLTRB(9, 6, 9, 3),
+      decoration: pw.BoxDecoration(
+        border: pw.Border(left: pw.BorderSide(color: accent, width: 2.5), top: pw.BorderSide(color: _border, width: 0.6), right: pw.BorderSide(color: _border, width: 0.6), bottom: pw.BorderSide(color: _border, width: 0.6)),
+      ),
+      child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Text('${a['title'] ?? ''}${(a['when'] ?? '').toString().isEmpty ? '' : '   ·   ${a['when']}'}',
+            style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: accent)),
+        pw.SizedBox(height: 5),
+        pw.Wrap(children: [for (final f in fields) kv('${f[0]}', '${f[1]}')]),
+        if (links.isNotEmpty)
+          pw.Wrap(children: [
+            for (final l in links)
+              pw.Container(
+                margin: const pw.EdgeInsets.only(right: 14, bottom: 5),
+                child: pw.Row(mainAxisSize: pw.MainAxisSize.min, children: [
+                  pw.Text('${l[0]}: ', style: pw.TextStyle(fontSize: 8.5, color: _muted)),
+                  pw.UrlLink(
+                    destination: '${l[2]}',
+                    child: pw.Text('${l[1]}', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blue800, decoration: pw.TextDecoration.underline)),
+                  ),
+                ]),
+              ),
+          ]),
+        if (reason != null && reason.isNotEmpty)
+          pw.Padding(padding: const pw.EdgeInsets.only(bottom: 4), child: pw.Text('Reason: $reason', style: pw.TextStyle(fontSize: 9.5, color: PdfColors.red700))),
+        if (note != null && note.isNotEmpty)
+          pw.Padding(padding: const pw.EdgeInsets.only(bottom: 4), child: pw.Text('Driver note: $note', style: pw.TextStyle(fontSize: 9, color: _muted))),
+        if (imgs.isNotEmpty)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 2, bottom: 4),
+            child: pw.Wrap(children: [
+              for (final im in imgs)
+                pw.Container(
+                  margin: const pw.EdgeInsets.only(right: 6, bottom: 4),
+                  child: pw.ClipRRect(horizontalRadius: 4, verticalRadius: 4, child: pw.Image(im, width: 105, height: 78, fit: pw.BoxFit.cover)),
+                ),
+            ]),
+          ),
+      ]),
     );
   }
 
