@@ -840,9 +840,10 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
           ),
           // Search + date range. On a phone the 340px search plus the date button did not
           // fit the screen; now the search takes the width and the filters wrap beneath it.
-          AdaptiveFilterRow(
-            searchWidth: 340,
-            search: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // Supplier search, date range and the three totals share ONE row on a
+          // wide screen (more room for the entries below); phones keep the stacked layout.
+          Builder(builder: (context) {
+            final searchCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Focus(
                 onKeyEvent: (_, event) {
                   if (!_showDropdown || event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -890,8 +891,8 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                     },
                   ),
                 ),
-            ]),
-            trailing: [
+            ]);
+            final trailingWidgets = <Widget>[
             if (_selectedSupplier != null) ...[
               OutlinedButton.icon(
                 icon: const Icon(Icons.date_range, size: 14),
@@ -913,15 +914,37 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 TextButton(onPressed: () => setState(() { _dateFrom = null; _dateTo = null; }), child: const Text('Clear', style: TextStyle(fontSize: 12))),
               ],
             ],
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (_selectedSupplier != null && _entries.isNotEmpty) ...[
-            AdaptiveKpiRow(children: [
+            ];
+            final showStats = _selectedSupplier != null && _entries.isNotEmpty;
+            final stats = <Widget>[
               _Stat(label: _dated ? 'Debit · selected period' : 'Total Debit', value: 'Rs. ${money(totalDebit)}', color: AppTheme.primary),
               _Stat(label: _dated ? 'Credit · selected period' : 'Total Credit', value: 'Rs. ${money(totalCredit)}', color: Colors.green.shade700),
               _Stat(label: _dated ? 'Net · selected period' : netBal <= 0 ? 'Net Payable' : 'Net Advance', value: 'Rs. ${money(netBal)}', color: netBal < 0 ? AppTheme.danger : Colors.green.shade700),
-            ]),
+            ];
+            if (context.isMobile || MediaQuery.of(context).size.width < 1000) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                AdaptiveFilterRow(searchWidth: 340, search: searchCol, trailing: trailingWidgets),
+                if (showStats) ...[const SizedBox(height: 12), AdaptiveKpiRow(children: stats)],
+              ]);
+            }
+            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 340, child: searchCol),
+              if (trailingWidgets.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Padding(padding: const EdgeInsets.only(top: 2), child: Row(mainAxisSize: MainAxisSize.min, children: trailingWidgets)),
+              ],
+              if (showStats) ...[
+                const SizedBox(width: 14),
+                Expanded(child: Row(children: [
+                  for (var i = 0; i < stats.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 10),
+                    Expanded(child: stats[i]),
+                  ],
+                ])),
+              ],
+            ]);
+          }),
+          if (_selectedSupplier != null && _entries.isNotEmpty) ...[
             // A date range also shows the ledger from its very beginning.
             if (_dated) ...[
               const SizedBox(height: 8),
