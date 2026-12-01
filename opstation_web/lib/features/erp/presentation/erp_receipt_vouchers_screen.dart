@@ -18,6 +18,7 @@ import '../../../core/pdf/cash_voucher_print.dart';
 import '../../../core/pdf/payment_receipt_print.dart';
 import 'pending_collections_sheet.dart';
 import 'record_collection_dialog.dart';
+import 'collection_approval.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../widgets/opening_date_guard.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
@@ -60,6 +61,8 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   bool _saving = false;
   bool _paperless = false; // Admin Settings -> Go Paperless
   int _pendingCount = 0;
+  CollectionApprovalState _appr = const CollectionApprovalState(); // approval layer for collections
+  int _awaitingCount = 0;
   String _handNote = ''; // cash handed-in difference, saved in the voucher notes
   OverlayEntry? _ctxOverlay;
 
@@ -70,7 +73,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   @override void initState() {
     super.initState();
     _voucherDate = DateTime.now(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate);
-    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); _loadPaperless(); _loadPendingCount(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); _loadPaperless(); _loadApproval(); });
     _addLine();
   }
   @override void dispose() { _ctxOverlay?.remove(); _voucherDateCtrl.dispose(); _totalVN.dispose(); for (final l in _lines) {
@@ -432,8 +435,28 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   Future<void> _loadPendingCount() async {
     final orgId = _orgId;
     if (orgId == null) return;
-    final n = await PendingCollectionsSheet.count(orgId, exclude: _addedKeys);
+    final n = await PendingCollectionsSheet.count(orgId, exclude: _addedKeys, approvalOn: _appr.on);
     if (mounted) setState(() => _pendingCount = n);
+  }
+
+  Future<void> _loadApproval() async {
+    final orgId = _orgId;
+    if (orgId == null) { await Future.delayed(const Duration(milliseconds: 500)); if (mounted) _loadApproval(); return; }
+    final st = await CollectionApprovalState.load(orgId);
+    if (mounted) setState(() => _appr = st);
+    await _loadPendingCount();
+    if (st.on && (st.isApprover || st.canManage)) {
+      final a = await PendingCollectionsSheet.countAwaiting(orgId);
+      if (mounted) setState(() => _awaitingCount = a);
+    }
+  }
+
+  Future<void> _openApprovals() async {
+    final orgId = _orgId;
+    if (orgId == null) return;
+    final label = {for (final c in _customerList) '${c['id']}': _customerLabelOf(c)};
+    await PendingCollectionsSheet.showApprovals(context, orgId: orgId, customerLabel: label, approval: _appr);
+    if (mounted) _loadApproval();
   }
 
   String _customerLabelOf(Map<String, dynamic> c) => '${c['code'] != null ? '${c['code']} — ' : ''}${c['shop_name'] ?? ''}';
@@ -442,7 +465,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     final orgId = _orgId;
     if (orgId == null || _isLocked) return;
     final label = {for (final c in _customerList) '${c['id']}': _customerLabelOf(c)};
-    final pick = await PendingCollectionsSheet.show(context, orgId: orgId, exclude: _addedKeys, customerLabel: label);
+    final pick = await PendingCollectionsSheet.show(context, orgId: orgId, exclude: _addedKeys, customerLabel: label, approvalOn: _appr.on);
     if (pick == null || pick.rows.isEmpty || !mounted) return;
     setState(() {
       // the empty starter line goes; real lines stay
@@ -479,6 +502,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     final res = await RecordCollectionDialog.show(context, RecordCollectionDialog(
       orgId: orgId, branchId: _branchId, userId: u.id, userName: u.name,
       paperless: _paperless, customers: customers, cashAccounts: _cashAccounts,
+      approvalOn: _appr.on, canSelfApprove: _appr.canSelfApprove,
     ));
     if (res == null || !mounted) return;
     if (res.warning != null) {
@@ -629,6 +653,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
             Text(_currentVoucher?['voucher_number'] as String? ?? 'New Voucher', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             Row(children: [Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1), decoration: BoxDecoration(color: (_isLocked ? Colors.green : Colors.orange).withOpacity(0.1), borderRadius: BorderRadius.circular(4)), child: Text(_isLocked ? '🔒 Posted & Locked' : '✏️ Draft', style: TextStyle(fontSize: 11, color: _isLocked ? Colors.green : Colors.orange, fontWeight: FontWeight.w600)))]),
           ])),
+          if (_appr.on && (_appr.isApprover || _appr.canManage)) Padding(padding: const EdgeInsets.only(right: 6), child: OutlinedButton.icon(icon: const Icon(Icons.fact_check_outlined, size: 15), label: Text('Approvals ($_awaitingCount)', style: const TextStyle(fontSize: 12)), onPressed: _openApprovals, style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB45309), side: const BorderSide(color: Color(0xFFB45309)), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)))),
           OutlinedButton.icon(icon: const Icon(Icons.add_card_outlined, size: 15), label: const Text('Record collection', style: TextStyle(fontSize: 12)), onPressed: _recordCollection, style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8))),
           const SizedBox(width: 6),
           if (_currentVoucher != null) IconButton(icon: const Icon(Icons.history_outlined, size: 20), onPressed: _showAuditTrail, tooltip: 'Audit Trail'),

@@ -351,6 +351,18 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.collections_approval',
+    'Require approval for collections',
+    'When ON, a collection (from the field, the office or a customer page) must be '
+        'approved before it can be added to a Cash Receipt Voucher. The approvers are '
+        'chosen by a master admin (Receipt Vouchers → Approvals → Approvers), any one of '
+        'them can approve, and nobody approves their own entry unless they are the only '
+        'approver. Approvers can tick several collections and approve or reject them in one go; '
+        'a rejection needs a reason. Collections recorded before you turn this on also need '
+        'approval. When OFF, collections go to Pending collections as before.',
+  ),
+
+  _AdminToggle(
     'org.delivery_flow_enabled',
     'Delivery flow for Delivery Orders',
     'When ON, Delivery Orders track delivery separately from invoicing: a DO '
@@ -1062,6 +1074,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.aging_alert',
     'org.si_price_editable',
     'org.go_paperless',
+    'org.collections_approval',
     'org.delivery_flow_enabled',
     'org.foc_enabled',
     'org.customer_targets_enabled',

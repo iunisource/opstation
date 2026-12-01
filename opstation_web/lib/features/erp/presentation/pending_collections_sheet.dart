@@ -10,18 +10,19 @@ import '../../../core/format/money.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
+import 'collection_approval.dart';
 
 /// One recorded payment waiting to be put on a Cash Receipt Voucher
 /// (a row of the `pending_collections` view).
 class PendingRow {
   final String sourceType, sourceId, customerId, customerName, receiptNo, manualRef;
-  final String collectedById, collectedByName, mode, origin, proofPath, bankRef;
+  final String collectedById, collectedByName, mode, origin, proofPath, bankRef, approvalStatus, approvedBy, rejectReason;
   final double amount;
   final DateTime? at;
   PendingRow({
     required this.sourceType, required this.sourceId, required this.customerId, required this.customerName,
     required this.receiptNo, required this.manualRef, required this.collectedById, required this.collectedByName,
-    required this.mode, required this.origin, required this.amount, required this.at, this.proofPath = '', this.bankRef = '',
+    required this.mode, required this.origin, required this.amount, required this.at, this.proofPath = '', this.bankRef = '', this.approvalStatus = 'pending', this.approvedBy = '', this.rejectReason = '',
   });
   String get key => '$sourceType:$sourceId';
   bool get isBank => mode == 'cheque' || mode == 'bank';
@@ -41,6 +42,9 @@ class PendingRow {
         at: DateTime.tryParse('${m['collected_at'] ?? ''}'),
         proofPath: '${m['proof_path'] ?? ''}',
         bankRef: '${m['bank_ref'] ?? ''}',
+        approvalStatus: '${m['approval_status'] ?? 'pending'}',
+        approvedBy: '${m['approved_by_name'] ?? ''}',
+        rejectReason: '${m['reject_reason'] ?? ''}',
       );
 }
 
@@ -56,19 +60,44 @@ class PendingCollectionsSheet extends StatefulWidget {
   final String orgId;
   final Set<String> exclude; // keys already added to the voucher being edited
   final Map<String, String> customerLabel; // customer id -> label shown / used on the line
-  const PendingCollectionsSheet({super.key, required this.orgId, required this.exclude, required this.customerLabel});
+  final bool approvalOn; // collections need approval before they can go on a voucher
+  final bool approveMode; // the approvers' view: approve / reject instead of adding lines
+  final CollectionApprovalState approval;
+  const PendingCollectionsSheet({
+    super.key, required this.orgId, required this.exclude, required this.customerLabel,
+    this.approvalOn = false, this.approveMode = false, this.approval = const CollectionApprovalState(),
+  });
 
-  static Future<int> count(String orgId, {Set<String> exclude = const {}}) async {
+  /// Collections that can be added to a voucher now (with approval on: only approved ones).
+  static Future<int> count(String orgId, {Set<String> exclude = const {}, bool approvalOn = false}) async {
     try {
-      final r = await Supabase.instance.client.from('pending_collections').select('source_type, source_id').eq('org_id', orgId);
-      return (r as List).where((m) => !exclude.contains('${m['source_type']}:${m['source_id']}')).length;
+      final r = await Supabase.instance.client.from('pending_collections').select('source_type, source_id, approval_status').eq('org_id', orgId);
+      return (r as List).where((m) => !exclude.contains('${m['source_type']}:${m['source_id']}') && (!approvalOn || '${m['approval_status']}' == 'approved')).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Collections still waiting for a decision.
+  static Future<int> countAwaiting(String orgId) async {
+    try {
+      final r = await Supabase.instance.client.from('pending_collections').select('source_id').eq('org_id', orgId).eq('approval_status', 'pending');
+      return (r as List).length;
     } catch (_) {
       return 0;
     }
   }
 
   static Future<PendingPick?> show(BuildContext context,
-      {required String orgId, required Set<String> exclude, required Map<String, String> customerLabel}) {
+      {required String orgId, required Set<String> exclude, required Map<String, String> customerLabel, bool approvalOn = false}) =>
+      _open(context, PendingCollectionsSheet(orgId: orgId, exclude: exclude, customerLabel: customerLabel, approvalOn: approvalOn));
+
+  /// The approvers' list: approve or reject one or many.
+  static Future<void> showApprovals(BuildContext context,
+      {required String orgId, required Map<String, String> customerLabel, required CollectionApprovalState approval}) =>
+      _open(context, PendingCollectionsSheet(orgId: orgId, exclude: const {}, customerLabel: customerLabel, approvalOn: true, approveMode: true, approval: approval));
+
+  static Future<PendingPick?> _open(BuildContext context, PendingCollectionsSheet sheet) {
     final w = MediaQuery.of(context).size.width;
     return showGeneralDialog<PendingPick>(
       context: context,
@@ -81,11 +110,7 @@ class PendingCollectionsSheet extends StatefulWidget {
         child: Material(
           elevation: 16,
           color: Colors.white,
-          child: SizedBox(
-            width: math.min(800, w),
-            height: double.infinity,
-            child: PendingCollectionsSheet(orgId: orgId, exclude: exclude, customerLabel: customerLabel),
-          ),
+          child: SizedBox(width: math.min(800, w), height: double.infinity, child: sheet),
         ),
       ),
       transitionBuilder: (ctx, anim, _, child) =>
@@ -106,6 +131,9 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
   bool _oldestFirst = true;
   final Set<String> _sel = {};
   final _handedCtrl = TextEditingController();
+  String _q = ''; // search: collected-by, customer, amount, receipt no.
+  String _status = 'pending'; // approvers' view: pending | approved | rejected
+  bool _deciding = false;
 
   @override
   void initState() {
@@ -135,18 +163,79 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
     return r.customerName.isNotEmpty ? r.customerName : r.customerId;
   }
 
+  bool _matches(PendingRow r) {
+    final q = _q.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final digits = q.replaceAll(',', '');
+    return r.collectedByName.toLowerCase().contains(q) ||
+        _cust(r).toLowerCase().contains(q) ||
+        r.receiptNo.toLowerCase().contains(q) ||
+        r.manualRef.toLowerCase().contains(q) ||
+        r.amount.toStringAsFixed(2).contains(digits) ||
+        r.amount.round().toString().contains(digits);
+  }
+
+  /// Can this row be ticked? Pull view: approved only (when approval is on). Approvers' view: not your own entry.
+  bool _selectable(PendingRow r) {
+    if (widget.approveMode) return !_isOwn(r);
+    return !widget.approvalOn || r.approvalStatus == 'approved';
+  }
+
+  bool _isOwn(PendingRow r) => widget.approval.me.isNotEmpty && r.collectedById == widget.approval.me && !widget.approval.sole;
+
   List<PendingRow> get _shown {
     var l = _rows.where((r) {
+      if (widget.approveMode) {
+        if (r.approvalStatus != _status) return false;
+      } else if (widget.approvalOn && r.approvalStatus == 'rejected') {
+        return false;
+      }
       if (_filter == 'cash' && r.isBank) return false;
       if (_filter == 'bank' && !r.isBank) return false;
       if (_sp != null && r.collectedByName != _sp) return false;
-      return true;
+      return _matches(r);
     }).toList();
     l.sort((a, b) {
       final c = (a.at ?? DateTime(2000)).compareTo(b.at ?? DateTime(2000));
       return _oldestFirst ? c : -c;
     });
     return l;
+  }
+
+  Future<void> _decide(bool approve) async {
+    final items = [for (final r in _rows) if (_sel.contains(r.key)) {'source_type': r.sourceType, 'source_id': r.sourceId}];
+    if (items.isEmpty) return;
+    String? reason;
+    if (!approve) {
+      final ctrl = TextEditingController();
+      reason = await showDialog<String>(
+        context: context,
+        builder: (dctx) => AlertDialog(
+          title: Text('Reject ${items.length} collection${items.length == 1 ? '' : 's'}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          content: TextField(controller: ctrl, autofocus: true, maxLines: 2, decoration: const InputDecoration(labelText: 'Reason (required)')),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dctx).pop(), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => ctrl.text.trim().isEmpty ? null : Navigator.of(dctx).pop(ctrl.text.trim()),
+              child: const Text('Reject'),
+            ),
+          ],
+        ),
+      );
+      if (reason == null) return;
+    }
+    setState(() => _deciding = true);
+    try {
+      final res = await decideCollections(widget.orgId, items, approve, reason: reason);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(decisionSummary(res, approve)), behavior: SnackBarBehavior.floating));
+      _sel.clear();
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not save the decision', e))));
+    }
+    if (mounted) setState(() => _deciding = false);
   }
 
   double get _selTotal => _rows.where((r) => _sel.contains(r.key)).fold(0.0, (s, r) => s + r.amount);
@@ -195,10 +284,13 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cash = _rows.where((r) => !r.isBank).length, bank = _rows.where((r) => r.isBank).length;
-    final people = {for (final r in _rows) if (r.collectedByName.isNotEmpty) r.collectedByName}.toList()..sort();
+    final scope = _rows.where((r) => widget.approveMode ? r.approvalStatus == _status : !(widget.approvalOn && r.approvalStatus == 'rejected')).toList();
+    final cash = scope.where((r) => !r.isBank).length, bank = scope.where((r) => r.isBank).length;
+    final people = {for (final r in scope) if (r.collectedByName.isNotEmpty) r.collectedByName}.toList()..sort();
     final shown = _shown;
-    final allShownSelected = shown.isNotEmpty && shown.every((r) => _sel.contains(r.key));
+    final pickable = shown.where(_selectable).toList();
+    final allShownSelected = pickable.isNotEmpty && pickable.every((r) => _sel.contains(r.key));
+    int nStatus(String st) => _rows.where((r) => r.approvalStatus == st).length;
     final handed = double.tryParse(_handedCtrl.text.replaceAll(',', '').trim());
     final diff = handed == null ? null : handed - _selTotal;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -206,13 +298,28 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
         padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
-              Text('Pending collections', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              SizedBox(height: 3),
-              Text('Recorded by field teams and office staff, not yet on a Cash Receipt Voucher. Tick the ones you have received and add them as lines.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.approveMode ? 'Collections for approval' : 'Pending collections', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text(
+                widget.approveMode
+                    ? 'Tick one or many and approve or reject. Only approved collections can be added to a Cash Receipt Voucher.'
+                    : widget.approvalOn
+                        ? 'Recorded by field teams and office staff. Only approved collections can be added; the rest are waiting for an approver.'
+                        : 'Recorded by field teams and office staff, not yet on a Cash Receipt Voucher. Tick the ones you have received and add them as lines.',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
             ]),
           ),
+          if (widget.approveMode && widget.approval.canManage)
+            TextButton.icon(
+              icon: const Icon(Icons.manage_accounts_outlined, size: 16),
+              label: const Text('Approvers'),
+              onPressed: () async {
+                final ok = await CollectionApproversDialog.show(context, widget.orgId);
+                if (ok == true && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Approvers saved')));
+              },
+            ),
           IconButton(icon: const Icon(Icons.close, size: 20), onPressed: () => Navigator.of(context).pop()),
         ]),
       ),
@@ -220,9 +327,17 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
       Padding(
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 10),
         child: Row(children: [
+          if (widget.approveMode) ...[
+            _pill('Awaiting · ${nStatus('pending')}', _status == 'pending', () => setState(() { _status = 'pending'; _sel.clear(); })),
+            _pill('Approved · ${nStatus('approved')}', _status == 'approved', () => setState(() { _status = 'approved'; _sel.clear(); })),
+            _pill('Rejected · ${nStatus('rejected')}', _status == 'rejected', () => setState(() { _status = 'rejected'; _sel.clear(); })),
+            const SizedBox(width: 8),
+            Container(width: 1, height: 18, color: const Color(0xFFCBD5E1)),
+            const SizedBox(width: 8),
+          ],
           _pill('Cash · $cash', _filter == 'cash', () => setState(() => _filter = 'cash')),
           _pill('Bank / Cheque · $bank', _filter == 'bank', () => setState(() => _filter = 'bank')),
-          _pill('All · ${_rows.length}', _filter == 'all', () => setState(() => _filter = 'all')),
+          _pill('All · ${scope.length}', _filter == 'all', () => setState(() => _filter = 'all')),
           const Spacer(),
           if (people.length > 1)
             DropdownButton<String?>(
@@ -240,6 +355,16 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
           _pill(_oldestFirst ? 'Oldest first' : 'Newest first', false, () => setState(() => _oldestFirst = !_oldestFirst)),
         ]),
       ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+        child: TextField(
+          decoration: const InputDecoration(
+            isDense: true, hintText: 'Search collected-by, customer, amount or receipt no.',
+            prefixIcon: Icon(Icons.search, size: 18), contentPadding: EdgeInsets.symmetric(vertical: 9),
+          ),
+          onChanged: (v) => setState(() => _q = v),
+        ),
+      ),
       Container(
         color: const Color(0xFFF8FAFC),
         padding: const EdgeInsets.fromLTRB(14, 6, 18, 6),
@@ -248,8 +373,8 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
             width: 34,
             child: Checkbox(
               value: allShownSelected,
-              onChanged: shown.isEmpty ? null : (v) => setState(() {
-                    if (v == true) { _sel.addAll(shown.map((r) => r.key)); } else { _sel.removeAll(shown.map((r) => r.key)); }
+              onChanged: pickable.isEmpty ? null : (v) => setState(() {
+                    if (v == true) { _sel.addAll(pickable.map((r) => r.key)); } else { _sel.removeAll(pickable.map((r) => r.key)); }
                   }),
             ),
           ),
@@ -267,21 +392,22 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
             : _error != null
                 ? Center(child: Text(_error!, style: const TextStyle(color: Colors.red)))
                 : shown.isEmpty
-                    ? const Center(child: Text('Nothing pending.', style: TextStyle(color: AppTheme.textSecondary)))
+                    ? Center(child: Text(widget.approveMode ? 'Nothing here.' : (widget.approvalOn && _rows.isNotEmpty ? 'Nothing approved yet. Collections waiting for approval are not shown here.' : 'Nothing pending.'), style: TextStyle(color: AppTheme.textSecondary)))
                     : ListView.builder(
                         itemCount: shown.length,
                         itemBuilder: (_, i) {
                           final r = shown[i];
-                          final on = _sel.contains(r.key);
+                          final can = _selectable(r);
+                          final on = can && _sel.contains(r.key);
                           final no = r.receiptNo.isNotEmpty ? r.receiptNo : (r.manualRef.isNotEmpty ? r.manualRef : '—');
                           return InkWell(
-                            onTap: () => setState(() { if (on) { _sel.remove(r.key); } else { _sel.add(r.key); } }),
+                            onTap: !can ? null : () => setState(() { if (on) { _sel.remove(r.key); } else { _sel.add(r.key); } }),
                             child: Container(
-                              color: on ? const Color(0xFFEFF6FF) : null,
+                              color: on ? const Color(0xFFEFF6FF) : (can ? null : const Color(0xFFF8FAFC)),
                               decoration: on ? null : const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9)))),
                               padding: const EdgeInsets.fromLTRB(14, 4, 18, 4),
                               child: Row(children: [
-                                SizedBox(width: 34, child: Checkbox(value: on, onChanged: (v) => setState(() { if (v == true) { _sel.add(r.key); } else { _sel.remove(r.key); } }))),
+                                SizedBox(width: 34, child: Checkbox(value: on, onChanged: !can ? null : (v) => setState(() { if (v == true) { _sel.add(r.key); } else { _sel.remove(r.key); } }))),
                                 SizedBox(
                                   width: 104,
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -302,6 +428,16 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
                                         ),
                                     ]),
                                     if (r.isBank) Text(r.mode == 'cheque' ? 'Cheque' : 'Bank transfer', style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
+                                    if (widget.approvalOn)
+                                      Row(children: [
+                                        if (r.approvalStatus == 'approved')
+                                          _tag('Approved${r.approvedBy.isEmpty ? '' : ' · ${r.approvedBy}'}', const Color(0xFFDCFCE7), const Color(0xFF15803D))
+                                        else if (r.approvalStatus == 'rejected')
+                                          Flexible(child: _tag('Rejected${r.rejectReason.isEmpty ? '' : ' · ${r.rejectReason}'}', const Color(0xFFFEE2E2), const Color(0xFFB91C1C)))
+                                        else
+                                          _tag('Awaiting approval', const Color(0xFFFEF3C7), const Color(0xFFB45309)),
+                                        if (widget.approveMode && _isOwn(r)) _tag('Your entry', const Color(0xFFE2E8F0), const Color(0xFF475569)),
+                                      ]),
                                   ]),
                                 ),
                                 Expanded(
@@ -322,6 +458,34 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
                         },
                       ),
       ),
+      if (widget.approveMode)
+        Container(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+          decoration: const BoxDecoration(color: Color(0xFFF8FAFC), border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
+          child: Row(children: [
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Selected', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              Text('${_sel.length} receipt${_sel.length == 1 ? '' : 's'} · Rs. ${money(_selTotal)}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            ]),
+            const Spacer(),
+            OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+            const SizedBox(width: 10),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+              onPressed: _sel.isEmpty || _deciding ? null : () => _decide(false),
+              child: Text('Reject ${_sel.length}'),
+            ),
+            const SizedBox(width: 10),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
+              onPressed: _sel.isEmpty || _deciding ? null : () => _decide(true),
+              child: _deciding
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : Text('Approve ${_sel.length}'),
+            ),
+          ]),
+        )
+      else
       Container(
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: const BoxDecoration(color: Color(0xFFF8FAFC), border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),

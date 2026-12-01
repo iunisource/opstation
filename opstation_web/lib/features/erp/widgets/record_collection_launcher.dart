@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/layout/main_layout.dart' show selectedBranchProvider;
 import '../../../core/permissions/access_control.dart';
 import '../../auth/auth_controller.dart';
+import '../presentation/collection_approval.dart';
 import '../presentation/record_collection_dialog.dart';
 
 /// "Record collection" for one customer (the Receivables tab of Customer 360).
@@ -29,6 +30,7 @@ Future<RecordedCollection?> openRecordCollection(
     paperless = (r as List).any((e) => '${e['value']}'.toLowerCase() == 'true');
   } catch (_) {}
 
+  final appr = await CollectionApprovalState.load(orgId);
   var canPost = false;
   try {
     final ac = await ref.read(accessProvider.future);
@@ -60,6 +62,7 @@ Future<RecordedCollection?> openRecordCollection(
       orgId: orgId, branchId: bid, userId: u.id, userName: u.name,
       paperless: paperless, customers: [preset], cashAccounts: cash,
       canPost: canPost, presetCustomer: preset, outstanding: outstanding,
+      approvalOn: appr.on, canSelfApprove: appr.canSelfApprove,
     ),
   );
   if (res == null || !context.mounted) return res;

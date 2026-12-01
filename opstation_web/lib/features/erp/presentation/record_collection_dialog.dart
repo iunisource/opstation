@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
+import 'collection_approval.dart';
 import 'pending_collections_sheet.dart' show collectionLineDescription;
 
 class _CrvOutcome {
@@ -43,10 +44,12 @@ class RecordCollectionDialog extends StatefulWidget {
   final bool canPost; // may post a CRV here (Receipt Vouchers access); false hides the switch
   final Map<String, dynamic>? presetCustomer; // opened from a customer: that customer is fixed
   final double outstanding;
+  final bool approvalOn; // collections need approval before posting
+  final bool canSelfApprove; // the user is the only approver, so may approve their own entry
   const RecordCollectionDialog({
     super.key, required this.orgId, required this.branchId, required this.userId, required this.userName,
     required this.paperless, required this.customers, required this.cashAccounts,
-    this.canPost = true, this.presetCustomer, this.outstanding = 0,
+    this.canPost = true, this.presetCustomer, this.outstanding = 0, this.approvalOn = false, this.canSelfApprove = false,
   });
 
   static Future<RecordedCollection?> show(BuildContext context, RecordCollectionDialog d) =>
@@ -197,6 +200,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
     if (amount <= 0) return setState(() => _err = 'Enter the amount received.');
     if (!widget.paperless && manual.isEmpty) return setState(() => _err = 'Enter the manual CR ref (paper receipt number).');
     if (_mode != 'cash' && _bankRefCtrl.text.trim().isEmpty) return setState(() => _err = _mode == 'cheque' ? 'Enter the cheque number and bank.' : 'Enter the bank transfer reference.');
+    if (_autoPost && (!widget.canPost || (widget.approvalOn && !widget.canSelfApprove))) _autoPost = false;
     if (_autoPost && !widget.canPost) return setState(() => _err = 'You do not have access to post a voucher.');
     if (_autoPost && _cashAccId == null) return setState(() => _err = 'Choose the account the money was received into.');
     setState(() { _busy = true; _err = null; });
@@ -231,6 +235,9 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
       String? crvNo, warn;
       if (_autoPost) {
         try {
+          if (widget.approvalOn) {
+            await decideCollections(widget.orgId, [{'source_type': 'office', 'source_id': id}], true);
+          }
           final o = await _postCrv(c, id, receiptNo, manual, amount);
           if (o.error == null) {
             crvNo = o.voucherNumber;
@@ -370,8 +377,13 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
             _label('Notes (optional)'),
             TextField(controller: _notesCtrl, decoration: const InputDecoration(isDense: true)),
             const SizedBox(height: 12),
-            if (!widget.canPost)
-              const Text('This payment goes to Pending collections. An accountant posts it on a Receipt Voucher.', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))
+            if (!widget.canPost || (widget.approvalOn && !widget.canSelfApprove))
+              Text(
+                widget.approvalOn
+                    ? 'Approval is required: this payment waits in Pending collections until an approver approves it, then it can be posted on a Receipt Voucher.'
+                    : 'This payment goes to Pending collections. An accountant posts it on a Receipt Voucher.',
+                style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+              )
             else
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
