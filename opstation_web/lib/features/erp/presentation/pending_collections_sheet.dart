@@ -204,6 +204,24 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
     return l;
   }
 
+  Future<void> _cancelDecisions() async {
+    final items = [for (final r in _rows) if (_sel.contains(r.key)) {'source_type': r.sourceType, 'source_id': r.sourceId}];
+    if (items.isEmpty) return;
+    setState(() => _deciding = true);
+    try {
+      final res = await cancelDecisions(widget.orgId, items);
+      if (!mounted) return;
+      final done = (res['done'] as num?)?.toInt() ?? 0, onV = (res['skipped_on_voucher'] as num?)?.toInt() ?? 0;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('$done moved back to awaiting${onV > 0 ? ' · $onV already on a voucher' : ''}'), behavior: SnackBarBehavior.floating));
+      _sel.clear();
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not cancel', e))));
+    }
+    if (mounted) setState(() => _deciding = false);
+  }
+
   Future<void> _decide(bool approve) async {
     final items = [for (final r in _rows) if (_sel.contains(r.key)) {'source_type': r.sourceType, 'source_id': r.sourceId}];
     if (items.isEmpty) return;
@@ -472,19 +490,30 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
             const Spacer(),
             OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
             const SizedBox(width: 10),
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
-              onPressed: _sel.isEmpty || _deciding ? null : () => _decide(false),
-              child: Text('Reject ${_sel.length}'),
-            ),
-            const SizedBox(width: 10),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
-              onPressed: _sel.isEmpty || _deciding ? null : () => _decide(true),
-              child: _deciding
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : Text('Approve ${_sel.length}'),
-            ),
+            if (_status != 'rejected') ...[
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+                onPressed: _sel.isEmpty || _deciding ? null : () => _decide(false),
+                child: Text('Reject ${_sel.length}'),
+              ),
+              const SizedBox(width: 10),
+            ],
+            if (_status != 'pending') ...[
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB45309), side: const BorderSide(color: Color(0xFFB45309))),
+                onPressed: _sel.isEmpty || _deciding ? null : _cancelDecisions,
+                child: Text(_status == 'approved' ? 'Cancel approval ${_sel.length}' : 'Re-open ${_sel.length}'),
+              ),
+              const SizedBox(width: 10),
+            ],
+            if (_status != 'approved')
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
+                onPressed: _sel.isEmpty || _deciding ? null : () => _decide(true),
+                child: _deciding
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : Text('Approve ${_sel.length}'),
+              ),
           ]),
         )
       else

@@ -36,6 +36,12 @@ Future<Map<String, dynamic>> decideCollections(String orgId, List<Map<String, St
   return Map<String, dynamic>.from(r as Map);
 }
 
+/// Cancel an approval or a rejection: the collection goes back to "awaiting".
+Future<Map<String, dynamic>> cancelDecisions(String orgId, List<Map<String, String>> items) async {
+  final r = await Supabase.instance.client.rpc('cancel_collection_decisions', params: {'p_org': orgId, 'p_items': items});
+  return Map<String, dynamic>.from(r as Map);
+}
+
 String decisionSummary(Map<String, dynamic> r, bool approve) {
   final done = (r['done'] as num?)?.toInt() ?? 0;
   final own = (r['skipped_own'] as num?)?.toInt() ?? 0;
