@@ -123,7 +123,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
       await c.from('crv_voucher_lines').insert({
         'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': 'customer', 'account_id': _cust!['id'],
         'account_name': _cust!['label'],
-        'description': collectionLineDescription(receiptNo: receiptNo, manualRef: manual, collectedBy: widget.userName),
+        'description': collectionLineDescription(receiptNo: receiptNo, manualRef: manual, collectedBy: widget.userName, mode: _mode, bankRef: _bankRefCtrl.text.trim()),
         'amount': amount, 'line_order': 0, 'source_type': 'office', 'source_id': collectionId,
         if (receiptNo.isNotEmpty) 'receipt_no': receiptNo,
         if (manual.isNotEmpty) 'manual_ref': manual,
@@ -183,6 +183,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
     if (_cust == null) return setState(() => _err = 'Choose the customer.');
     if (amount <= 0) return setState(() => _err = 'Enter the amount received.');
     if (!widget.paperless && manual.isEmpty) return setState(() => _err = 'Enter the manual CR ref (paper receipt number).');
+    if (_mode != 'cash' && _bankRefCtrl.text.trim().isEmpty) return setState(() => _err = _mode == 'cheque' ? 'Enter the cheque number and bank.' : 'Enter the bank transfer reference.');
     if (_autoPost && _cashAccId == null) return setState(() => _err = 'Choose the account the money was received into.');
     setState(() { _busy = true; _err = null; });
     final c = Supabase.instance.client;
@@ -317,7 +318,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
             ]),
             if (bankLike) ...[
               const SizedBox(height: 12),
-              _label(_mode == 'cheque' ? 'Cheque no. / bank (optional)' : 'Bank reference (optional)'),
+              _label(_mode == 'cheque' ? 'Cheque no. / bank *' : 'Bank reference (transaction / IBAN ref) *'),
               TextField(controller: _bankRefCtrl, decoration: const InputDecoration(isDense: true)),
             ],
             const SizedBox(height: 12),

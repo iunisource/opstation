@@ -456,7 +456,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         l.accountType = 'customer';
         l.accountId = r.customerId;
         l.accountName = label[r.customerId] ?? (r.customerName.isNotEmpty ? r.customerName : r.customerId);
-        l.descCtrl.text = collectionLineDescription(receiptNo: r.receiptNo, manualRef: r.manualRef, collectedBy: r.collectedByName);
+        l.descCtrl.text = collectionLineDescription(receiptNo: r.receiptNo, manualRef: r.manualRef, collectedBy: r.collectedByName, mode: r.mode, bankRef: r.bankRef);
         l.amtCtrl.text = r.amount.toStringAsFixed(2);
         l.sourceType = r.sourceType;
         l.sourceId = r.sourceId;
@@ -493,7 +493,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   }
 
   /// Receipt of one CRV line, for the customer: share on WhatsApp or print / save as PDF.
-  void _lineMenu(int i, String action) {
+  Future<void> _lineMenu(int i, String action) async {
     final v = _currentVoucher;
     if (v == null || i >= _lines.length) return;
     final l = _lines[i];
@@ -504,16 +504,33 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     final reference = hasNo ? (l.manualRef ?? '') : l.descCtrl.text.trim();
     final orgName = ref.read(currentUserProvider)?.orgName ?? '';
     final branchName = (ref.read(selectedBranchProvider)?['name'] as String?) ?? '';
+    // Payment mode, bank details and the attachment live on the office collection (when there is one).
+    var payMode = 'cash', bankRef = '', proofUrl = '', proofIsPdf = false;
+    if (l.sourceType == 'office' && l.sourceId != null) {
+      try {
+        final c = Supabase.instance.client;
+        final o = await c.from('office_collections').select('mode, bank_ref, proof_path').eq('id', l.sourceId!).maybeSingle();
+        payMode = '${o?['mode'] ?? 'cash'}';
+        bankRef = '${o?['bank_ref'] ?? ''}';
+        final pp = '${o?['proof_path'] ?? ''}';
+        if (pp.isNotEmpty) {
+          proofUrl = await c.storage.from('collection-proofs').createSignedUrl(pp, 3600);
+          proofIsPdf = pp.toLowerCase().endsWith('.pdf');
+        }
+      } catch (_) {}
+    }
+    final bankDetails = payMode == 'cash' ? '' : '${payMode == 'cheque' ? 'Cheque' : 'Bank transfer'}${bankRef.isEmpty ? '' : ' · $bankRef'}';
     if (action == 'whatsapp') {
       final cust = _customerList.firstWhere((c) => '${c['id']}' == l.accountId, orElse: () => <String, dynamic>{});
       shareOnWhatsApp(
-        paymentReceiptText(orgName: orgName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt, reference: reference, receivedIn: _cashAccountName),
+        paymentReceiptText(orgName: orgName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt, reference: reference, receivedIn: _cashAccountName, bankDetails: bankDetails),
         phone: '${cust['phone'] ?? ''}',
       );
     } else {
       openPaymentReceiptPrint(
         orgName: orgName, branchName: branchName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt,
         reference: reference, receivedIn: _cashAccountName, voucherNo: vNo,
+        bankDetails: bankDetails, proofUrl: proofUrl, proofIsPdf: proofIsPdf,
       );
     }
   }

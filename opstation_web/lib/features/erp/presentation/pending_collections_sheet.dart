@@ -15,13 +15,13 @@ import '../../../core/utils/friendly_error.dart';
 /// (a row of the `pending_collections` view).
 class PendingRow {
   final String sourceType, sourceId, customerId, customerName, receiptNo, manualRef;
-  final String collectedById, collectedByName, mode, origin, proofPath;
+  final String collectedById, collectedByName, mode, origin, proofPath, bankRef;
   final double amount;
   final DateTime? at;
   PendingRow({
     required this.sourceType, required this.sourceId, required this.customerId, required this.customerName,
     required this.receiptNo, required this.manualRef, required this.collectedById, required this.collectedByName,
-    required this.mode, required this.origin, required this.amount, required this.at, this.proofPath = '',
+    required this.mode, required this.origin, required this.amount, required this.at, this.proofPath = '', this.bankRef = '',
   });
   String get key => '$sourceType:$sourceId';
   bool get isBank => mode == 'cheque' || mode == 'bank';
@@ -40,6 +40,7 @@ class PendingRow {
         amount: (m['amount'] as num?)?.toDouble() ?? 0,
         at: DateTime.tryParse('${m['collected_at'] ?? ''}'),
         proofPath: '${m['proof_path'] ?? ''}',
+        bankRef: '${m['bank_ref'] ?? ''}',
       );
 }
 
@@ -384,11 +385,13 @@ const _hd = TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme
 
 /// The description written on a CRV line for one collection, e.g.
 /// "Receipt CR-AH-0043 · Ali H. · Ref B1250" (paperless) or "CR B1250 · Faisal" (manual).
-String collectionLineDescription({String receiptNo = '', String manualRef = '', String collectedBy = ''}) {
+String collectionLineDescription({String receiptNo = '', String manualRef = '', String collectedBy = '', String mode = 'cash', String bankRef = ''}) {
+  final bank = mode == 'cash' ? '' : '${mode == 'cheque' ? 'Cheque' : 'Bank transfer'}${bankRef.isEmpty ? '' : ' $bankRef'}';
   final parts = <String>[
     if (receiptNo.isNotEmpty) 'Receipt $receiptNo' else if (manualRef.isNotEmpty) 'CR $manualRef',
     if (collectedBy.isNotEmpty) collectedBy,
     if (receiptNo.isNotEmpty && manualRef.isNotEmpty) 'Ref $manualRef',
+    if (bank.isNotEmpty) bank,
   ];
   return parts.join(' · ');
 }

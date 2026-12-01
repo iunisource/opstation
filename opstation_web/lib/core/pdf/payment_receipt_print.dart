@@ -16,6 +16,7 @@ String paymentReceiptText({
   required double amount,
   String reference = '',
   String receivedIn = '',
+  String bankDetails = '',
 }) {
   final money = NumberFormat('#,##0.00');
   return [
@@ -26,6 +27,7 @@ String paymentReceiptText({
     'Amount: Rs. ${money.format(amount)}',
     if (reference.isNotEmpty) 'Ref: $reference',
     if (receivedIn.isNotEmpty) 'Received in: $receivedIn',
+    if (bankDetails.isNotEmpty) 'Paid by: $bankDetails',
     'Thank you.',
   ].join('\n');
 }
@@ -53,6 +55,9 @@ void openPaymentReceiptPrint({
   String receivedIn = '',
   String voucherNo = '',
   String collectedBy = '',
+  String bankDetails = '', // e.g. "Cheque · 123456"
+  String proofUrl = '', // signed link of the attachment
+  bool proofIsPdf = false,
 }) {
   final money = NumberFormat('#,##0.00');
   row(String k, String v) => v.trim().isEmpty ? '' : '<div class="l"><span class="k">${_esc(k)}</span><b>${_esc(v)}</b></div>';
@@ -67,6 +72,7 @@ void openPaymentReceiptPrint({
   .amt{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 14px;margin:14px 0;display:flex;justify-content:space-between;align-items:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .amt b{font-size:22px;color:#15803d}
   .words{font-size:11.5px;margin-bottom:10px}.words b{color:#1a56db}
+  .att{margin:10px 0;font-size:11.5px}.att img{display:block;margin-top:6px;max-width:100%;max-height:300px;border:1px solid #e2e8f0;border-radius:4px}
   .foot{margin-top:16px;font-size:10px;color:#a0aec0}
   .sig{margin-top:34px;display:flex;justify-content:flex-end}.sig div{border-top:1px solid #718096;width:170px;text-align:center;font-size:10px;color:#718096;padding-top:3px}
   @media print{.no-print{display:none}body{padding:10mm 14mm}}
@@ -78,9 +84,11 @@ void openPaymentReceiptPrint({
   ${row('Received from', customer)}
   ${row('Reference', reference)}
   ${row('Received in', receivedIn)}
+  ${row('Paid by', bankDetails)}
   <div class="amt"><span class="k">AMOUNT RECEIVED</span><b>Rs. ${money.format(amount)}</b></div>
   <div class="words"><b>Amount in words:</b> ${_esc(amountInWordsPkr(amount))}</div>
   ${row('Collected by', collectedBy)}
+  ${proofUrl.isEmpty ? '' : (proofIsPdf ? '<div class="att"><span class="k">Attachment</span> <a href="${_esc(proofUrl)}" target="_blank">Open attached PDF</a></div>' : '<div class="att"><div class="k">Attachment</div><img src="${_esc(proofUrl)}" alt="Attachment"></div>')}
   <div class="sig"><div>Received by</div></div>
   <div class="foot">Computer-generated receipt${voucherNo.isEmpty ? '' : ' · issued from voucher ${_esc(voucherNo)}'}.</div>
   </body></html>''';
