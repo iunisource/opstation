@@ -20,6 +20,7 @@ import '../widgets/company_logo_settings.dart';
 import '../widgets/org_beneficiaries_panel.dart';
 import 'notification_rules_screen.dart';
 import '../../../core/utils/friendly_error.dart';
+import 'collection_approval.dart';
 
 /// An optional numeric parameter attached to a toggle. Shown (and saved) only
 /// while the parent toggle is ON. Stored in `app_config` as a string.
@@ -1208,7 +1209,7 @@ class ErpAdminSettingsScreen extends ConsumerStatefulWidget {
   /// Extra non-toggle items for the modal:
   ///   'serious.block_negative_stock', 'serious.block_zero_cost_receipt',
   ///   'footer.<app_config key>', 'ledger.customer', 'ledger.supplier',
-  ///   'payroll', 'hidden_groups'.
+  ///   'payroll', 'hidden_groups', 'collection_approvers'.
   final List<String> extras;
 
   const ErpAdminSettingsScreen({super.key, this.onlyKeys, this.extras = const []});
@@ -2436,6 +2437,10 @@ class _ErpAdminSettingsScreenState
       gap();
       children.add(_LedgerMessagesPanel(orgId: orgId, only: ledger));
     }
+    if (ex.contains('collection_approvers') && (_values['org.collections_approval'] ?? false)) {
+      gap();
+      children.add(_CollectionApproversPanel(orgId: orgId));
+    }
     if (ex.contains('payroll')) {
       gap();
       children.add(_PayrollNotesPanel(orgId: orgId));
@@ -2620,6 +2625,10 @@ class _ErpAdminSettingsScreenState
                   const SizedBox(height: 16),
                   _PayrollNotesPanel(
                       orgId: ref.read(currentUserProvider)?.orgId ?? ''),
+                  if (_values['org.collections_approval'] ?? false) ...[
+                    const SizedBox(height: 16),
+                    _CollectionApproversPanel(orgId: ref.read(currentUserProvider)?.orgId ?? ''),
+                  ],
                   if (_values['org.hide_main_groups_by_branch'] ?? false) ...[
                     const SizedBox(height: 16),
                     _HiddenGroupsPanel(
@@ -4593,6 +4602,77 @@ class _PayrollNotesPanelState extends State<_PayrollNotesPanel> {
             (v) { setState(() => _regOn = v); _set('hr.payroll_register_note_enabled', v ? 'true' : 'false'); },
             _regCtrl, () => _set('hr.payroll_register_note_text', _regCtrl.text.trim())),
         ],
+      ]),
+    );
+  }
+}
+
+
+/// Who may approve collections (shown while "Require approval for collections" is ON).
+/// A master admin picks them from the organisation's ERP users.
+class _CollectionApproversPanel extends StatefulWidget {
+  final String orgId;
+  const _CollectionApproversPanel({required this.orgId});
+  @override
+  State<_CollectionApproversPanel> createState() => _CollectionApproversPanelState();
+}
+
+class _CollectionApproversPanelState extends State<_CollectionApproversPanel> {
+  List<String> _names = [];
+  bool _loading = true, _canManage = false;
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    if (widget.orgId.isEmpty) { setState(() => _loading = false); return; }
+    try {
+      final st = await CollectionApprovalState.load(widget.orgId);
+      final r = await Supabase.instance.client.from('collection_approvers').select('user_name').eq('org_id', widget.orgId).order('user_name');
+      if (!mounted) return;
+      setState(() {
+        _names = [for (final x in (r as List)) '${x['user_name'] ?? ''}'];
+        _canManage = st.canManage;
+        _loading = false;
+      });
+    } catch (_) { if (mounted) setState(() => _loading = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: Colors.white, border: Border.all(color: const Color(0xFFE2E8F0)), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.fact_check_outlined, size: 18, color: AppTheme.primary),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Collection approvers', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800))),
+          if (_canManage)
+            OutlinedButton.icon(
+              icon: const Icon(Icons.manage_accounts_outlined, size: 16),
+              label: const Text('Choose approvers…'),
+              onPressed: () async {
+                final ok = await CollectionApproversDialog.show(context, widget.orgId);
+                if (ok == true) _load();
+              },
+            ),
+        ]),
+        const SizedBox(height: 8),
+        if (_loading)
+          const LinearProgressIndicator()
+        else if (_names.isEmpty)
+          const Text('No approvers yet, so nobody can approve collections. Choose at least one.', style: TextStyle(fontSize: 12.5, color: Color(0xFFB45309)))
+        else
+          Wrap(spacing: 6, runSpacing: 6, children: [for (final n in _names) Chip(label: Text(n, style: const TextStyle(fontSize: 12)), visualDensity: VisualDensity.compact)]),
+        const SizedBox(height: 8),
+        Text(
+          _canManage
+              ? 'Any one approver can approve. Nobody approves their own entry unless they are the only approver.'
+              : 'Only a master admin can change the approvers.',
+          style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+        ),
       ]),
     );
   }

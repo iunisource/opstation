@@ -67,6 +67,8 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     'bom_headers', // bomSupervisePendingProvider
     'assets', // assetSupervisePendingProvider
     'shop_orders', // shopNewOrdersCountProvider + new-order ping
+    'collection_approvals', // collectionApprovalPendingProvider
+    'office_collections', // collectionApprovalPendingProvider
   ];
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
@@ -212,6 +214,14 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
         callback: (_) => _scheduleRefresh(),
       );
     }
+    // A field collection is a new visit row; only inserts matter here.
+    ch = ch.onPostgresChanges(
+      event: PostgresChangeEvent.insert,
+      schema: 'public',
+      table: 'visits',
+      filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'org_id', value: orgId),
+      callback: (_) => _scheduleRefresh(),
+    );
     _channel = ch.subscribe((status, [error]) {
       if (status == RealtimeSubscribeStatus.channelError ||
           status == RealtimeSubscribeStatus.timedOut ||
@@ -272,6 +282,7 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     ref.invalidate(employeePendingCountProvider);
     ref.invalidate(paPendingApprovalCountProvider);
     ref.invalidate(jvPendingCountProvider);
+    ref.invalidate(collectionApprovalPendingProvider);
     ref.invalidate(bomSupervisePendingProvider);
     ref.invalidate(assetSupervisePendingProvider);
     ref.invalidate(assetSuggestionCountProvider); // refreshed by journal_entries / assets events

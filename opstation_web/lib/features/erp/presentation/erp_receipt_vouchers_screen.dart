@@ -18,6 +18,7 @@ import '../../../core/pdf/cash_voucher_print.dart';
 import '../../../core/pdf/payment_receipt_print.dart';
 import 'pending_collections_sheet.dart';
 import 'record_collection_dialog.dart';
+import 'dart:async';
 import 'collection_approval.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../widgets/opening_date_guard.dart';
@@ -63,6 +64,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   int _pendingCount = 0;
   CollectionApprovalState _appr = const CollectionApprovalState(); // approval layer for collections
   int _awaitingCount = 0;
+  Timer? _apprTimer; // keeps the Approvals / Pull counts fresh while the screen is open
   String _handNote = ''; // cash handed-in difference, saved in the voucher notes
   OverlayEntry? _ctxOverlay;
 
@@ -73,10 +75,10 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   @override void initState() {
     super.initState();
     _voucherDate = DateTime.now(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate);
-    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); _loadPaperless(); _loadApproval(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); _loadPaperless(); _loadApproval(); _apprTimer = Timer.periodic(const Duration(seconds: 45), (_) { if (mounted && !_isLocked) _loadApproval(); }); });
     _addLine();
   }
-  @override void dispose() { _ctxOverlay?.remove(); _voucherDateCtrl.dispose(); _totalVN.dispose(); for (final l in _lines) {
+  @override void dispose() { _apprTimer?.cancel(); _ctxOverlay?.remove(); _voucherDateCtrl.dispose(); _totalVN.dispose(); for (final l in _lines) {
     l.dispose();
   } super.dispose(); }
 

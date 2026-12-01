@@ -532,6 +532,25 @@ final dupRefPendingProvider = FutureProvider<int>((ref) async {
   }
 });
 
+// Collections waiting for approval (Go Paperless). Counted for approvers and master admins only,
+// and never your own entries unless you are the only approver. Drives the Receipt Vouchers badge.
+final collectionApprovalPendingProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null) return 0;
+  final client = Supabase.instance.client;
+  try {
+    final st = Map<String, dynamic>.from(await client.rpc('collection_approval_state', params: {'p_org': user.orgId}) as Map);
+    if (st['on'] != true || (st['is_approver'] != true && st['can_manage'] != true)) return 0;
+    var q = client.from('pending_collections').select('source_id').eq('org_id', user.orgId!).eq('approval_status', 'pending');
+    if (st['is_approver'] == true && st['sole_approver'] != true) q = q.neq('collected_by_id', '${st['me']}');
+    final res = await q.limit(2000);
+    return (res as List).length;
+  } catch (_) {
+    return 0;
+  }
+});
+
 // Cancelled receipt slips still to review (SQL 411c). Shown to whoever can
 // open Reports → Receipt Books (gated by the menu's access check).
 /// Phone changes waiting for this supervisor (Team → person → Devices).
@@ -1425,6 +1444,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final paPending = gate('/financials/payment-advice', ref.watch(paPendingApprovalCountProvider).valueOrNull ?? 0);
   final jvPending = gate('/financials/journal-vouchers', ref.watch(jvPendingCountProvider).valueOrNull ?? 0);
   final dupRefPending = gate('/financials/duplicate-references', ref.watch(dupRefPendingProvider).valueOrNull ?? 0);
+  final crApprovalPending = gate('/erp/receipt-vouchers', ref.watch(collectionApprovalPendingProvider).valueOrNull ?? 0);
   final receiptSlipPending = gate('/reports/receipt-books', ref.watch(receiptSlipPendingProvider).valueOrNull ?? 0);
   final devicePending = gate('/team', (ref.watch(deviceChangePendingProvider).valueOrNull ?? const <String, int>{})
       .values.fold<int>(0, (a, b) => a + b));
@@ -1668,7 +1688,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/financials/journal-vouchers')) _menuItem(context, 'Journal Vouchers',   Icons.edit_note_outlined,          '/financials/journal-vouchers',    location, badge: jvPending),
       if (show('/financials/opening-journal')) _menuItem(context, 'Opening Journal', Icons.flag_outlined, '/financials/opening-journal', location),
       if (show('/erp/payment-vouchers')) _menuItem(context, 'Payment Vouchers', Icons.receipt_long_outlined, '/erp/payment-vouchers', location),
-      if (show('/erp/receipt-vouchers')) _menuItem(context, 'Receipt Vouchers', Icons.payments_outlined,     '/erp/receipt-vouchers',      location),
+      if (show('/erp/receipt-vouchers')) _menuItem(context, 'Receipt Vouchers', Icons.payments_outlined,     '/erp/receipt-vouchers',      location, badge: crApprovalPending),
       if (show('/erp/pdc-voucher')) _menuItem(context, 'PDC Voucher', Icons.account_balance_wallet_outlined, '/erp/pdc-voucher', location),
       if (show('/financials/payment-advice')) _menuItem(context, 'Payment Advice', Icons.request_quote_outlined, '/financials/payment-advice', location, badge: paPending),
       if (show('/financials/investors')) _menuItem(context, 'Investors', Icons.handshake_outlined, '/financials/investors', location),
@@ -1750,7 +1770,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (_hasItems(financialItems))
         _navMenu(context, 'Financials', Icons.account_balance_outlined, location,
           ['/erp/chart-of-accounts', '/erp/payment-vouchers', '/erp/receipt-vouchers', '/erp/pdc-voucher', '/financials/payment-advice', '/financials/investors', '/financials/duplicate-references', '/financials/cash-book'],
-          _trimDividers(financialItems), badge: paPending + jvPending + dupRefPending),
+          _trimDividers(financialItems), badge: paPending + jvPending + dupRefPending + crApprovalPending),
       if (_hasItems(hrItems))
         _navMenu(context, 'HR', Icons.badge_outlined, location,
           ['/hr/employees', '/hr/setup', '/hr/attendance', '/hr/attendance-review', '/hr/attendance-kiosk', '/hr/attendance-board', '/hr/leave', '/hr/payroll'], _trimDividers(hrItems), badge: attReviewPending + leavePending + empPending),

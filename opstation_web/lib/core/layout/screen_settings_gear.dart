@@ -121,7 +121,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
     'org.pa_approval_enabled', 'org.pa_signatures', 'org.pa_approval_watermark',
   ]),
   '/financials/duplicate-references': _ScreenSettings('Duplicate References', ['org.dupref_supervise_flow']),
-  '/erp/receipt-vouchers': _ScreenSettings('Receipt Voucher', ['org.dupref_supervise_flow']),
+  '/erp/receipt-vouchers': _ScreenSettings('Receipt Voucher', ['org.go_paperless', 'org.collections_approval', 'org.dupref_supervise_flow'], ['collection_approvers']),
   '/erp/payment-vouchers': _ScreenSettings('Payment Voucher', ['org.dupref_supervise_flow']),
 
   // ── Other ──
