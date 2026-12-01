@@ -1,0 +1,58 @@
+name: Nightly backup
+
+on:
+  schedule:
+    - cron: '0 21 * * *'   # 02:00 Pakistan time
+  workflow_dispatch: {}
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL 17 client and rclone
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+      - name: Back up the database to Google Drive
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          RCLONE_CONFIG_GD_TYPE: drive
+          RCLONE_CONFIG_GD_SCOPE: drive.file
+          RCLONE_CONFIG_GD_TOKEN: ${{ secrets.GDRIVE_TOKEN }}
+          DEST: 'gd:opstation-backups/db'
+        run: ./scripts/backup/backup_db.sh
+
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Install rclone
+        run: curl -fsSL https://rclone.org/install.sh | sudo bash
+      - name: Copy new uploaded files (photos, PDFs) to Google Drive, encrypted
+        env:
+          RCLONE_CONFIG_SB_TYPE: s3
+          RCLONE_CONFIG_SB_PROVIDER: Other
+          RCLONE_CONFIG_SB_ACCESS_KEY_ID: ${{ secrets.SUPABASE_S3_KEY_ID }}
+          RCLONE_CONFIG_SB_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_S3_SECRET }}
+          RCLONE_CONFIG_SB_ENDPOINT: ${{ secrets.SUPABASE_S3_ENDPOINT }}
+          RCLONE_CONFIG_SB_REGION: ${{ secrets.SUPABASE_S3_REGION }}
+          RCLONE_CONFIG_GD_TYPE: drive
+          RCLONE_CONFIG_GD_SCOPE: drive.file
+          RCLONE_CONFIG_GD_TOKEN: ${{ secrets.GDRIVE_TOKEN }}
+          RCLONE_CONFIG_GDC_TYPE: crypt
+          RCLONE_CONFIG_GDC_REMOTE: 'gd:opstation-backups/files'
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          export RCLONE_CONFIG_GDC_PASSWORD="$(rclone obscure "$BACKUP_PASSPHRASE")"
+          # copy, never sync: a file deleted in the app stays in the backup.
+          rclone copy sb: gdc: --fast-list --transfers 4 --retries 3 --stats-one-line --stats 30s
