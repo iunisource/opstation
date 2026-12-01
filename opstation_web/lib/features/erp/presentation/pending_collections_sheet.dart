@@ -1,4 +1,3 @@
-import 'dart:html' as html;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,6 +9,7 @@ import '../../../core/format/money.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
+import '../widgets/proof_viewer.dart';
 import 'collection_approval.dart';
 
 /// One recorded payment waiting to be put on a Cash Receipt Voucher
@@ -277,14 +277,7 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
         ),
       );
 
-  Future<void> _openProof(String path) async {
-    try {
-      final url = await Supabase.instance.client.storage.from('collection-proofs').createSignedUrl(path, 300);
-      html.window.open(url, '_blank');
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not open the attachment', e))));
-    }
-  }
+  Future<void> _openProof(String path) => showProofViewer(context, path);
 
   Widget _tag(String t, Color bg, Color fg) => Container(
         margin: const EdgeInsets.only(left: 4),
