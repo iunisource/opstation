@@ -10,6 +10,7 @@ import '../../../core/format/time_format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../widgets/proof_viewer.dart';
+import '../../../core/layout/narrow_layout.dart';
 import 'collection_approval.dart';
 
 /// One recorded payment waiting to be put on a Cash Receipt Voucher
@@ -295,6 +296,51 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
     return _tag('$days d', const Color(0xFFFEE2E2), const Color(0xFFB91C1C));
   }
 
+  /// One collection as a card on a phone.
+  Widget _narrowRow(PendingRow r, bool can, bool on, String no) {
+    void toggle() => setState(() { if (on) { _sel.remove(r.key); } else { _sel.add(r.key); } });
+    return InkWell(
+      onTap: !can ? null : toggle,
+      child: Container(
+        color: on ? const Color(0xFFEFF6FF) : (can ? null : const Color(0xFFF8FAFC)),
+        decoration: on ? null : const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9)))),
+        padding: const EdgeInsets.fromLTRB(6, 8, 12, 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 34, child: Checkbox(value: on, onChanged: !can ? null : (_) => toggle())),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(_cust(r), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700))),
+              const SizedBox(width: 8),
+              Text(money(r.amount), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppTheme.primary)),
+            ]),
+            const SizedBox(height: 3),
+            Wrap(spacing: 8, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(no, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+              if (r.receiptNo.isNotEmpty && r.manualRef.isNotEmpty) Text('ref ${r.manualRef}', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              if (r.isBank) Text(r.mode == 'cheque' ? 'Cheque' : 'Bank transfer', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              if (r.proofPath.isNotEmpty)
+                InkWell(onTap: () => _openProof(r.proofPath), child: const Icon(Icons.attach_file, size: 15, color: AppTheme.primary)),
+            ]),
+            const SizedBox(height: 3),
+            Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('${r.collectedByName} · ${r.at == null ? '' : DateFormat(orgTime('dd MMM HH:mm')).format(r.at!.toLocal())}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+              r.origin == 'office' ? _tag('Office', const Color(0xFFFFEDD5), const Color(0xFFC2410C)) : _tag('Field', const Color(0xFFDBEAFE), const Color(0xFF1D4ED8)),
+              _age(r.at),
+              if (widget.approvalOn)
+                if (r.approvalStatus == 'approved')
+                  _tag('Approved${r.approvedBy.isEmpty ? '' : ' · ${r.approvedBy}'}', const Color(0xFFDCFCE7), const Color(0xFF15803D))
+                else if (r.approvalStatus == 'rejected')
+                  _tag('Rejected${r.rejectReason.isEmpty ? '' : ' · ${r.rejectReason}'}', const Color(0xFFFEE2E2), const Color(0xFFB91C1C))
+                else
+                  _tag('Awaiting approval', const Color(0xFFFEF3C7), const Color(0xFFB45309)),
+              if (widget.approveMode && _isOwn(r)) _tag('Your entry', const Color(0xFFE2E8F0), const Color(0xFF475569)),
+            ]),
+          ])),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = _rows.where((r) => widget.approveMode ? r.approvalStatus == _status : !(widget.approvalOn && r.approvalStatus == 'rejected')).toList();
@@ -306,6 +352,7 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
     int nStatus(String st) => _rows.where((r) => r.approvalStatus == st).length;
     final handed = double.tryParse(_handedCtrl.text.replaceAll(',', '').trim());
     final diff = handed == null ? null : handed - _selTotal;
+    final narrow = isNarrowWidth(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
@@ -339,7 +386,7 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
       const Divider(height: 1),
       Padding(
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 10),
-        child: Row(children: [
+        child: rowScrollOnNarrow(narrow, [
           if (widget.approveMode) ...[
             _pill('Awaiting · ${nStatus('pending')}', _status == 'pending', () => setState(() { _status = 'pending'; _sel.clear(); })),
             _pill('Approved · ${nStatus('approved')}', _status == 'approved', () => setState(() { _status = 'approved'; _sel.clear(); })),
@@ -378,7 +425,21 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
           onChanged: (v) => setState(() => _q = v),
         ),
       ),
-      Container(
+      if (narrow) Container(
+        color: const Color(0xFFF8FAFC),
+        padding: const EdgeInsets.fromLTRB(6, 2, 12, 2),
+        child: Row(children: [
+          Checkbox(
+            value: allShownSelected,
+            onChanged: pickable.isEmpty ? null : (v) => setState(() {
+                  if (v == true) { _sel.addAll(pickable.map((r) => r.key)); } else { _sel.removeAll(pickable.map((r) => r.key)); }
+                }),
+          ),
+          const Text('Select all', style: TextStyle(fontSize: 12.5)),
+          const Spacer(),
+          Text('${shown.length} shown', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+        ]),
+      ) else Container(
         color: const Color(0xFFF8FAFC),
         padding: const EdgeInsets.fromLTRB(14, 6, 18, 6),
         child: Row(children: [
@@ -413,6 +474,7 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
                           final can = _selectable(r);
                           final on = can && _sel.contains(r.key);
                           final no = r.receiptNo.isNotEmpty ? r.receiptNo : (r.manualRef.isNotEmpty ? r.manualRef : '—');
+                          if (narrow) return _narrowRow(r, can, on, no);
                           return InkWell(
                             onTap: !can ? null : () => setState(() { if (on) { _sel.remove(r.key); } else { _sel.add(r.key); } }),
                             child: Container(
@@ -475,7 +537,7 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
         Container(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
           decoration: const BoxDecoration(color: Color(0xFFF8FAFC), border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
-          child: Row(children: [
+          child: rowOrWrap(narrow, [
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Selected', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
               Text('${_sel.length} receipt${_sel.length == 1 ? '' : 's'} · Rs. ${money(_selTotal)}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
@@ -514,7 +576,7 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: const BoxDecoration(color: Color(0xFFF8FAFC), border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
+          rowOrWrap(narrow, [
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Selected', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
               Text('${_sel.length} receipt${_sel.length == 1 ? '' : 's'} · Rs. ${money(_selTotal)}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
@@ -545,8 +607,8 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
             ),
           ]),
           const SizedBox(height: 8),
-          Row(children: [
-            const Expanded(child: Text('A difference is noted on the voucher. It does not block adding the lines.', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
+          rowOrWrap(narrow, [
+            if (!narrow) const Expanded(child: Text('A difference is noted on the voucher. It does not block adding the lines.', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
             OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
             const SizedBox(width: 10),
             ElevatedButton(

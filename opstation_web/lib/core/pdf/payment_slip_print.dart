@@ -1,11 +1,7 @@
-// ignore_for_file: avoid_web_libraries_in_flutter
-import 'dart:html' as html;
-
 import 'package:intl/intl.dart';
 
 import 'cash_voucher_print.dart' show amountInWordsPkr;
-
-String _e(String? v) => (v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+import 'secure_print.dart';
 
 class SlipAttachment {
   final String url;
@@ -14,9 +10,12 @@ class SlipAttachment {
   const SlipAttachment(this.url, this.name, this.isPdf);
 }
 
-/// One payment line printed on its own, with its attachments under it.
-/// (The whole-voucher print never shows attachments.)
-void openPaymentSlipPrint({
+/// One payment line printed on its own, with its attachments under it, registered with the system
+/// so the QR code on the paper can be checked. (The whole-voucher print never shows attachments.)
+Future<void> openPaymentSlipPrint({
+  required String orgId,
+  required String voucherId,
+  required String lineKey,
   required String voucherNo,
   required DateTime date,
   required String paidFrom,
@@ -25,45 +24,29 @@ void openPaymentSlipPrint({
   required double amount,
   required int lineNo,
   required String status,
+  required String printedBy,
   String orgName = '',
   String branchName = '',
+  String postedBy = '',
+  String postedAt = '',
   List<SlipAttachment> attachments = const [],
 }) {
-  final money = NumberFormat('#,##0.00');
-  final att = attachments.isEmpty
-      ? ''
-      : '<div class="k" style="margin-top:14px">Attachments</div>${attachments.map((a) => a.isPdf ? '<div class="pdf">PDF: <a href="${_e(a.url)}" target="_blank">${_e(a.name)}</a></div>' : '<div class="im"><img src="${_e(a.url)}" alt="${_e(a.name)}"></div>').join()}';
-  final htmlStr = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Payment ${_e(voucherNo)} line $lineNo</title><style>
-    body{font-family:-apple-system,Segoe UI,Arial,sans-serif;padding:16px;color:#2d3748;max-width:760px;margin:0 auto}
-    .org{text-align:center;font-size:10px;font-weight:700;letter-spacing:1.5px;color:#4a5568;text-transform:uppercase}
-    h2{text-align:center;color:#1a56db;margin:1px 0 8px;font-size:17px}
-    table{width:100%;border-collapse:collapse;font-size:12px}
-    td{padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
-    td.l{width:130px;color:#718096;font-weight:600}
-    .amt{font-size:16px;font-weight:800;color:#1a56db}
-    .words{margin-top:8px;font-size:11px}
-    .k{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#718096;margin-bottom:4px}
-    .im{margin:6px 0;page-break-inside:avoid}.im img{max-width:100%;max-height:520px;border:1px solid #e2e8f0}
-    .pdf{margin:6px 0;font-size:12px}
-    .sig{display:flex;gap:30px;margin-top:34px;font-size:10px;color:#718096}
-    .sig div{flex:1;border-top:1px solid #718096;padding-top:4px}
-    @media print{.no-print{display:none}body{padding:8mm 12mm}}
-  </style></head><body>
-  <div class="no-print" style="margin-bottom:14px"><button onclick="window.print()">Print</button></div>
-  ${orgName.isEmpty ? '' : '<div class="org">${_e(orgName)}</div>'}
-  <h2>Payment Slip</h2>
-  <table>
-    <tr><td class="l">Voucher #</td><td>${_e(voucherNo)} &nbsp;·&nbsp; line $lineNo &nbsp;·&nbsp; ${_e(status.toUpperCase())}</td></tr>
-    <tr><td class="l">Date</td><td>${DateFormat('dd MMM yyyy').format(date)}${branchName.isEmpty ? '' : ' &nbsp;·&nbsp; ${_e(branchName)}'}</td></tr>
-    <tr><td class="l">Paid from</td><td>${_e(paidFrom)}</td></tr>
-    <tr><td class="l">Paid to</td><td>${_e(paidTo)}</td></tr>
-    <tr><td class="l">Description</td><td>${_e(description.isEmpty ? '-' : description)}</td></tr>
-    <tr><td class="l">Amount</td><td class="amt">Rs. ${money.format(amount)}</td></tr>
-  </table>
-  <div class="words"><b>In words:</b> ${_e(amountInWordsPkr(amount))}</div>
-  $att
-  <div class="sig"><div>Paid by</div></div>
-  </body></html>''';
-  final blob = html.Blob([htmlStr], 'text/html;charset=utf-8');
-  html.window.open(html.Url.createObjectUrlFromBlob(blob), '_blank');
+  final posted = status == 'posted';
+  final docNo = '$voucherNo / $lineNo';
+  return printSecure(
+    orgId: orgId, docType: 'cpv_line', docKey: '$voucherId/$lineKey', docNo: docNo, liveId: voucherId, printedBy: printedBy,
+    snapshot: {
+      'org': orgName, 'doc': docNo, 'date': DateFormat('dd MMM yyyy').format(date), 'party': paidTo,
+      'amount': double.parse(amount.toStringAsFixed(2)), 'account': paidFrom, 'description': description, 'status': status,
+    },
+    buildHtml: (stamp) => securePage(
+      title: 'Payment $docNo', docTitle: 'PAYMENT SLIP', orgName: orgName, branchName: branchName, docNo: docNo, date: date,
+      bodyRowsHtml: secureRow('Paid from', paidFrom) + secureRow('Paid to', paidTo, bold: true) + secureRow('Description', description) +
+          secureRow('Posted by', postedBy.isEmpty ? '' : '$postedBy${postedAt.isEmpty ? '' : ' · $postedAt'}'),
+      amountValue: amount, amountWords: amountInWordsPkr(amount),
+      attachmentsHtml: attachments.isEmpty ? '' : '<div class="att"><b>Attachments (${attachments.length})</b>${attachments.map((a) => a.isPdf ? '<div>PDF: <a href="${esc(a.url)}" target="_blank">${esc(a.name)}</a></div>' : '<img src="${esc(a.url)}" alt="${esc(a.name)}">').join()}</div>',
+      signatureHtml: '<div class="sig"><div>Paid by</div></div>',
+      stampText: posted ? 'POSTED' : 'DRAFT', stampGood: posted, stamp: stamp,
+    ),
+  );
 }

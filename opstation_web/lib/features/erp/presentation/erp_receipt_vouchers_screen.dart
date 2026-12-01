@@ -21,6 +21,7 @@ import 'record_collection_dialog.dart';
 import 'dart:async';
 import 'collection_approval.dart';
 import '../../../core/utils/friendly_error.dart';
+import '../../../core/layout/narrow_layout.dart';
 import '../widgets/opening_date_guard.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
@@ -34,6 +35,7 @@ class ErpReceiptVouchersScreen extends ConsumerStatefulWidget {
 class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScreen> {
   List<Map<String, dynamic>> _vouchers = [];
   bool _drawerOpen = true;
+  bool _mobileList = true; // phone: the voucher list or the voucher, one at a time
   bool _loadingList = true;
   String _listSearch = '';
   Map<String, dynamic>? _currentVoucher;
@@ -211,7 +213,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     for (final l in _lines) {
       l.dispose();
     }
-    setState(() { _currentVoucher = null; _cashAccountId = null; _cashAccountName = ''; _status = 'draft'; _lines = [_VLine()]; _voucherDate = DateTime.now(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); });
+    setState(() { _mobileList = false; _currentVoucher = null; _cashAccountId = null; _cashAccountName = ''; _status = 'draft'; _lines = [_VLine()]; _voucherDate = DateTime.now(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); });
     _refreshTotal();
   }
 
@@ -223,7 +225,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         l.dispose();
       }
       final newLines = (rows as List).map((r) { final l = _VLine(); l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; l.sourceType = r['source_type'] as String?; l.sourceId = r['source_id'] as String?; l.receiptNo = r['receipt_no'] as String?; l.manualRef = r['manual_ref'] as String?; return l; }).toList();
-      if (mounted) { setState(() { _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _refreshTotal(); _loadAudit(v['id'] as String); }
+      if (mounted) { setState(() { _mobileList = false; _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _refreshTotal(); _loadAudit(v['id'] as String); }
     } catch (e) { _snack(friendlyError('Could not load', e)); }
   }
 
@@ -366,7 +368,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   void _showAuditTrail() {
     showDialog(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Audit Trail'),
-      content: SizedBox(width: 420, child: _auditTrail.isEmpty
+      content: SizedBox(width: isNarrowWidth(context) ? double.maxFinite : 420, child: _auditTrail.isEmpty
           ? const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('No audit records yet.', style: TextStyle(color: AppTheme.textSecondary)))
           : ListView.separated(
               shrinkWrap: true,
@@ -531,6 +533,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     final amt = double.tryParse(l.amtCtrl.text) ?? 0;
     final reference = hasNo ? (l.manualRef ?? '') : l.descCtrl.text.trim();
     final orgName = ref.read(currentUserProvider)?.orgName ?? '';
+    final orgId = _orgId;
     final branchName = (ref.read(selectedBranchProvider)?['name'] as String?) ?? '';
     // Payment mode, bank details and the attachment live on the office collection (when there is one).
     var payMode = 'cash', bankRef = '', proofUrl = '', receivedBy = '', proofIsPdf = false;
@@ -561,10 +564,12 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         phone: '${cust['phone'] ?? ''}',
       );
     } else {
-      openPaymentReceiptPrint(
+      await openPaymentReceiptPrint(
         orgName: orgName, branchName: branchName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt,
         reference: reference, receivedIn: _cashAccountName, voucherNo: vNo,
         bankDetails: bankDetails, proofUrl: proofUrl, proofIsPdf: proofIsPdf, receivedBy: receivedBy,
+        orgId: orgId ?? '', voucherId: '${v['id']}', lineKey: hasNo ? l.receiptNo! : '${i + 1}', status: _status,
+        printedBy: ref.read(currentUserProvider)?.name ?? '',
       );
     }
   }
@@ -618,6 +623,8 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     );
   }
 
+  Widget _drawerWrap(bool narrow, Widget w) => narrow ? Expanded(child: w) : w;
+
   @override
   Widget build(BuildContext context) {
     // Branch toggle: reload the list scoped to the new branch and start fresh
@@ -631,11 +638,12 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     final filtered = _vouchers.where((v) => matchesQuery('${v['voucher_number'] ?? ''} ${v['cash_account_name'] ?? ''}', _listSearch)).toList();
     final cashFiltered = _cashAccSearch.isEmpty ? _cashAccounts : _cashAccounts.where((a) => (a['label'] as String).toLowerCase().contains(_cashAccSearch.toLowerCase())).toList();
 
+    final narrow = isNarrowWidth(context);
     return Container(color: AppTheme.background, child: Row(children: [
       // ── DRAWER ─────────────────────────────────────────────────
-      AnimatedContainer(duration: const Duration(milliseconds: 200), width: _drawerOpen ? 260 : 36, decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: AppTheme.border))), child: Column(children: [
+      if (!narrow || _mobileList) _drawerWrap(narrow, AnimatedContainer(duration: const Duration(milliseconds: 200), width: narrow ? null : (_drawerOpen ? 260 : 36), decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: AppTheme.border))), child: Column(children: [
         InkWell(onTap: () => setState(() => _drawerOpen = !_drawerOpen), child: Container(height: 44, padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(children: [Icon(_drawerOpen ? Icons.chevron_left : Icons.chevron_right, size: 18, color: AppTheme.textSecondary), if (_drawerOpen) ...[const SizedBox(width: 6), const Expanded(child: Text('Vouchers', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700))), ElevatedButton.icon(icon: const Icon(Icons.add, size: 13), label: const Text('New', style: TextStyle(fontSize: 11)), style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), minimumSize: Size.zero), onPressed: _newVoucher)]]))),
-        if (_drawerOpen) ...[
+        if (_drawerOpen || narrow) ...[
           Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: TextField(decoration: const InputDecoration(hintText: 'Search...', prefixIcon: Icon(Icons.search, size: 14), isDense: true, contentPadding: EdgeInsets.symmetric(vertical: 5, horizontal: 8)), onChanged: (v) => setState(() => _listSearch = v))),
           Expanded(child: _loadingList ? const Center(child: BrandSpinner()) : filtered.isEmpty ? const Center(child: BranchEmptyHint('No vouchers', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))) : VoucherSortedList(items: filtered, builder: (vsRows) => ListView.builder(itemCount: vsRows.length, itemBuilder: (_, i) {
             final v = vsRows[i]; final sel = _currentVoucher?['id'] == v['id']; final posted = v['status'] == 'posted';
@@ -646,23 +654,34 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
             ]))));
           }))),
         ],
-      ])),
+      ]))),
       // ── MAIN AREA ───────────────────────────────────────────────
-      Expanded(child: Column(children: [
+      if (!narrow || !_mobileList) Expanded(child: Column(children: [
         // Top bar
         Container(color: Colors.white, padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border))), child: Row(children: [
-          const Icon(Icons.receipt_long_outlined, color: AppTheme.primary),
+          if (narrow) IconButton(icon: const Icon(Icons.arrow_back), tooltip: 'Vouchers', visualDensity: VisualDensity.compact, onPressed: () => setState(() => _mobileList = true)) else const Icon(Icons.receipt_long_outlined, color: AppTheme.primary),
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(_currentVoucher?['voucher_number'] as String? ?? 'New Voucher', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             Row(children: [Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1), decoration: BoxDecoration(color: (_isLocked ? Colors.green : Colors.orange).withOpacity(0.1), borderRadius: BorderRadius.circular(4)), child: Text(_isLocked ? '🔒 Posted & Locked' : '✏️ Draft', style: TextStyle(fontSize: 11, color: _isLocked ? Colors.green : Colors.orange, fontWeight: FontWeight.w600)))]),
           ])),
-          if (_appr.on && (_appr.isApprover || _appr.canManage)) Padding(padding: const EdgeInsets.only(right: 6), child: OutlinedButton.icon(icon: const Icon(Icons.fact_check_outlined, size: 15), label: Text('Approvals ($_awaitingCount)', style: const TextStyle(fontSize: 12)), onPressed: _openApprovals, style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB45309), side: const BorderSide(color: Color(0xFFB45309)), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)))),
-          OutlinedButton.icon(icon: const Icon(Icons.add_card_outlined, size: 15), label: const Text('Record collection', style: TextStyle(fontSize: 12)), onPressed: _recordCollection, style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8))),
+          if (!narrow && _appr.on && (_appr.isApprover || _appr.canManage)) Padding(padding: const EdgeInsets.only(right: 6), child: OutlinedButton.icon(icon: const Icon(Icons.fact_check_outlined, size: 15), label: Text('Approvals ($_awaitingCount)', style: const TextStyle(fontSize: 12)), onPressed: _openApprovals, style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB45309), side: const BorderSide(color: Color(0xFFB45309)), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)))),
+          if (!narrow) OutlinedButton.icon(icon: const Icon(Icons.add_card_outlined, size: 15), label: const Text('Record collection', style: TextStyle(fontSize: 12)), onPressed: _recordCollection, style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8))),
           const SizedBox(width: 6),
-          if (_currentVoucher != null) IconButton(icon: const Icon(Icons.history_outlined, size: 20), onPressed: _showAuditTrail, tooltip: 'Audit Trail'),
-          if (_currentVoucher != null) IconButton(icon: const Icon(Icons.print_outlined, size: 20), onPressed: _print, tooltip: 'Print'),
-          if (_currentVoucher != null) IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red), onPressed: _delete, tooltip: 'Delete'),
+          if (_currentVoucher != null && !narrow) IconButton(icon: const Icon(Icons.history_outlined, size: 20), onPressed: _showAuditTrail, tooltip: 'Audit Trail'),
+          if (_currentVoucher != null && !narrow) IconButton(icon: const Icon(Icons.print_outlined, size: 20), onPressed: _print, tooltip: 'Print'),
+          if (_currentVoucher != null && !narrow) IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red), onPressed: _delete, tooltip: 'Delete'),
+          if (narrow) PopupMenuButton<String>(
+            padding: EdgeInsets.zero, icon: const Icon(Icons.more_vert, size: 20),
+            onSelected: (a) { if (a == 'audit') { _showAuditTrail(); } else if (a == 'print') { _print(); } else if (a == 'delete') { _delete(); } else if (a == 'record') { _recordCollection(); } else if (a == 'appr') { _openApprovals(); } else if (a == 'x') {} },
+            itemBuilder: (_) => [
+            if (!_isLocked) const PopupMenuItem(value: 'record', child: Text('Record collection')),
+            if (_appr.on && (_appr.isApprover || _appr.canManage)) PopupMenuItem(value: 'appr', child: Text('Approvals ($_awaitingCount)')),
+              if (_currentVoucher != null) const PopupMenuItem(value: 'audit', child: Text('Audit trail')),
+              if (_currentVoucher != null) const PopupMenuItem(value: 'print', child: Text('Print')),
+              if (_currentVoucher != null) const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.red))),
+            ],
+          ),
           const SizedBox(width: 8),
           if (!_isLocked) ElevatedButton.icon(
             icon: _saving ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_circle_outline, size: 16),
@@ -671,13 +690,13 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
             onPressed: _saving ? null : () => _save(post: true),
           ),
           if (_isLocked) Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), decoration: BoxDecoration(color: Colors.green.withOpacity(0.1), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.withOpacity(0.3))), child: const Row(children: [Icon(Icons.lock, size: 14, color: Colors.green), SizedBox(width: 4), Text('Posted', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w700, fontSize: 13))])),
+            if (!narrow) Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), decoration: BoxDecoration(color: Colors.green.withOpacity(0.1), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.withOpacity(0.3))), child: const Row(children: [Icon(Icons.lock, size: 14, color: Colors.green), SizedBox(width: 4), Text('Posted', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w700, fontSize: 13))])),
             const SizedBox(width: 8),
             OutlinedButton.icon(icon: const Icon(Icons.lock_open_outlined, size: 14), label: const Text('Unlock', style: TextStyle(fontSize: 12)), onPressed: _unlockVoucher, style: OutlinedButton.styleFrom(foregroundColor: Colors.orange, side: const BorderSide(color: Colors.orange), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8))),
           ]),
         ])),
         // Header fields
-        Container(color: Colors.white, padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border))), child: Row(children: [
+        Container(color: Colors.white, padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border))), child: voucherHeaderLayout(narrow, [
           SizedBox(width: 140, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Voucher No.', style: TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)), const SizedBox(height: 3), Text(_currentVoucher?['voucher_number'] as String? ?? '(auto)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.primary))])),
           const SizedBox(width: 12),
           SizedBox(width: 150, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Voucher Date *', style: TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)), const SizedBox(height: 3), InkWell(onTap: _isLocked ? null : () async { final p = await showDatePicker(context: context, initialDate: _voucherDate, firstDate: DateTime(2020), lastDate: DateTime(2100)); if (p != null) setState(() { _voucherDate = p; _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(p); }); }, child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), decoration: BoxDecoration(border: Border.all(color: const Color(0xFFBDBDBD)), borderRadius: BorderRadius.circular(4)), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(DateFormat('dd MMM yyyy').format(_voucherDate), style: const TextStyle(fontSize: 13)), const Icon(Icons.calendar_today, size: 13, color: AppTheme.textSecondary)])))])),
@@ -696,7 +715,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
           ])),
         ])),
         // Table header
-        Container(color: const Color(0xFFF8F9FA), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7), child: Row(children: const [
+        if (!narrow) Container(color: const Color(0xFFF8F9FA), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7), child: Row(children: const [
           SizedBox(width: 28),
           Expanded(flex: 4, child: Text('Account / Party', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
           SizedBox(width: 8),
@@ -705,7 +724,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
           SizedBox(width: 130, child: Text('Amount (Rs.)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary), textAlign: TextAlign.right)),
           SizedBox(width: 56),
         ])),
-        const Divider(height: 1),
+        if (!narrow) const Divider(height: 1),
         // Lines
         Expanded(child: _loadingMaster
           ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [BrandSpinner(), SizedBox(height: 12), Text('Loading accounts...', style: TextStyle(color: AppTheme.textSecondary))]))
@@ -728,7 +747,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
               ),
             )),
         // Footer
-        Container(decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppTheme.border))), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10), child: Row(children: [
+        Container(decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppTheme.border))), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10), child: rowOrWrap(narrow, [
           if (!_isLocked) TextButton.icon(icon: const Icon(Icons.add, size: 15), label: const Text('Add Line'), onPressed: _addLine),
           if (!_isLocked) Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton.icon(icon: const Icon(Icons.download_outlined, size: 15), label: Text(_appr.on ? 'Pull from Pending ($_pendingCount · $_readyCount ready)' : 'Pull from Pending ($_pendingCount)'), onPressed: _pullFromPending, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.primary, side: const BorderSide(color: AppTheme.primary)))),
           const Spacer(),
@@ -860,7 +879,8 @@ class _LineWidgetState extends State<_LineWidget> {
 
   @override Widget build(BuildContext context) {
     final filtered = widget.filterFn(_q);
-    return Container(decoration: BoxDecoration(color: widget.locked ? Colors.grey.shade50 : Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: AppTheme.border.withOpacity(0.5))), padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    final narrow = isNarrowWidth(context);
+    return Container(decoration: BoxDecoration(color: widget.locked ? Colors.grey.shade50 : Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: AppTheme.border.withOpacity(0.5))), padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: voucherLineLayout(narrow, [
       SizedBox(width: 20, child: Center(child: Text('${widget.lineNum}', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)))),
       const SizedBox(width: 8),
       Expanded(flex: 4, child: Column(children: [

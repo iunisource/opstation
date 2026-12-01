@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/storage/image_compress.dart';
+import '../../../core/layout/narrow_layout.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'collection_approval.dart';
 import 'pending_collections_sheet.dart' show collectionLineDescription;
@@ -275,10 +276,14 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
   @override
   Widget build(BuildContext context) {
     final bankLike = _mode != 'cash';
+    final narrow = isNarrowWidth(context);
     return AlertDialog(
+      insetPadding: narrow ? const EdgeInsets.symmetric(horizontal: 8, vertical: 12) : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      contentPadding: narrow ? const EdgeInsets.fromLTRB(14, 8, 14, 0) : const EdgeInsets.fromLTRB(24, 20, 24, 24),
+      actionsPadding: narrow ? const EdgeInsets.fromLTRB(10, 8, 10, 10) : null,
       title: const Text('Record collection', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
       content: SizedBox(
-        width: 600,
+        width: narrow ? double.maxFinite : 600,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
@@ -288,7 +293,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
               style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 12),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            rowOrColumn(narrow, [
               Expanded(
                 flex: 3,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -340,9 +345,9 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
               ),
             ]),
             const SizedBox(height: 12),
-            Row(children: [_pill('Cash', 'cash'), _pill('Cheque', 'cheque'), _pill('Bank transfer', 'bank')]),
+            Wrap(runSpacing: 6, children: [_pill('Cash', 'cash'), _pill('Cheque', 'cheque'), _pill('Bank transfer', 'bank')]),
             const SizedBox(height: 12),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            rowOrColumn(narrow, [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _label('Receipt No.'),
@@ -385,7 +390,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
                   icon: const Icon(Icons.close),
                 ),
               ] else
-                const Text('Photo (auto-compressed) or PDF up to 5 MB', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                const Flexible(child: Text('Photo (auto-compressed) or PDF up to 5 MB', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))),
             ]),
             const SizedBox(height: 12),
             _label('Notes (optional)'),
@@ -454,7 +459,7 @@ Future<void> showSentForApproval(BuildContext context, RecordedCollection r) {
         Expanded(child: Text('Saved and sent for approval', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
       ]),
       content: SizedBox(
-        width: 420,
+        width: isNarrowWidth(ctx) ? double.maxFinite : 420,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(
             width: double.infinity,

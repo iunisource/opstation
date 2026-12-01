@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verify document</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font-family:-apple-system,Segoe UI,Arial,sans-serif;background:#eef2f7;color:#1a202c;display:flex;justify-content:center;padding:20px}
+.card{width:100%;max-width:440px;background:#fff;border-radius:14px;box-shadow:0 4px 20px rgba(0,0,0,.12);overflow:hidden}
+.hd{padding:18px 20px;color:#fff}.ok{background:#15803d}.warn{background:#b45309}.bad{background:#b91c1c}.wait{background:#475569}
+.hd h1{margin:0;font-size:19px}.hd p{margin:4px 0 0;font-size:13px;opacity:.92}
+.bd{padding:6px 20px 18px}.r{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:14px}
+.r span{color:#64748b}.r b{text-align:right}.amt b{font-size:20px;color:#1a56db}
+.note{margin-top:14px;font-size:12.5px;color:#475569;line-height:1.5}
+.f{padding:12px 20px;background:#f8fafc;font-size:11px;color:#64748b;text-align:center}
+@media (prefers-color-scheme:dark){body{background:#0f172a;color:#e2e8f0}.card{background:#1e293b}.r{border-color:#334155}.r span,.note{color:#94a3b8}.f{background:#172033}}
+</style></head><body><div class="card" id="c"><div class="hd wait"><h1>Checking…</h1></div></div>
+<script>
+var URL_='https://xgptodkasmytddmdnbtb.supabase.co', KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhncHRvZGthc215dGRkbWRuYnRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY2NzA5MjUsImV4cCI6MjA5MjI0NjkyNX0.pc1VsvsvtnkBHyRzuXzzuspSTJRqU_BQgQulMQ9UCac';
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function money(n){return Number(n||0).toLocaleString('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function row(k,v,cls){return v===''||v==null?'':'<div class="r '+(cls||'')+'"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>'}
+function show(cls,title,sub,body){document.getElementById('c').innerHTML='<div class="hd '+cls+'"><h1>'+title+'</h1><p>'+sub+'</p></div><div class="bd">'+(body||'')+'</div><div class="f">Opstation document check</div>'}
+var code=(new URLSearchParams(location.search).get('c')||'').trim();
+if(!code){show('bad','No code','Open this page by scanning the QR code on the document.')}
+else fetch(URL_+'/rest/v1/rpc/verify_print',{method:'POST',headers:{'apikey':KEY,'Authorization':'Bearer '+KEY,'Content-Type':'application/json'},body:JSON.stringify({p_code:code})})
+.then(function(r){return r.json()}).then(function(d){
+  if(!d||!d.found){show('bad','Not found','This code is not in our records. Do not accept this document.',row('Code',code));return}
+  var s=d.snapshot||{}, isRec=d.doc_type==='crv_receipt', dup=d.copy_no>1;
+  var body=row('Organisation',s.org)+row(isRec?'Receipt':'Payment slip',d.doc_no)+row('Date',s.date)+row(isRec?'Received from':'Paid to',s.party)+
+    '<div class="r amt"><span>Amount</span><b>Rs. '+money(s.amount)+'</b></div>'+row(isRec?'Received in':'Paid from',s.account)+
+    row('Printed by',d.printed_by_name)+row('Printed on',new Date(d.printed_at).toLocaleString('en-GB'))+row('Copy',dup?('Duplicate – copy '+d.copy_no):'Original');
+  var note='<p class="note">Check that the name, date and amount above match the paper in your hand. If anything differs, the paper has been altered.</p>';
+  if(d.superseded){show('warn','Out of date','This paper was valid when printed, but the document was changed afterwards. Ask for the current copy.',body+note)}
+  else if(d.live_status!=='posted'){show('warn','Not currently posted','The voucher behind this document is '+esc(d.live_status)+' right now. Confirm with the issuer.',body+note)}
+  else show('ok','Genuine','This document matches our records.',body+note)
+}).catch(function(){show('bad','Could not check','Please check your internet connection and try again.')});
+</script></body></html>
