@@ -15,6 +15,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import '../../../core/pdf/cash_voucher_print.dart';
+import '../../../core/pdf/payment_slip_print.dart';
+import '../widgets/cpv_line_files.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
@@ -54,6 +56,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
   List<Map<String, dynamic>> _allAccounts = [];
   bool _loadingMaster = true;
   bool _saving = false;
+  bool _paperless = false; // Admin Settings -> Go Paperless: files against each line
   OverlayEntry? _ctxOverlay;
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
@@ -63,12 +66,68 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
   @override void initState() {
     super.initState();
     _voucherDate = DateTime.now(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate);
-    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadPaperless(); _loadVouchersAndAutoSelect(); });
     _addLine();
   }
   @override void dispose() { _ctxOverlay?.remove(); _voucherDateCtrl.dispose(); _totalVN.dispose(); for (final l in _lines) {
     l.dispose();
   } super.dispose(); }
+
+  Future<void> _loadPaperless() async {
+    final orgId = _orgId; if (orgId == null) return;
+    try {
+      final r = await Supabase.instance.client.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.go_paperless');
+      if (mounted) setState(() => _paperless = (r as List).any((x) => x['value'] == 'true'));
+    } catch (_) {}
+  }
+
+  /// Uploads each line's new files and removes the ones taken off. A failure keeps the file
+  /// waiting (the voucher itself is already saved) and is reported at the end.
+  Future<int> _syncFiles(String vid, String orgId, List<_VLine> lines, String? userId) async {
+    final c = Supabase.instance.client; var failed = 0;
+    final keep = lines.map((l) => l.attKey).toSet();
+    try {
+      final all = await c.from('cpv_line_files').select('id,att_key,path').eq('voucher_id', vid);
+      final gone = (all as List).where((r) => !keep.contains(r['att_key'])).toList();
+      if (gone.isNotEmpty) {
+        await c.storage.from(kCpvBucket).remove([for (final r in gone) r['path'] as String]);
+        await c.from('cpv_line_files').delete().inFilter('id', [for (final r in gone) r['id']]);
+      }
+    } catch (_) {}
+    for (final l in lines) {
+      final f = l.files;
+      if (f.removed.isNotEmpty) {
+        try {
+          await c.storage.from(kCpvBucket).remove([for (final r in f.removed) r.path]);
+          await c.from('cpv_line_files').delete().inFilter('id', [for (final r in f.removed) r.id]);
+          f.removed.clear();
+        } catch (_) { failed++; }
+      }
+      for (final p in List<CpvPendingFile>.from(f.pending)) {
+        try {
+          final row = await uploadCpvFile(c, orgId: orgId, voucherId: vid, attKey: l.attKey, f: p, userId: userId);
+          await c.from('cpv_line_files').insert(row);
+          f.pending.remove(p);
+          f.saved.add(CpvSavedFile(row['id'] as String, row['path'] as String, row['file_name'] as String, row['mime'] as String));
+        } catch (_) { failed++; }
+      }
+    }
+    return failed;
+  }
+
+  Future<void> _printLine(_VLine l, int no) async {
+    final v = _currentVoucher; if (v == null) { _snack('Save the voucher first'); return; }
+    final atts = <SlipAttachment>[];
+    for (final s in l.files.saved) {
+      try { atts.add(SlipAttachment(await Supabase.instance.client.storage.from(kCpvBucket).createSignedUrl(s.path, 3600), s.name, s.isPdf)); } catch (_) {}
+    }
+    openPaymentSlipPrint(
+      voucherNo: '${v['voucher_number'] ?? ''}', date: _voucherDate, paidFrom: _cashAccountName,
+      paidTo: l.accountName, description: l.descCtrl.text.trim(), amount: double.tryParse(l.amtCtrl.text) ?? 0,
+      lineNo: no, status: _status, orgName: ref.read(currentUserProvider)?.orgName ?? '',
+      branchName: (ref.read(selectedBranchProvider)?['name'] as String?) ?? '', attachments: atts,
+    );
+  }
 
   void _snack(String m) { if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating)); }
 
@@ -215,7 +274,10 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       for (final l in _lines) {
         l.dispose();
       }
-      final newLines = (rows as List).map((r) { final l = _VLine(); l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; return l; }).toList();
+      List<dynamic> fileRows = [];
+      try { fileRows = await Supabase.instance.client.from('cpv_line_files').select().eq('voucher_id', v['id'] as String).order('created_at'); } catch (_) {}
+      final newLines = (rows as List).map((r) { final l = _VLine(); final k = r['att_key'] as String?; if (k != null && k.isNotEmpty) l.attKey = k;
+        for (final fr in (fileRows as List).where((x) => x['att_key'] == l.attKey)) { l.files.saved.add(CpvSavedFile(fr['id'] as String, fr['path'] as String, fr['file_name'] as String? ?? 'file', fr['mime'] as String? ?? '')); } l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; return l; }).toList();
       if (mounted) { setState(() { _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _refreshTotal(); _loadAudit(v['id'] as String); }
     } catch (e) { _snack(friendlyError('Could not load', e)); }
   }
@@ -267,7 +329,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         vNum = 'CPV-${DateTime.now().year}-${(maxSeq + 1).toString().padLeft(4, '0')}';
         vid = 'cpv_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('cpv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': 'draft', 'total_amount': total, 'created_by': userId});
-        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i}); }
+        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey}); }
         final created = await client.from('cpv_vouchers').select().eq('id', vid).single();
         setState(() { _currentVoucher = created; _status = 'draft'; }); _logAudit('created', notes: 'Total: Rs. \${_total.toStringAsFixed(2)}  •  \${_lines.where((l) => l.accountId != null).length} lines  •  \$_cashAccountName');
       } else {
@@ -275,9 +337,12 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         vNum = _currentVoucher!['voucher_number'] as String?;
         await client.from('cpv_vouchers').update({'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': 'draft', 'total_amount': total}).eq('id', vid);
         await client.from('cpv_voucher_lines').delete().eq('voucher_id', vid);
-        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i}); }
+        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey}); }
         setState(() { _status = 'draft'; _currentVoucher = {..._currentVoucher!, 'status': 'draft'}; });
       }
+      var fileFails = 0;
+      if (orgId != null) { fileFails = await _syncFiles(vid, orgId, validLines, userId); if (mounted) setState(() {}); }
+      if (fileFails > 0) _snack('Voucher saved, but $fileFails file(s) did not upload. Open the line and save again to retry.');
       if (dupNote.isNotEmpty) {
         _logAudit('duplicate_reference', notes: dupNote);
         if (_currentVoucher != null) {
@@ -302,9 +367,9 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         }
         setState(() { _status = 'posted'; _currentVoucher = {..._currentVoucher!, 'status': 'posted'}; });
         _logAudit('posted', notes: 'Total: Rs. \${_total.toStringAsFixed(2)}  •  \${_lines.where((l) => l.accountId != null).length} lines');
-        _snack('Voucher ${vNum ?? ''} posted ✓');
+        { if (fileFails == 0) _snack('Voucher ${vNum ?? ''} posted ✓'); }
       } else {
-        _snack('Voucher ${vNum ?? ''} saved');
+        { if (fileFails == 0) _snack('Voucher ${vNum ?? ''} saved'); }
       }
       await _loadVouchers();
     } catch (e) { _snack(friendlyError('That did not save', e)); }
@@ -337,6 +402,11 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
           await client.from('journal_lines').delete().eq('entry_id', 'je_cpv_' + vid);
           await client.from('journal_entries').delete().eq('id', 'je_cpv_' + vid);
         }
+        try {
+          final fs = await client.from('cpv_line_files').select('path').eq('voucher_id', vid);
+          if ((fs as List).isNotEmpty) await client.storage.from(kCpvBucket).remove([for (final r in fs) r['path'] as String]);
+          await client.from('cpv_line_files').delete().eq('voucher_id', vid);
+        } catch (_) {}
         await client.from('cpv_voucher_lines').delete().eq('voucher_id', vid);
         await client.from('cpv_vouchers').delete().eq('id', vid);
         _snack('Deleted & GL reversed');
@@ -555,12 +625,13 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
           ])),
         ])),
         // Table header
-        Container(color: const Color(0xFFF8F9FA), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7), child: Row(children: const [
-          SizedBox(width: 28),
+        Container(color: const Color(0xFFF8F9FA), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7), child: Row(children: [
+          const SizedBox(width: 28),
           Expanded(flex: 4, child: Text('Account / Party', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
           SizedBox(width: 8),
           Expanded(flex: 3, child: Text('Description', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
           SizedBox(width: 8),
+          SizedBox(width: _paperless ? 64 : 0),
           SizedBox(width: 130, child: Text('Amount (Rs.)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary), textAlign: TextAlign.right)),
           SizedBox(width: 30),
         ])),
@@ -577,6 +648,9 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
                 line: _lines[i], lineNum: i + 1,
                 allAccounts: _allAccounts, filterFn: _filterAccounts,
                 locked: _isLocked,
+                paperless: _paperless, hasVoucher: _currentVoucher != null,
+                onFiles: () async { await showCpvLineFiles(context, files: _lines[i].files, title: 'Line ${i + 1} · files', locked: _isLocked); if (mounted) setState(() {}); },
+                onPrintLine: () => _printLine(_lines[i], i + 1),
                 autoFocus: _lines[i].id == _pendingFocusId,
                 onRemove: () => _removeLine(i),
                 onNextLine: i == _lines.length - 1 ? _addLine : () {},
@@ -637,6 +711,8 @@ class Explained extends StatelessWidget {
 class _VLine {
   final String id = uniqueId('vl');
   String? accountId; String accountName = ''; String accountType = 'coa';
+  String attKey = uniqueId('att'); // stable across saves; files hang off this
+  final CpvLineFiles files = CpvLineFiles();
   final TextEditingController descCtrl = TextEditingController();
   final TextEditingController amtCtrl = TextEditingController();
   void dispose() { descCtrl.dispose(); amtCtrl.dispose(); }
@@ -649,8 +725,10 @@ class _LineWidget extends StatefulWidget {
   final List<Map<String, dynamic>> Function(String) filterFn;
   final bool locked;
   final bool autoFocus;
+  final bool paperless, hasVoucher;
+  final VoidCallback onFiles, onPrintLine;
   final VoidCallback onRemove, onNextLine, onChanged, onAmountChanged;
-  const _LineWidget({super.key, required this.line, required this.lineNum, required this.allAccounts, required this.filterFn, required this.locked, required this.onRemove, required this.onNextLine, required this.onChanged, required this.onAmountChanged, this.autoFocus = false});
+  const _LineWidget({super.key, required this.line, required this.lineNum, required this.allAccounts, required this.filterFn, required this.locked, required this.paperless, required this.hasVoucher, required this.onFiles, required this.onPrintLine, required this.onRemove, required this.onNextLine, required this.onChanged, required this.onAmountChanged, this.autoFocus = false});
   @override State<_LineWidget> createState() => _LineWidgetState();
 }
 
@@ -750,6 +828,14 @@ class _LineWidgetState extends State<_LineWidget> {
       const SizedBox(width: 8),
       Expanded(flex: 3, child: TextField(controller: widget.line.descCtrl, focusNode: _descFocus, enabled: !widget.locked, decoration: const InputDecoration(hintText: 'Description', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)), textInputAction: TextInputAction.next, onSubmitted: (_) => _amtFocus.requestFocus())),
       const SizedBox(width: 8),
+      if (widget.paperless) SizedBox(width: 64, child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Tooltip(message: widget.line.files.count == 0 ? (widget.locked ? 'No files' : 'Attach files or photos') : '${widget.line.files.count} file(s)', child: InkWell(onTap: (widget.locked && widget.line.files.count == 0) ? null : widget.onFiles, borderRadius: BorderRadius.circular(4), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.attach_file, size: 16, color: widget.line.files.count > 0 ? AppTheme.primary : Colors.grey.shade500),
+          if (widget.line.files.count > 0) Text('${widget.line.files.count}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+        ])))),
+        if (widget.hasVoucher && widget.line.accountId != null) Tooltip(message: 'Print this line with its files', child: InkWell(onTap: widget.onPrintLine, borderRadius: BorderRadius.circular(4), child: Padding(padding: const EdgeInsets.all(4), child: Icon(Icons.print_outlined, size: 15, color: Colors.grey.shade600)))),
+      ])),
+      SizedBox(width: widget.paperless ? 6 : 0),
       SizedBox(width: 130, child: TextField(
         controller: widget.line.amtCtrl, focusNode: _amtFocus, enabled: !widget.locked,
         textAlign: TextAlign.right,
