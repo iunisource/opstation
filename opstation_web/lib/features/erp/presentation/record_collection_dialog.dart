@@ -8,6 +8,7 @@ import 'package:opstation_web/core/utils/unique_id.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/storage/image_compress.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'collection_approval.dart';
 import 'pending_collections_sheet.dart' show collectionLineDescription;
@@ -165,21 +166,30 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
     return _CrvOutcome(vNum, null);
   }
 
-  /// Optional proof (cheque / transfer slip / receipt photo). Images and PDF, up to 5 MB.
+  /// Optional proof (cheque / transfer slip / receipt photo). Photos are shrunk before
+  /// upload (about 1600 px, JPEG), so a 5 MB phone photo becomes a few hundred KB.
+  /// PDFs go up as they are, up to 5 MB.
   void _pickFile() {
     final input = html.FileUploadInputElement()..accept = 'image/*,application/pdf';
     input.onChange.listen((_) {
       final f = input.files?.isNotEmpty == true ? input.files!.first : null;
       if (f == null) return;
-      if (f.size > 5 * 1024 * 1024) { setState(() => _err = 'That file is over 5 MB. Choose a smaller photo or PDF.'); return; }
+      final isImg = f.type.startsWith('image/');
+      if (!isImg && f.size > 5 * 1024 * 1024) { setState(() => _err = 'That PDF is over 5 MB. Choose a smaller file.'); return; }
+      if (isImg && f.size > 25 * 1024 * 1024) { setState(() => _err = 'That photo is over 25 MB. Choose a smaller one.'); return; }
       final rd = html.FileReader()..readAsArrayBuffer(f);
-      rd.onLoadEnd.listen((_) {
+      rd.onLoadEnd.listen((_) async {
         final r = rd.result;
         if (r is! ByteBuffer && r is! Uint8List) return;
-        setState(() {
-          _fileBytes = r is Uint8List ? r : (r as ByteBuffer).asUint8List();
-          _fileName = f.name; _fileType = f.type; _err = null;
-        });
+        var bytes = r is Uint8List ? r : (r as ByteBuffer).asUint8List();
+        var name = f.name, type = f.type;
+        if (isImg) {
+          final (b, m, ext) = await compressImageBytes(bytes, mime: f.type);
+          bytes = b; type = m;
+          name = '${name.contains('.') ? name.substring(0, name.lastIndexOf('.')) : name}.$ext';
+        }
+        if (!mounted) return;
+        setState(() { _fileBytes = bytes; _fileName = name; _fileType = type; _err = null; });
       });
     });
     input.click();
@@ -364,14 +374,14 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
               ),
               const SizedBox(width: 10),
               if (_fileName != null) ...[
-                Flexible(child: Text(_fileName!, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                Flexible(child: Text('${_fileName!}  ·  ${(_fileBytes!.length / 1024).round()} KB', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
                 IconButton(
                   tooltip: 'Remove', iconSize: 16, visualDensity: VisualDensity.compact,
                   onPressed: _busy ? null : () => setState(() { _fileName = null; _fileBytes = null; _fileType = ''; }),
                   icon: const Icon(Icons.close),
                 ),
               ] else
-                const Text('Image or PDF, up to 5 MB', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                const Text('Photo (auto-compressed) or PDF up to 5 MB', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
             ]),
             const SizedBox(height: 12),
             _label('Notes (optional)'),
