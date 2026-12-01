@@ -278,7 +278,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       try { fileRows = await Supabase.instance.client.from('cpv_line_files').select().eq('voucher_id', v['id'] as String).order('created_at'); } catch (_) {}
       final newLines = (rows as List).map((r) { final l = _VLine(); final k = r['att_key'] as String?; if (k != null && k.isNotEmpty) l.attKey = k;
         for (final fr in (fileRows as List).where((x) => x['att_key'] == l.attKey)) { l.files.saved.add(CpvSavedFile(fr['id'] as String, fr['path'] as String, fr['file_name'] as String? ?? 'file', fr['mime'] as String? ?? '')); } l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; return l; }).toList();
-      if (mounted) { setState(() { _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _refreshTotal(); _loadAudit(v['id'] as String); }
+      if (mounted) { setState(() { _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _snap = _takeSnap(_lines.where((l) => l.accountId != null).toList()); _refreshTotal(); _loadAudit(v['id'] as String); }
     } catch (e) { _snack(friendlyError('Could not load', e)); }
   }
 
@@ -312,6 +312,8 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       // a line hit a parent/group account; posting GL first and gating the flag
       // on its success means a bad line leaves a draft, never a posted ghost.
       String vid; String? vNum;
+      final editNotes = <String>[];
+      if (_currentVoucher != null) editNotes.addAll(_diffNotes(validLines));
       if (_currentVoucher == null) {
         // Number from the HIGHEST existing suffix, not the row count. Count+1
         // reuses numbers after any delete (delete #0009 → count drops → the
@@ -331,7 +333,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         await client.from('cpv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': 'draft', 'total_amount': total, 'created_by': userId});
         for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey}); }
         final created = await client.from('cpv_vouchers').select().eq('id', vid).single();
-        setState(() { _currentVoucher = created; _status = 'draft'; }); _logAudit('created', notes: 'Total: Rs. \${_total.toStringAsFixed(2)}  •  \${_lines.where((l) => l.accountId != null).length} lines  •  \$_cashAccountName');
+        setState(() { _currentVoucher = created; _status = 'draft'; }); _logAudit('created', notes: _summary(validLines));
       } else {
         vid = _currentVoucher!['id'] as String;
         vNum = _currentVoucher!['voucher_number'] as String?;
@@ -342,6 +344,8 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       }
       var fileFails = 0;
       if (orgId != null) { fileFails = await _syncFiles(vid, orgId, validLines, userId); if (mounted) setState(() {}); }
+      if (editNotes.isNotEmpty) _logAudit('edited', notes: editNotes.join('\n'));
+      _snap = _takeSnap(validLines);
       if (fileFails > 0) _snack('Voucher saved, but $fileFails file(s) did not upload. Open the line and save again to retry.');
       if (dupNote.isNotEmpty) {
         _logAudit('duplicate_reference', notes: dupNote);
@@ -366,7 +370,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
           rethrow;
         }
         setState(() { _status = 'posted'; _currentVoucher = {..._currentVoucher!, 'status': 'posted'}; });
-        _logAudit('posted', notes: 'Total: Rs. \${_total.toStringAsFixed(2)}  •  \${_lines.where((l) => l.accountId != null).length} lines');
+        _logAudit('posted', notes: _summary(validLines));
         { if (fileFails == 0) _snack('Voucher ${vNum ?? ''} posted ✓'); }
       } else {
         { if (fileFails == 0) _snack('Voucher ${vNum ?? ''} saved'); }
@@ -441,25 +445,81 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
     } catch (_) { /* the history note is best-effort; never interrupt the user */ }
   }
 
+  // ── Audit helpers ──────────────────────────────────────────────────────────
+  Map<String, dynamic>? _snap; // what the voucher looked like when loaded / last saved
+
+  Map<String, dynamic> _takeSnap(List<_VLine> ls) => {
+    'date': DateFormat('dd MMM yyyy').format(_voucherDate),
+    'cash': _cashAccountName,
+    'lines': [for (final l in ls) {'key': l.attKey, 'acc': l.accountName, 'desc': l.descCtrl.text.trim(), 'amt': double.tryParse(l.amtCtrl.text) ?? 0.0}],
+  };
+
+  String _summary(List<_VLine> ls) {
+    final tot = ls.fold<double>(0, (t, l) => t + (double.tryParse(l.amtCtrl.text) ?? 0));
+    final out = <String>['Paid from ${_cashAccountName.isEmpty ? '-' : _cashAccountName}  •  Total Rs. ${money(tot)}  •  ${ls.length} line${ls.length == 1 ? '' : 's'}'];
+    for (var i = 0; i < ls.length && i < 8; i++) {
+      final d = ls[i].descCtrl.text.trim();
+      out.add('${i + 1}. ${ls[i].accountName} — Rs. ${money(double.tryParse(ls[i].amtCtrl.text) ?? 0)}${d.isEmpty ? '' : ' ($d)'}');
+    }
+    if (ls.length > 8) out.add('…and ${ls.length - 8} more');
+    return out.join('\n');
+  }
+
+  /// Plain-words list of what the person changed since the last load / save.
+  List<String> _diffNotes(List<_VLine> ls) {
+    final old = _snap; if (old == null) return [];
+    final out = <String>[];
+    final now = _takeSnap(ls);
+    if (old['date'] != now['date']) out.add('Date: ${old['date']} → ${now['date']}');
+    if (old['cash'] != now['cash']) out.add('Paid from: ${old['cash']} → ${now['cash']}');
+    final oldLines = {for (final l in (old['lines'] as List)) l['key'] as String: l as Map};
+    final newKeys = <String>{};
+    final nl = now['lines'] as List;
+    for (var i = 0; i < nl.length; i++) {
+      final n = nl[i] as Map; final k = n['key'] as String; newKeys.add(k);
+      final o = oldLines[k];
+      if (o == null) { out.add('Line ${i + 1} added: ${n['acc']} — Rs. ${money(n['amt'] as double)}'); continue; }
+      final ch = <String>[];
+      if (o['acc'] != n['acc']) ch.add('account ${o['acc']} → ${n['acc']}');
+      if ((o['amt'] as double) != (n['amt'] as double)) ch.add('amount Rs. ${money(o['amt'] as double)} → Rs. ${money(n['amt'] as double)}');
+      if (o['desc'] != n['desc']) ch.add('description "${o['desc']}" → "${n['desc']}"');
+      if (ch.isNotEmpty) out.add('Line ${i + 1} (${n['acc']}): ${ch.join('; ')}');
+    }
+    for (final e in oldLines.entries) { if (!newKeys.contains(e.key)) out.add('Line removed: ${e.value['acc']} — Rs. ${money(e.value['amt'] as double)}'); }
+    for (var i = 0; i < ls.length; i++) {
+      for (final f in ls[i].files.pending) { out.add('Line ${i + 1}: attached ${f.name}'); }
+      for (final f in ls[i].files.removed) { out.add('Line ${i + 1}: removed file ${f.name}'); }
+    }
+    return out;
+  }
+
+  static const _auditLabels = {
+    'created': 'Created', 'posted': 'Posted', 'unlocked': 'Unlocked for editing', 'edited': 'Edited',
+    'duplicate_reference': 'Duplicate reference warning',
+  };
+
   void _showAuditTrail() {
     showDialog(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Audit Trail'),
-      content: SizedBox(width: 420, child: _auditTrail.isEmpty
+      content: SizedBox(width: 520, child: _auditTrail.isEmpty
           ? const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('No audit records yet.', style: TextStyle(color: AppTheme.textSecondary)))
           : ListView.separated(
               shrinkWrap: true,
               itemCount: _auditTrail.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) {
-                final e = _auditTrail[i];
+                final e = _auditTrail[_auditTrail.length - 1 - i]; // newest first
                 final raw = e['performed_at'] as String? ?? '';
-                final at = raw.length >= 16 ? raw.substring(0, 16).replaceAll('T', ' ') : raw;
+                final dt = DateTime.tryParse(raw); final at = dt == null ? raw : DateFormat(orgTime('d MMM yyyy, HH:mm')).format(dt.toLocal());
                 final who = e['performed_by_name'] as String? ?? 'Unknown';
                 return ListTile(
                   dense: true,
                   leading: Icon(_auditIcon(e['action'] as String? ?? ''), size: 18, color: _auditColor(e['action'] as String? ?? '')),
-                  title: Text((e['action'] as String? ?? '').toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  subtitle: Text('$who  •  $at', style: const TextStyle(fontSize: 11)),
+                  title: Text(_auditLabels[e['action']] ?? (e['action'] as String? ?? '').replaceAll('_', ' '), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('$who  •  $at', style: const TextStyle(fontSize: 11)),
+                    if (((e['notes'] as String?) ?? '').trim().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text((e['notes'] as String).trim(), style: const TextStyle(fontSize: 11.5, color: Color(0xFF2D3748), height: 1.35))),
+                  ]),
                 );
               },
             )),
@@ -482,18 +542,25 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
   }
 
     Future<void> _unlockVoucher() async {
+    final reasonCtrl = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Unlock Voucher?'),
-      content: const Text('This will set the voucher back to Draft and allow editing.'),
+      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('This sets the voucher back to Draft so it can be edited. It must be posted again afterwards.'),
+        const SizedBox(height: 12),
+        TextField(controller: reasonCtrl, autofocus: true, maxLines: 2, decoration: const InputDecoration(labelText: 'Why are you unlocking it?', hintText: 'e.g. wrong amount on line 2', border: OutlineInputBorder())),
+      ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Unlock'), style: ElevatedButton.styleFrom(backgroundColor: Colors.orange)),
       ],
     ));
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
     if (ok != true || !mounted) return;
     try {
       await Supabase.instance.client.from('cpv_vouchers').update({'status': 'draft'}).eq('id', _currentVoucher!['id'] as String);
-      setState(() { _status = 'draft'; _currentVoucher = {..._currentVoucher!, 'status': 'draft'}; }); _logAudit('unlocked', notes: 'Voucher reopened for editing');
+      setState(() { _status = 'draft'; _currentVoucher = {..._currentVoucher!, 'status': 'draft'}; }); _logAudit('unlocked', notes: reason.isEmpty ? 'Reopened for editing (no reason given)' : 'Reason: $reason');
       _snack('Voucher unlocked for editing');
     } catch (e) { _snack(friendlyError('That did not save', e)); }
   }
