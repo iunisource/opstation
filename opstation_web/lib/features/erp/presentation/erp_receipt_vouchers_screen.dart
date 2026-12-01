@@ -509,6 +509,8 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     if (res == null || !mounted) return;
     if (res.warning != null) {
       _snack(res.warning!);
+    } else if (res.sentForApproval) {
+      await showSentForApproval(context, res);
     } else if (res.voucherNumber != null) {
       _snack('Saved and posted ${res.voucherNumber}');
     } else {

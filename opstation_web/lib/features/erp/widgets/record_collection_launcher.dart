@@ -66,6 +66,10 @@ Future<RecordedCollection?> openRecordCollection(
     ),
   );
   if (res == null || !context.mounted) return res;
+  if (res.warning == null && res.sentForApproval) {
+    await showSentForApproval(context, res);
+    return res;
+  }
   final msg = res.warning ??
       (res.voucherNumber != null
           ? 'Saved and posted ${res.voucherNumber}'

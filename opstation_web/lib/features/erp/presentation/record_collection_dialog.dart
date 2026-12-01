@@ -24,9 +24,10 @@ class RecordedCollection {
   final double amount;
   final String? voucherNumber; // set when a CRV was posted with this payment
   final String? warning; // set when the payment was saved but the CRV could not be posted
+  final bool sentForApproval; // approval is on: the payment waits for an approver before it can be posted
   RecordedCollection({
     required this.id, required this.customerId, required this.customerLabel, required this.receiptNo,
-    required this.manualRef, required this.mode, required this.amount, this.voucherNumber, this.warning,
+    required this.manualRef, required this.mode, required this.amount, this.voucherNumber, this.warning, this.sentForApproval = false,
   });
 }
 
@@ -243,10 +244,12 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
         'created_by': widget.userId, 'created_by_name': widget.userName,
       });
       String? crvNo, warn;
+      var approvedBySelf = false;
       if (_autoPost) {
         try {
           if (widget.approvalOn) {
             await decideCollections(widget.orgId, [{'source_type': 'office', 'source_id': id}], true);
+            approvedBySelf = true;
           }
           final o = await _postCrv(c, id, receiptNo, manual, amount);
           if (o.error == null) {
@@ -262,6 +265,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
       Navigator.of(context).pop(RecordedCollection(
         id: id, customerId: '${_cust!['id']}', customerLabel: '${_cust!['label']}', receiptNo: receiptNo,
         manualRef: manual, mode: _mode, amount: amount, voucherNumber: crvNo, warning: warn,
+        sentForApproval: widget.approvalOn && !approvedBySelf,
       ));
     } catch (e) {
       if (mounted) setState(() { _busy = false; _err = friendlyError('That did not save', e); });
@@ -435,4 +439,42 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
       ],
     );
   }
+}
+
+
+/// Shown after Save while approval is on: the payment is recorded but cannot be posted yet.
+Future<void> showSentForApproval(BuildContext context, RecordedCollection r) {
+  final no = r.receiptNo.isNotEmpty ? r.receiptNo : r.manualRef;
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Row(children: const [
+        Icon(Icons.check_circle, color: Color(0xFF15803D), size: 26),
+        SizedBox(width: 10),
+        Expanded(child: Text('Saved and sent for approval', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+      ]),
+      content: SizedBox(
+        width: 420,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFF0FDF4), border: Border.all(color: const Color(0xFFBBF7D0)), borderRadius: BorderRadius.circular(8)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (no.isNotEmpty) Text(no, style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.primary)),
+              Text(r.customerLabel, style: const TextStyle(fontSize: 13)),
+              Text('Rs. ${NumberFormat('#,##0.00').format(r.amount)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'This payment has been sent for approval. It cannot be added to a Cash Receipt Voucher and posted until an approver approves it. '
+            'It stays in Pending collections as "Awaiting approval" until then.',
+            style: TextStyle(fontSize: 13, height: 1.4),
+          ),
+        ]),
+      ),
+      actions: [ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary), onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))],
+    ),
+  );
 }
