@@ -213,16 +213,19 @@ class _ErpRetailerOrdersScreenState
     try {
       final b = await _client
           .from('branches')
-          .select('id, name')
+          .select('id, name, is_virtual')
           .eq('org_id', orgId)
           .eq('is_active', true)
           .order('name');
       if (!mounted) return;
+      final all = List<Map<String, dynamic>>.from(b);
       setState(() {
-        _branches = List<Map<String, dynamic>>.from(b);
-        for (final br in _branches) {
+        // Names stay known for every branch (an old order may sit on one), but the
+        // branch picker offers only real branches, never processor / off-site ones.
+        for (final br in all) {
           _branchNames[br['id'] as String] = '${br['name'] ?? '—'}';
         }
+        _branches = all.where((br) => br['is_virtual'] != true).toList();
       });
     } catch (_) {}
   }
@@ -866,7 +869,7 @@ class _ErpRetailerOrdersScreenState
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: DropdownButtonFormField<String>(
-              value: _confirmBranchId,
+              value: _branches.any((b) => b['id'] == _confirmBranchId) ? _confirmBranchId : null,
               isExpanded: true,
               decoration:
                   const InputDecoration(labelText: 'Branch', isDense: true),
