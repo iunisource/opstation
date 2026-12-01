@@ -61,7 +61,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   bool _loadingMaster = true;
   bool _saving = false;
   bool _paperless = false; // Admin Settings -> Go Paperless
-  int _pendingCount = 0;
+  int _pendingCount = 0, _readyCount = 0;
   CollectionApprovalState _appr = const CollectionApprovalState(); // approval layer for collections
   int _awaitingCount = 0;
   Timer? _apprTimer; // keeps the Approvals / Pull counts fresh while the screen is open
@@ -437,8 +437,8 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   Future<void> _loadPendingCount() async {
     final orgId = _orgId;
     if (orgId == null) return;
-    final n = await PendingCollectionsSheet.count(orgId, exclude: _addedKeys, approvalOn: _appr.on);
-    if (mounted) setState(() => _pendingCount = n);
+    final n = await PendingCollectionsSheet.counts(orgId, exclude: _addedKeys, approvalOn: _appr.on);
+    if (mounted) setState(() { _pendingCount = n.total; _readyCount = n.ready; });
   }
 
   Future<void> _loadApproval() async {
@@ -728,7 +728,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         // Footer
         Container(decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppTheme.border))), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10), child: Row(children: [
           if (!_isLocked) TextButton.icon(icon: const Icon(Icons.add, size: 15), label: const Text('Add Line'), onPressed: _addLine),
-          if (!_isLocked) Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton.icon(icon: const Icon(Icons.download_outlined, size: 15), label: Text('Pull from Pending ($_pendingCount)'), onPressed: _pullFromPending, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.primary, side: const BorderSide(color: AppTheme.primary)))),
+          if (!_isLocked) Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton.icon(icon: const Icon(Icons.download_outlined, size: 15), label: Text(_appr.on ? 'Pull from Pending ($_pendingCount · $_readyCount ready)' : 'Pull from Pending ($_pendingCount)'), onPressed: _pullFromPending, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.primary, side: const BorderSide(color: AppTheme.primary)))),
           const Spacer(),
           Text('${_lines.where((l) => l.accountId != null).length} lines', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
           const SizedBox(width: 16),

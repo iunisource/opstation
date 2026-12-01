@@ -68,13 +68,15 @@ class PendingCollectionsSheet extends StatefulWidget {
     this.approvalOn = false, this.approveMode = false, this.approval = const CollectionApprovalState(),
   });
 
-  /// Collections that can be added to a voucher now (with approval on: only approved ones).
-  static Future<int> count(String orgId, {Set<String> exclude = const {}, bool approvalOn = false}) async {
+  /// Everything waiting in Pending (rejected ones are not counted), and how many of those can go on a voucher now.
+  static Future<({int total, int ready})> counts(String orgId, {Set<String> exclude = const {}, bool approvalOn = false}) async {
     try {
       final r = await Supabase.instance.client.from('pending_collections').select('source_type, source_id, approval_status').eq('org_id', orgId);
-      return (r as List).where((m) => !exclude.contains('${m['source_type']}:${m['source_id']}') && (!approvalOn || '${m['approval_status']}' == 'approved')).length;
+      final rows = (r as List).where((m) => !exclude.contains('${m['source_type']}:${m['source_id']}') && !(approvalOn && '${m['approval_status']}' == 'rejected')).toList();
+      final ready = rows.where((m) => !approvalOn || '${m['approval_status']}' == 'approved').length;
+      return (total: rows.length, ready: ready);
     } catch (_) {
-      return 0;
+      return (total: 0, ready: 0);
     }
   }
 
