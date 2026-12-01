@@ -68,7 +68,9 @@ Future<void> openPaymentReceiptPrint({
   String printedBy = '',
 }) {
   final posted = status == 'posted';
+  var proof = proofUrl;
   return printSecure(
+    beforeBuild: () async { if (!proofIsPdf) proof = await embedImage(proofUrl); },
     orgId: orgId, docType: 'crv_receipt', docKey: '$voucherId/$lineKey', docNo: receiptNo, liveId: voucherId, printedBy: printedBy,
     snapshot: {
       'org': orgName, 'doc': receiptNo, 'date': DateFormat('dd MMM yyyy').format(date), 'party': customer,
@@ -81,7 +83,7 @@ Future<void> openPaymentReceiptPrint({
       amountValue: amount, amountWords: amountInWordsPkr(amount),
       attachmentsHtml: proofUrl.isEmpty ? '' : (proofIsPdf
           ? '<div class="att"><b>Attachment</b> <a href="${esc(proofUrl)}" target="_blank">Open attached PDF</a></div>'
-          : '<div class="att"><b>Attachment</b><img src="${esc(proofUrl)}" alt="Attachment"></div>'),
+          : '<div class="att"><b>Attachment</b><img src="${esc(proof)}" alt="Attachment could not be loaded"></div>'),
       signatureHtml: '<div class="sig"><div>Received by${receivedBy.isEmpty ? '' : '<br><b style="color:#2d3748;font-size:12px">${esc(receivedBy)}</b>'}</div></div>',
       stampText: posted ? 'RECEIVED' : 'DRAFT', stampGood: posted, stamp: stamp,
     ),

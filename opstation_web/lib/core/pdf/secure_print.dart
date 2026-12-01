@@ -15,7 +15,8 @@ class PrintStamp {
   final String verifyUrl;
   final String printedAt;
   final String printedBy;
-  const PrintStamp({required this.registered, this.code = '', this.copyNo = 1, this.verifyUrl = '', this.printedAt = '', this.printedBy = ''});
+  final String error; // why registration failed (shown small on the paper)
+  const PrintStamp({required this.registered, this.code = '', this.copyNo = 1, this.verifyUrl = '', this.printedAt = '', this.printedBy = '', this.error = ''});
 }
 
 /// Opens the print window straight away (so the browser allows it), registers the print with the
@@ -30,6 +31,7 @@ Future<void> printSecure({
   required Map<String, dynamic> snapshot,
   required String printedBy,
   required String Function(PrintStamp stamp) buildHtml,
+  Future<void> Function()? beforeBuild, // e.g. embed attachment photos so they print reliably
 }) async {
   final win = html.window.open('about:blank', '_blank');
   var stamp = const PrintStamp(registered: false);
@@ -46,7 +48,11 @@ Future<void> printSecure({
         printedAt: DateFormat('dd MMM yyyy, HH:mm').format(DateTime.now()), printedBy: printedBy,
       );
     }
-  } catch (_) {}
+  } catch (e) {
+    final m = '$e'.replaceAll(RegExp(r'\s+'), ' ');
+    stamp = PrintStamp(registered: false, error: m.length > 140 ? m.substring(0, 140) : m);
+  }
+  try { if (beforeBuild != null) await beforeBuild(); } catch (_) {}
   final blob = html.Blob([buildHtml(stamp)], 'text/html;charset=utf-8');
   final url = html.Url.createObjectUrlFromBlob(blob);
   try {
@@ -54,6 +60,22 @@ Future<void> printSecure({
     if (win != null) { win.location.href = url; return; }
   } catch (_) {}
   html.window.open(url, '_blank');
+}
+
+/// Downloads an image and returns it as a data: URI so it prints without depending on the network
+/// or an expiring link. Falls back to the original link if the download fails.
+Future<String> embedImage(String url) async {
+  if (url.isEmpty || url.startsWith('data:')) return url;
+  try {
+    final req = await html.HttpRequest.request(url, responseType: 'blob');
+    final blob = req.response as html.Blob;
+    final rd = html.FileReader()..readAsDataUrl(blob);
+    await rd.onLoadEnd.first;
+    final r = rd.result;
+    return r is String && r.startsWith('data:') ? r : url;
+  } catch (_) {
+    return url;
+  }
 }
 
 String _qrSvg(String data, double size) => Barcode.qrCode(errorCorrectLevel: BarcodeQRCorrectionLevel.medium).toSvg(data, width: size, height: size, drawText: false);
@@ -88,7 +110,7 @@ String securePage({
         Printed by ${esc(stamp.printedBy)} · ${esc(stamp.printedAt)} · <b>${dup ? 'DUPLICATE – copy ${stamp.copyNo}' : 'Original'}</b><br>
         Valid only if the details above match the page the QR code opens.</div>'''
       : '''<div><b style="color:#b91c1c">NOT REGISTERED.</b> This copy could not be recorded in the system (no connection or no access),
-        so it cannot be verified. Print it again when you are online.</div>''';
+        so it cannot be verified. Print it again when you are online.${stamp.error.isEmpty ? '' : '<br><span style="font-size:8px;color:#94a3b8">${esc(stamp.error)}</span>'}</div>''';
   return '''<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title><style>
   @page{size:A4;margin:0}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}

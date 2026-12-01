@@ -33,7 +33,9 @@ Future<void> openPaymentSlipPrint({
 }) {
   final posted = status == 'posted';
   final docNo = '$voucherNo / $lineNo';
+  final imgs = [for (final a in attachments) a.url];
   return printSecure(
+    beforeBuild: () async { for (var i = 0; i < attachments.length; i++) { if (!attachments[i].isPdf) imgs[i] = await embedImage(attachments[i].url); } },
     orgId: orgId, docType: 'cpv_line', docKey: '$voucherId/$lineKey', docNo: docNo, liveId: voucherId, printedBy: printedBy,
     snapshot: {
       'org': orgName, 'doc': docNo, 'date': DateFormat('dd MMM yyyy').format(date), 'party': paidTo,
@@ -44,7 +46,7 @@ Future<void> openPaymentSlipPrint({
       bodyRowsHtml: secureRow('Paid from', paidFrom) + secureRow('Paid to', paidTo, bold: true) + secureRow('Description', description) +
           secureRow('Posted by', postedBy.isEmpty ? '' : '$postedBy${postedAt.isEmpty ? '' : ' · $postedAt'}'),
       amountValue: amount, amountWords: amountInWordsPkr(amount),
-      attachmentsHtml: attachments.isEmpty ? '' : '<div class="att"><b>Attachments (${attachments.length})</b>${attachments.map((a) => a.isPdf ? '<div>PDF: <a href="${esc(a.url)}" target="_blank">${esc(a.name)}</a></div>' : '<img src="${esc(a.url)}" alt="${esc(a.name)}">').join()}</div>',
+      attachmentsHtml: attachments.isEmpty ? '' : '<div class="att"><b>Attachments (${attachments.length})</b>${attachments.map((a) => a.isPdf ? '<div>PDF: <a href="${esc(a.url)}" target="_blank">${esc(a.name)}</a></div>' : '<img src="${esc(imgs[attachments.indexOf(a)])}" alt="${esc(a.name)}">').join()}</div>',
       signatureHtml: '<div class="sig"><div>Paid by</div></div>',
       stampText: posted ? 'POSTED' : 'DRAFT', stampGood: posted, stamp: stamp,
     ),
