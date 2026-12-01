@@ -62,7 +62,7 @@ void openPaymentSlipPrint({
   </table>
   <div class="words"><b>In words:</b> ${_e(amountInWordsPkr(amount))}</div>
   $att
-  <div class="sig"><div>Paid by</div><div>Received by</div></div>
+  <div class="sig"><div>Paid by</div></div>
   </body></html>''';
   final blob = html.Blob([htmlStr], 'text/html;charset=utf-8');
   html.window.open(html.Url.createObjectUrlFromBlob(blob), '_blank');

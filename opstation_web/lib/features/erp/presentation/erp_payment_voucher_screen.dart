@@ -529,7 +529,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       partyHeader: 'Paid to (Account / Party)',
       orgName: ref.read(currentUserProvider)?.orgName ?? '',
       branchName: (ref.read(selectedBranchProvider)?['name'] as String?) ?? '',
-      lines: [for (final l in lines) CashVoucherLine(l.accountName, l.descCtrl.text.trim(), double.tryParse(l.amtCtrl.text) ?? 0)],
+      lines: [for (final l in lines) CashVoucherLine(l.accountName, l.descCtrl.text.trim(), double.tryParse(l.amtCtrl.text) ?? 0, attachCount: l.files.count)],
       footprints: [
         // Same person saved and posted it: one block, not two identical ones.
         if (posted && postedBy.isNotEmpty &&
@@ -544,7 +544,6 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
               : const CashVoucherFootprint('Posted by', '', when: 'not posted yet', done: false),
         ],
         const CashVoucherFootprint('Approved by', '', done: false),
-        const CashVoucherFootprint("Receiver's signature", '', done: false),
       ],
     );
   }
@@ -649,7 +648,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
                 allAccounts: _allAccounts, filterFn: _filterAccounts,
                 locked: _isLocked,
                 paperless: _paperless, hasVoucher: _currentVoucher != null,
-                onFiles: () async { await showCpvLineFiles(context, files: _lines[i].files, title: 'Line ${i + 1} · files', locked: _isLocked); if (mounted) setState(() {}); },
+                onFiles: () async { if (!_isLocked && _lines[i].files.count == 0) { await pickCpvFilesDirect(context, _lines[i].files); if (mounted) setState(() {}); return; } await showCpvLineFiles(context, files: _lines[i].files, title: 'Line ${i + 1} · files', locked: _isLocked); if (mounted) setState(() {}); },
                 onPrintLine: () => _printLine(_lines[i], i + 1),
                 autoFocus: _lines[i].id == _pendingFocusId,
                 onRemove: () => _removeLine(i),

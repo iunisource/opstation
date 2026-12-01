@@ -10,7 +10,8 @@ class CashVoucherLine {
   final String account;
   final String description;
   final double amount;
-  const CashVoucherLine(this.account, this.description, this.amount);
+  final int attachCount; // files attached to this line (shown as a paperclip when > 0)
+  const CashVoucherLine(this.account, this.description, this.amount, {this.attachCount = 0});
 }
 
 class CashVoucherFootprint {
@@ -73,7 +74,7 @@ void openCashVoucherPrint({
   final money = NumberFormat('#,##0.00');
   final total = lines.fold<double>(0, (s, l) => s + l.amount);
   final rows = lines.asMap().entries.map((e) => '<tr><td>${e.key + 1}</td><td>${_esc(e.value.account)}</td>'
-      '<td>${_esc(e.value.description)}</td><td class="num">${money.format(e.value.amount)}</td></tr>').join();
+      '<td>${_esc(e.value.description)}${e.value.attachCount > 0 ? ' <span class="clip">&#128206;${e.value.attachCount > 1 ? ' ${e.value.attachCount}' : ''}</span>' : ''}</td><td class="num">${money.format(e.value.amount)}</td></tr>').join();
   final fps = footprints
       .map((f) => '<div class="fp${f.done ? '' : ' pending'}"><div class="sig-space"></div><div class="line"></div>'
           '<b>${_esc(f.who.isEmpty ? ' ' : f.who)}</b><span>${_esc(f.label)}${f.when.isEmpty ? '' : ' · ${_esc(f.when)}'}</span></div>')
@@ -90,6 +91,7 @@ void openCashVoucherPrint({
     table.grid tbody td{border-bottom:1px solid #e2e8f0}
     table.grid tbody tr:nth-child(even) td{background:#f8fafc;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     table.grid tfoot td{border-top:2px solid #1a56db;background:#f0f4ff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .clip{white-space:nowrap;font-size:10px;color:#4a5568}
     .total{font-weight:700}.num{text-align:right}
     .meta td{border:none;font-size:10px;padding:0 12px 1px 0}
     .words{margin-top:5px;font-size:10.5px;color:#2d3748}

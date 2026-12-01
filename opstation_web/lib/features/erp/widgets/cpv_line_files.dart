@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_web_libraries_in_flutter
+import 'dart:async';
 import 'dart:html' as html;
 import 'dart:typed_data';
 
@@ -51,6 +52,30 @@ Future<Map<String, dynamic>> uploadCpvFile(SupabaseClient c, {required String or
     'id': uniqueId('cpvf'), 'org_id': orgId, 'voucher_id': voucherId, 'att_key': attKey,
     'path': path, 'file_name': name, 'mime': mime, 'size_bytes': bytes.length, 'created_by': userId,
   };
+}
+
+/// First click on an empty line: straight to the file picker (no popup). Returns when files are read.
+Future<void> pickCpvFilesDirect(BuildContext context, CpvLineFiles files) {
+  final done = Completer<void>();
+  final input = html.FileUploadInputElement()..accept = 'image/*,application/pdf'..multiple = true;
+  input.onChange.listen((_) async {
+    final msgs = <String>[];
+    for (final f in (input.files ?? <html.File>[])) {
+      final isImg = f.type.startsWith('image/');
+      if (!isImg && f.size > 5 * 1024 * 1024) { msgs.add('${f.name} is a PDF over 5 MB'); continue; }
+      if (isImg && f.size > 25 * 1024 * 1024) { msgs.add('${f.name} is over 25 MB'); continue; }
+      final rd = html.FileReader()..readAsArrayBuffer(f);
+      await rd.onLoadEnd.first;
+      final r = rd.result;
+      if (r is! ByteBuffer && r is! Uint8List) continue;
+      files.pending.add(CpvPendingFile(f.name, f.type, r is Uint8List ? r : (r as ByteBuffer).asUint8List()));
+    }
+    if (msgs.isNotEmpty && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Skipped: ${msgs.join(', ')}. Choose smaller files.')));
+    if (!done.isCompleted) done.complete();
+  });
+  input.addEventListener('cancel', (_) { if (!done.isCompleted) done.complete(); });
+  input.click();
+  return done.future;
 }
 
 /// Popup listing a line's files: add several, view in a popup, remove (until the voucher is posted).
