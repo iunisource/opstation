@@ -17,6 +17,7 @@ import '../../auth/auth_controller.dart';
 import '../../../core/pdf/cash_voucher_print.dart';
 import '../../../core/pdf/payment_slip_print.dart';
 import '../widgets/cpv_line_files.dart';
+import '../widgets/advice_import_sheet.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../../../core/layout/narrow_layout.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
@@ -132,6 +133,29 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       lineNo: no, status: _status, orgName: ref.read(currentUserProvider)?.orgName ?? '',
       branchName: (ref.read(selectedBranchProvider)?['name'] as String?) ?? '', attachments: atts,
     );
+  }
+
+  Future<void> _importFromAdvice() async {
+    final orgId = _orgId; if (orgId == null) return;
+    final already = {for (final l in _lines) if (l.adviceLineId != null) l.adviceLineId!};
+    final picked = await showAdviceImport(context, orgId: orgId, inThisVoucher: already);
+    if (picked == null || picked.isEmpty || !mounted) return;
+    setState(() {
+      // a lone empty starter line makes way for the imported ones
+      _lines.removeWhere((l) => l.accountId == null && l.amtCtrl.text.trim().isEmpty && l.descCtrl.text.trim().isEmpty && l.adviceLineId == null && _lines.length == 1);
+      for (final a in picked) {
+        final nl = _VLine();
+        final acc = a.partyId.isEmpty ? null : _allAccounts.cast<Map<String, dynamic>?>().firstWhere((x) => '${x!['id']}' == a.partyId && (a.partyType.isEmpty || x['type'] == a.partyType), orElse: () => null);
+        if (acc != null) { nl.accountId = acc['id'] as String; nl.accountName = acc['label'] as String; nl.accountType = acc['type'] as String; }
+        nl.descCtrl.text = 'Advice ${a.adviceNo}${a.details.isNotEmpty ? ' · ${a.details}' : ''}${acc == null ? ' · ${a.partyName}' : ''}';
+        nl.amtCtrl.text = a.amount.toStringAsFixed(2);
+        nl.adviceId = a.adviceId; nl.adviceLineId = a.adviceLineId;
+        _lines.add(nl);
+      }
+    });
+    _refreshTotal();
+    final missing = picked.where((a) => a.partyId.isEmpty || !_allAccounts.any((x) => '${x['id']}' == a.partyId)).length;
+    _snack(missing > 0 ? '${picked.length} line(s) imported. $missing need an account chosen before saving.' : '${picked.length} line(s) imported from the advice');
   }
 
   void _snack(String m) { if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating)); }
@@ -281,7 +305,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
       }
       List<dynamic> fileRows = [];
       try { fileRows = await Supabase.instance.client.from('cpv_line_files').select().eq('voucher_id', v['id'] as String).order('created_at'); } catch (_) {}
-      final newLines = (rows as List).map((r) { final l = _VLine(); final k = r['att_key'] as String?; if (k != null && k.isNotEmpty) l.attKey = k;
+      final newLines = (rows as List).map((r) { final l = _VLine(); final k = r['att_key'] as String?; if (k != null && k.isNotEmpty) l.attKey = k; l.adviceId = r['advice_id'] as String?; l.adviceLineId = r['advice_line_id'] as String?;
         for (final fr in (fileRows as List).where((x) => x['att_key'] == l.attKey)) { l.files.saved.add(CpvSavedFile(fr['id'] as String, fr['path'] as String, fr['file_name'] as String? ?? 'file', fr['mime'] as String? ?? '')); } l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; return l; }).toList();
       if (mounted) { setState(() { _mobileList = false; _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _snap = _takeSnap(_lines.where((l) => l.accountId != null).toList()); _refreshTotal(); _loadAudit(v['id'] as String); }
     } catch (e) { _snack(friendlyError('Could not load', e)); }
@@ -336,7 +360,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         vNum = 'CPV-${DateTime.now().year}-${(maxSeq + 1).toString().padLeft(4, '0')}';
         vid = 'cpv_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('cpv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': 'draft', 'total_amount': total, 'created_by': userId});
-        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey}); }
+        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey, if (l.adviceLineId != null) 'advice_id': l.adviceId, if (l.adviceLineId != null) 'advice_line_id': l.adviceLineId}); }
         final created = await client.from('cpv_vouchers').select().eq('id', vid).single();
         setState(() { _currentVoucher = created; _status = 'draft'; }); _logAudit('created', notes: _summary(validLines));
       } else {
@@ -344,7 +368,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         vNum = _currentVoucher!['voucher_number'] as String?;
         await client.from('cpv_vouchers').update({'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': 'draft', 'total_amount': total}).eq('id', vid);
         await client.from('cpv_voucher_lines').delete().eq('voucher_id', vid);
-        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey}); }
+        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey, if (l.adviceLineId != null) 'advice_id': l.adviceId, if (l.adviceLineId != null) 'advice_line_id': l.adviceLineId}); }
         setState(() { _status = 'draft'; _currentVoucher = {..._currentVoucher!, 'status': 'draft'}; });
       }
       var fileFails = 0;
@@ -381,7 +405,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         { if (fileFails == 0) _snack('Voucher ${vNum ?? ''} saved'); }
       }
       await _loadVouchers();
-    } catch (e) { _snack(friendlyError('That did not save', e)); }
+    } catch (e) { _snack('$e'.contains('advice_line_uq') ? 'One of the imported advice lines is already on another voucher. Remove that line and save again.' : friendlyError('That did not save', e)); }
     SavingOverlay.hide();
     setState(() => _saving = false);
   }
@@ -744,6 +768,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
         // Footer
         Container(decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppTheme.border))), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10), child: rowOrWrap(narrow, [
           if (!_isLocked) TextButton.icon(icon: const Icon(Icons.add, size: 15), label: const Text('Add Line'), onPressed: _addLine),
+          if (!_isLocked && _paperless) OutlinedButton.icon(icon: const Icon(Icons.request_quote_outlined, size: 15), label: const Text('Import from advice'), onPressed: _importFromAdvice),
           const Spacer(),
           Text('${_lines.where((l) => l.accountId != null).length} lines', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
           const SizedBox(width: 16),
@@ -796,6 +821,7 @@ class _VLine {
   String? accountId; String accountName = ''; String accountType = 'coa';
   String attKey = uniqueId('att'); // stable across saves; files hang off this
   final CpvLineFiles files = CpvLineFiles();
+  String? adviceId, adviceLineId; // set when imported from a payment advice
   final TextEditingController descCtrl = TextEditingController();
   final TextEditingController amtCtrl = TextEditingController();
   void dispose() { descCtrl.dispose(); amtCtrl.dispose(); }
