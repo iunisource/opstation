@@ -1,0 +1,323 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:opstation_web/core/utils/unique_id.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/friendly_error.dart';
+import 'pending_collections_sheet.dart' show collectionLineDescription;
+
+class _CrvOutcome {
+  final String voucherNumber;
+  final Object? error;
+  _CrvOutcome(this.voucherNumber, this.error);
+}
+
+class RecordedCollection {
+  final String id, customerId, customerLabel, receiptNo, manualRef, mode;
+  final double amount;
+  final String? voucherNumber; // set when a CRV was posted with this payment
+  final String? warning; // set when the payment was saved but the CRV could not be posted
+  RecordedCollection({
+    required this.id, required this.customerId, required this.customerLabel, required this.receiptNo,
+    required this.manualRef, required this.mode, required this.amount, this.voucherNumber, this.warning,
+  });
+}
+
+/// "Record collection" — the office records a payment (e.g. an outstation
+/// customer paying remotely). It lands in Pending collections, or — with the
+/// switch on — is posted straight away as a CRV holding this payment only.
+///   Go Paperless ON : a system receipt number is issued; the manual CR ref is optional.
+///   Go Paperless OFF: no system number; the manual CR ref is required.
+class RecordCollectionDialog extends StatefulWidget {
+  final String orgId;
+  final String? branchId;
+  final String userId, userName;
+  final bool paperless;
+  final List<Map<String, dynamic>> customers; // {id, label, phone?}
+  final List<Map<String, dynamic>> cashAccounts; // {id, label}
+  const RecordCollectionDialog({
+    super.key, required this.orgId, required this.branchId, required this.userId, required this.userName,
+    required this.paperless, required this.customers, required this.cashAccounts,
+  });
+
+  static Future<RecordedCollection?> show(BuildContext context, RecordCollectionDialog d) =>
+      showDialog<RecordedCollection>(context: context, barrierDismissible: false, builder: (_) => d);
+
+  @override
+  State<RecordCollectionDialog> createState() => _RecordCollectionDialogState();
+}
+
+class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
+  Map<String, dynamic>? _cust;
+  final _custCtrl = TextEditingController();
+  final _amtCtrl = TextEditingController();
+  final _manualCtrl = TextEditingController();
+  final _bankRefCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+  String _mode = 'cash';
+  bool _autoPost = false;
+  String? _cashAccId;
+  bool _busy = false;
+  String? _err;
+
+  @override
+  void dispose() {
+    _custCtrl.dispose();
+    _amtCtrl.dispose();
+    _manualCtrl.dispose();
+    _bankRefCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _label(String t) => Padding(padding: const EdgeInsets.only(bottom: 3), child: Text(t, style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)));
+
+  Widget _pill(String label, String v) {
+    final on = _mode == v;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => setState(() => _mode = v),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(color: on ? AppTheme.primary : Colors.white, border: Border.all(color: on ? AppTheme.primary : const Color(0xFFCBD5E1)), borderRadius: BorderRadius.circular(14)),
+          child: Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: on ? Colors.white : const Color(0xFF475569))),
+        ),
+      ),
+    );
+  }
+
+  Future<String> _nextCrvNumber(SupabaseClient c) async {
+    final yr = DateTime.now().year.toString();
+    final ex = await c.from('crv_vouchers').select('voucher_number').eq('org_id', widget.orgId).like('voucher_number', 'CRV-$yr-%');
+    int mx = 0;
+    for (final r in (ex as List)) {
+      final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
+      if (n > mx) mx = n;
+    }
+    return 'CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+  }
+
+  /// A CRV holding only this payment, posted through the same atomic post_crv as the CRV screen.
+  Future<_CrvOutcome> _postCrv(SupabaseClient c, String collectionId, String receiptNo, String manual, double amount) async {
+    final accName = '${widget.cashAccounts.firstWhere((a) => a['id'] == _cashAccId)['label']}';
+    final vNum = await _nextCrvNumber(c);
+    final vid = 'crv_${DateTime.now().millisecondsSinceEpoch}';
+    final now = DateTime.now().toUtc().toIso8601String();
+    await c.from('crv_vouchers').insert({
+      'id': vid, 'org_id': widget.orgId, 'branch_id': widget.branchId ?? '', 'voucher_number': vNum,
+      'voucher_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+      'cash_account_id': _cashAccId, 'cash_account_name': accName, 'status': 'posted', 'total_amount': amount,
+      'created_by': widget.userId, 'posted_by': widget.userId, 'posted_at': now, 'posted_by_name': widget.userName,
+    });
+    try {
+      await c.from('crv_voucher_lines').insert({
+        'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': 'customer', 'account_id': _cust!['id'],
+        'account_name': _cust!['label'],
+        'description': collectionLineDescription(receiptNo: receiptNo, manualRef: manual, collectedBy: widget.userName),
+        'amount': amount, 'line_order': 0, 'source_type': 'office', 'source_id': collectionId,
+        if (receiptNo.isNotEmpty) 'receipt_no': receiptNo,
+        if (manual.isNotEmpty) 'manual_ref': manual,
+      });
+      await c.rpc('post_crv', params: {'p_voucher_id': vid});
+    } catch (e) {
+      // Never leave a "posted" voucher that is not in the ledger: back to draft,
+      // exactly as the CRV screen does. The payment stays on that draft voucher.
+      try {
+        await c.from('crv_vouchers').update({'status': 'draft', 'posted_by': null, 'posted_at': null, 'posted_by_name': null}).eq('id', vid);
+      } catch (_) {}
+      return _CrvOutcome(vNum, e);
+    }
+    try {
+      for (final a in const ['created', 'posted']) {
+        await c.from('crv_audit_trail').insert({
+          'id': uniqueId('aud'), 'voucher_id': vid, 'action': a, 'performed_by': widget.userId,
+          'performed_by_name': widget.userName, 'performed_at': now,
+          'notes': 'Recorded as a single payment · Rs. ${amount.toStringAsFixed(2)} · $accName',
+        });
+      }
+    } catch (_) {}
+    return _CrvOutcome(vNum, null);
+  }
+
+  Future<void> _save() async {
+    final amount = double.tryParse(_amtCtrl.text.replaceAll(',', '').trim()) ?? 0;
+    final manual = _manualCtrl.text.trim();
+    if (_cust == null) return setState(() => _err = 'Choose the customer.');
+    if (amount <= 0) return setState(() => _err = 'Enter the amount received.');
+    if (!widget.paperless && manual.isEmpty) return setState(() => _err = 'Enter the manual CR ref (paper receipt number).');
+    if (_autoPost && _cashAccId == null) return setState(() => _err = 'Choose the account the money was received into.');
+    setState(() { _busy = true; _err = null; });
+    final c = Supabase.instance.client;
+    try {
+      var receiptNo = '';
+      if (widget.paperless) {
+        final r = await c.rpc('issue_receipt_no', params: {'p_org': widget.orgId, 'p_user': widget.userId});
+        receiptNo = '${r ?? ''}';
+      }
+      final id = 'oc_${DateTime.now().millisecondsSinceEpoch}';
+      await c.from('office_collections').insert({
+        'id': id, 'org_id': widget.orgId, 'branch_id': widget.branchId, 'customer_id': _cust!['id'],
+        'customer_name': _cust!['label'], 'amount': amount, 'mode': _mode,
+        if (receiptNo.isNotEmpty) 'receipt_no': receiptNo,
+        if (manual.isNotEmpty) 'manual_ref': manual,
+        if (_bankRefCtrl.text.trim().isNotEmpty) 'bank_ref': _bankRefCtrl.text.trim(),
+        if (_autoPost) 'received_into_id': _cashAccId,
+        if (_notesCtrl.text.trim().isNotEmpty) 'notes': _notesCtrl.text.trim(),
+        'created_by': widget.userId, 'created_by_name': widget.userName,
+      });
+      String? crvNo, warn;
+      if (_autoPost) {
+        try {
+          final o = await _postCrv(c, id, receiptNo, manual, amount);
+          if (o.error == null) {
+            crvNo = o.voucherNumber;
+          } else {
+            warn = friendlyError('The payment is saved and added to draft ${o.voucherNumber}, but the CRV could not be posted', o.error!);
+          }
+        } catch (e) {
+          warn = friendlyError('The payment is saved in Pending, but the CRV could not be created', e);
+        }
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(RecordedCollection(
+        id: id, customerId: '${_cust!['id']}', customerLabel: '${_cust!['label']}', receiptNo: receiptNo,
+        manualRef: manual, mode: _mode, amount: amount, voucherNumber: crvNo, warning: warn,
+      ));
+    } catch (e) {
+      if (mounted) setState(() { _busy = false; _err = friendlyError('That did not save', e); });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bankLike = _mode != 'cash';
+    return AlertDialog(
+      title: const Text('Record collection', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      content: SizedBox(
+        width: 600,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              widget.paperless
+                  ? 'Creates a pending collection with its own receipt number. It appears at once in Pending collections.'
+                  : 'Go Paperless is off: no system receipt number is issued. Enter the paper CR number.',
+              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                flex: 3,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _label('Customer *'),
+                  Autocomplete<Map<String, dynamic>>(
+                    displayStringForOption: (o) => '${o['label']}',
+                    optionsBuilder: (v) {
+                      final q = v.text.trim().toLowerCase();
+                      final l = q.isEmpty ? widget.customers : widget.customers.where((c) => '${c['label']}'.toLowerCase().contains(q));
+                      return l.take(40);
+                    },
+                    onSelected: (o) => setState(() => _cust = o),
+                    fieldViewBuilder: (ctx, ctrl, focus, onSubmit) => TextField(
+                      controller: ctrl,
+                      focusNode: focus,
+                      decoration: InputDecoration(
+                        hintText: 'Search customer…', isDense: true,
+                        suffixIcon: _cust != null ? const Icon(Icons.check_circle, color: Colors.green, size: 16) : null,
+                      ),
+                      onChanged: (_) { if (_cust != null) setState(() => _cust = null); },
+                    ),
+                  ),
+                ]),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _label('Amount (Rs.) *'),
+                  TextField(
+                    controller: _amtCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                    decoration: const InputDecoration(isDense: true, hintText: '0.00'),
+                  ),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [_pill('Cash', 'cash'), _pill('Cheque', 'cheque'), _pill('Bank transfer', 'bank')]),
+            const SizedBox(height: 12),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _label('Receipt No.'),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    decoration: BoxDecoration(color: const Color(0xFFEFF6FF), border: Border.all(color: const Color(0xFF93C5FD)), borderRadius: BorderRadius.circular(4)),
+                    child: Text(widget.paperless ? '🔒 issued on save' : '— not issued (paperless off)',
+                        style: TextStyle(fontSize: 12.5, color: widget.paperless ? const Color(0xFF1D4ED8) : AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+                  ),
+                ]),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _label(widget.paperless ? 'Manual CR ref (paper slip, optional)' : 'Manual CR ref (paper receipt no.) *'),
+                  TextField(controller: _manualCtrl, decoration: const InputDecoration(isDense: true, hintText: 'e.g. B1250')),
+                ]),
+              ),
+            ]),
+            if (bankLike) ...[
+              const SizedBox(height: 12),
+              _label(_mode == 'cheque' ? 'Cheque no. / bank (optional)' : 'Bank reference (optional)'),
+              TextField(controller: _bankRefCtrl, decoration: const InputDecoration(isDense: true)),
+            ],
+            const SizedBox(height: 12),
+            _label('Notes (optional)'),
+            TextField(controller: _notesCtrl, decoration: const InputDecoration(isDense: true)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              decoration: BoxDecoration(color: const Color(0xFFF8FAFC), border: Border.all(color: const Color(0xFFE2E8F0)), borderRadius: BorderRadius.circular(8)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Switch(value: _autoPost, onChanged: (v) => setState(() => _autoPost = v)),
+                  const SizedBox(width: 6),
+                  const Expanded(child: Text('Post a CRV with this payment only', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+                ]),
+                if (!_autoPost)
+                  const Text('Off: the payment waits in Pending collections and is posted later with the other receipts.', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))
+                else ...[
+                  _label('Received into *'),
+                  DropdownButtonFormField<String>(
+                    value: _cashAccId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(isDense: true),
+                    hint: const Text('Select cash / bank account'),
+                    items: [for (final a in widget.cashAccounts) DropdownMenuItem<String>(value: '${a['id']}', child: Text('${a['label']}', overflow: TextOverflow.ellipsis))],
+                    onChanged: (v) => setState(() => _cashAccId = v),
+                  ),
+                ],
+              ]),
+            ),
+            if (_err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_err!, style: const TextStyle(color: Colors.red, fontSize: 12.5))),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+          onPressed: _busy ? null : _save,
+          child: _busy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : Text(_autoPost ? 'Save & post CRV' : 'Save'),
+        ),
+      ],
+    );
+  }
+}

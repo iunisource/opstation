@@ -338,6 +338,19 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.go_paperless',
+    'Go Paperless — Cash Receipts',
+    'When ON: the salesperson app issues the CR# itself (a number per person, '
+        'e.g. CR-AH-0043) instead of asking for the paper slip number, and the Cash '
+        'Receipt Voucher screen issues numbers for office entries. A manual CR ref can '
+        'still be typed (optional). Collections recorded by the field and the office wait '
+        'in Pending collections, from which one CRV is posted; any CRV line can be shared '
+        'with the customer as a receipt. When OFF: the app and Record collection ask for the '
+        'paper CR number as before (required) and no system number is issued. Typing a CRV '
+        'directly works in both modes.',
+  ),
+
+  _AdminToggle(
     'org.delivery_flow_enabled',
     'Delivery flow for Delivery Orders',
     'When ON, Delivery Orders track delivery separately from invoicing: a DO '
@@ -1048,6 +1061,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.credit_limit_alert',
     'org.aging_alert',
     'org.si_price_editable',
+    'org.go_paperless',
     'org.delivery_flow_enabled',
     'org.foc_enabled',
     'org.customer_targets_enabled',

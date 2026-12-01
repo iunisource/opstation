@@ -15,6 +15,9 @@ import '../../../core/search/text_search.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import '../../../core/pdf/cash_voucher_print.dart';
+import '../../../core/pdf/payment_receipt_print.dart';
+import 'pending_collections_sheet.dart';
+import 'record_collection_dialog.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../widgets/opening_date_guard.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
@@ -55,6 +58,9 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   List<Map<String, dynamic>> _allAccounts = [];
   bool _loadingMaster = true;
   bool _saving = false;
+  bool _paperless = false; // Admin Settings -> Go Paperless
+  int _pendingCount = 0;
+  String _handNote = ''; // cash handed-in difference, saved in the voucher notes
   OverlayEntry? _ctxOverlay;
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
@@ -64,7 +70,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   @override void initState() {
     super.initState();
     _voucherDate = DateTime.now(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate);
-    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); _loadPaperless(); _loadPendingCount(); });
     _addLine();
   }
   @override void dispose() { _ctxOverlay?.remove(); _voucherDateCtrl.dispose(); _totalVN.dispose(); for (final l in _lines) {
@@ -196,6 +202,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   }
 
   void _newVoucher() {
+    _handNote = '';
     for (final l in _lines) {
       l.dispose();
     }
@@ -204,12 +211,13 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
   }
 
   Future<void> _loadVoucher(Map<String, dynamic> v) async {
+    _handNote = '';
     try {
       final rows = await Supabase.instance.client.from('crv_voucher_lines').select().eq('voucher_id', v['id'] as String).order('line_order');
       for (final l in _lines) {
         l.dispose();
       }
-      final newLines = (rows as List).map((r) { final l = _VLine(); l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; return l; }).toList();
+      final newLines = (rows as List).map((r) { final l = _VLine(); l.accountId = r['account_id'] as String?; l.accountName = r['account_name'] as String? ?? ''; l.accountType = r['account_type'] as String? ?? 'coa'; l.descCtrl.text = r['description'] as String? ?? ''; l.amtCtrl.text = (r['amount'] as num?)?.toStringAsFixed(2) ?? ''; l.sourceType = r['source_type'] as String?; l.sourceId = r['source_id'] as String?; l.receiptNo = r['receipt_no'] as String?; l.manualRef = r['manual_ref'] as String?; return l; }).toList();
       if (mounted) { setState(() { _currentVoucher = v; _cashAccountId = v['cash_account_id'] as String?; _cashAccountName = v['cash_account_name'] as String? ?? ''; _status = v['status'] as String? ?? 'draft'; _lines = newLines.isEmpty ? [_VLine()] : newLines; _voucherDate = (() { final s = (v['voucher_date'] as String?) ?? ''; final iso = DateTime.tryParse(s); if (iso != null) return iso; try { return DateFormat('dd MMM yyyy').parse(s); } catch (_) {} return DateTime.now(); })(); _voucherDateCtrl.text = DateFormat('dd MMM yyyy').format(_voucherDate); }); _refreshTotal(); _loadAudit(v['id'] as String); }
     } catch (e) { _snack(friendlyError('Could not load', e)); }
   }
@@ -249,16 +257,16 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         for (final r in (ex as List)) { final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0; if (n > mx) mx = n; }
         final vNum = 'CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
         final vid = 'crv_${DateTime.now().millisecondsSinceEpoch}';
-        await client.from('crv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': newStatus, 'total_amount': total, 'created_by': userId, 'posted_by': post ? userId : null, 'posted_at': post ? DateTime.now().toUtc().toIso8601String() : null, 'posted_by_name': post ? userName : null});
-        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('crv_voucher_lines').insert({'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i}); }
+        await client.from('crv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': newStatus, 'total_amount': total, 'created_by': userId, 'posted_by': post ? userId : null, 'posted_at': post ? DateTime.now().toUtc().toIso8601String() : null, 'posted_by_name': post ? userName : null, if (_handNote.isNotEmpty) 'notes': _handNote});
+        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('crv_voucher_lines').insert({'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, if (l.sourceType != null) 'source_type': l.sourceType, if (l.sourceId != null) 'source_id': l.sourceId, if (l.receiptNo != null) 'receipt_no': l.receiptNo, if (l.manualRef != null) 'manual_ref': l.manualRef}); }
         final created = await client.from('crv_vouchers').select().eq('id', vid).single();
         setState(() { _currentVoucher = created; _status = newStatus; }); _logAudit('created', notes: 'Total: Rs. \${_total.toStringAsFixed(2)}  •  \${_lines.where((l) => l.accountId != null).length} lines  •  \$_cashAccountName');
         if (!post) _snack('Voucher $vNum saved');
       } else {
         final vid = _currentVoucher!['id'] as String;
-        await client.from('crv_vouchers').update({'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': newStatus, 'total_amount': total, 'posted_by': post ? userId : null, 'posted_at': post ? DateTime.now().toUtc().toIso8601String() : null, 'posted_by_name': post ? userName : null}).eq('id', vid);
+        await client.from('crv_vouchers').update({'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': newStatus, 'total_amount': total, 'posted_by': post ? userId : null, 'posted_at': post ? DateTime.now().toUtc().toIso8601String() : null, 'posted_by_name': post ? userName : null, if (_handNote.isNotEmpty) 'notes': _handNote}).eq('id', vid);
         await client.from('crv_voucher_lines').delete().eq('voucher_id', vid);
-        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('crv_voucher_lines').insert({'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i}); }
+        for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('crv_voucher_lines').insert({'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, if (l.sourceType != null) 'source_type': l.sourceType, if (l.sourceId != null) 'source_id': l.sourceId, if (l.receiptNo != null) 'receipt_no': l.receiptNo, if (l.manualRef != null) 'manual_ref': l.manualRef}); }
         setState(() { _status = newStatus; _currentVoucher = {..._currentVoucher!, 'status': newStatus}; }); if (post) _logAudit('posted', notes: 'Total: Rs. \${_total.toStringAsFixed(2)}  •  \${_lines.where((l) => l.accountId != null).length} lines');
         if (!post) _snack('Saved');
       }
@@ -286,6 +294,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         _snack('Voucher ${_currentVoucher!['voucher_number'] ?? ''} posted ✓');
       }
       await _loadVouchers();
+      _loadPendingCount();
     } catch (e) { _snack(friendlyError('That did not save', e)); }
     SavingOverlay.hide();
     setState(() => _saving = false);
@@ -408,6 +417,107 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
 
   // JV-style print (shared with the other cash voucher): org + title, meta,
   // striped grid, total, amount in words, signature footprints.
+  // ── Go Paperless · Pending collections · receipts ───────────────────────
+  Future<void> _loadPaperless() async {
+    final orgId = _orgId;
+    if (orgId == null) { await Future.delayed(const Duration(milliseconds: 500)); if (mounted) _loadPaperless(); return; }
+    try {
+      final r = await Supabase.instance.client.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.go_paperless').maybeSingle();
+      if (mounted) setState(() => _paperless = (r?['value'] as String?) == 'true');
+    } catch (_) {}
+  }
+
+  Set<String> get _addedKeys => {for (final l in _lines) if (l.sourceType != null && l.sourceId != null) '${l.sourceType}:${l.sourceId}'};
+
+  Future<void> _loadPendingCount() async {
+    final orgId = _orgId;
+    if (orgId == null) return;
+    final n = await PendingCollectionsSheet.count(orgId, exclude: _addedKeys);
+    if (mounted) setState(() => _pendingCount = n);
+  }
+
+  String _customerLabelOf(Map<String, dynamic> c) => '${c['code'] != null ? '${c['code']} — ' : ''}${c['shop_name'] ?? ''}';
+
+  Future<void> _pullFromPending() async {
+    final orgId = _orgId;
+    if (orgId == null || _isLocked) return;
+    final label = {for (final c in _customerList) '${c['id']}': _customerLabelOf(c)};
+    final pick = await PendingCollectionsSheet.show(context, orgId: orgId, exclude: _addedKeys, customerLabel: label);
+    if (pick == null || pick.rows.isEmpty || !mounted) return;
+    setState(() {
+      // the empty starter line goes; real lines stay
+      _lines.removeWhere((l) {
+        final empty = l.accountId == null && l.amtCtrl.text.trim().isEmpty && l.descCtrl.text.trim().isEmpty;
+        if (empty) l.dispose();
+        return empty;
+      });
+      for (final r in pick.rows) {
+        final l = _VLine();
+        l.accountType = 'customer';
+        l.accountId = r.customerId;
+        l.accountName = label[r.customerId] ?? (r.customerName.isNotEmpty ? r.customerName : r.customerId);
+        l.descCtrl.text = collectionLineDescription(receiptNo: r.receiptNo, manualRef: r.manualRef, collectedBy: r.collectedByName);
+        l.amtCtrl.text = r.amount.toStringAsFixed(2);
+        l.sourceType = r.sourceType;
+        l.sourceId = r.sourceId;
+        l.receiptNo = r.receiptNo.isEmpty ? null : r.receiptNo;
+        l.manualRef = r.manualRef.isEmpty ? null : r.manualRef;
+        _lines.add(l);
+      }
+      if (pick.note.isNotEmpty) _handNote = _handNote.isEmpty ? pick.note : '$_handNote ${pick.note}';
+    });
+    _refreshTotal();
+    _loadPendingCount();
+    _snack('${pick.rows.length} line${pick.rows.length == 1 ? '' : 's'} added from Pending');
+  }
+
+  Future<void> _recordCollection() async {
+    final orgId = _orgId;
+    final u = ref.read(currentUserProvider);
+    if (orgId == null || u == null) return;
+    final customers = [for (final c in _customerList) {'id': c['id'], 'label': _customerLabelOf(c), 'phone': c['phone']}];
+    final res = await RecordCollectionDialog.show(context, RecordCollectionDialog(
+      orgId: orgId, branchId: _branchId, userId: u.id, userName: u.name,
+      paperless: _paperless, customers: customers, cashAccounts: _cashAccounts,
+    ));
+    if (res == null || !mounted) return;
+    if (res.warning != null) {
+      _snack(res.warning!);
+    } else if (res.voucherNumber != null) {
+      _snack('Saved and posted ${res.voucherNumber}');
+    } else {
+      _snack('Saved${res.receiptNo.isNotEmpty ? ' · ${res.receiptNo}' : ''} — waiting in Pending collections');
+    }
+    _loadPendingCount();
+    if (res.voucherNumber != null || res.warning != null) await _loadVouchers();
+  }
+
+  /// Receipt of one CRV line, for the customer: share on WhatsApp or print / save as PDF.
+  void _lineMenu(int i, String action) {
+    final v = _currentVoucher;
+    if (v == null || i >= _lines.length) return;
+    final l = _lines[i];
+    final vNo = '${v['voucher_number'] ?? ''}';
+    final hasNo = (l.receiptNo ?? '').isNotEmpty;
+    final no = hasNo ? l.receiptNo! : '$vNo / ${i + 1}';
+    final amt = double.tryParse(l.amtCtrl.text) ?? 0;
+    final reference = hasNo ? (l.manualRef ?? '') : l.descCtrl.text.trim();
+    final orgName = ref.read(currentUserProvider)?.orgName ?? '';
+    final branchName = (ref.read(selectedBranchProvider)?['name'] as String?) ?? '';
+    if (action == 'whatsapp') {
+      final cust = _customerList.firstWhere((c) => '${c['id']}' == l.accountId, orElse: () => <String, dynamic>{});
+      shareOnWhatsApp(
+        paymentReceiptText(orgName: orgName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt, reference: reference, receivedIn: _cashAccountName),
+        phone: '${cust['phone'] ?? ''}',
+      );
+    } else {
+      openPaymentReceiptPrint(
+        orgName: orgName, branchName: branchName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt,
+        reference: reference, receivedIn: _cashAccountName, voucherNo: vNo,
+      );
+    }
+  }
+
   void _print() {
     if (_currentVoucher == null) { _snack('Save the voucher first'); return; }
     final v = _currentVoucher!;
@@ -496,6 +606,8 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
             Text(_currentVoucher?['voucher_number'] as String? ?? 'New Voucher', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             Row(children: [Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1), decoration: BoxDecoration(color: (_isLocked ? Colors.green : Colors.orange).withOpacity(0.1), borderRadius: BorderRadius.circular(4)), child: Text(_isLocked ? '🔒 Posted & Locked' : '✏️ Draft', style: TextStyle(fontSize: 11, color: _isLocked ? Colors.green : Colors.orange, fontWeight: FontWeight.w600)))]),
           ])),
+          OutlinedButton.icon(icon: const Icon(Icons.add_card_outlined, size: 15), label: const Text('Record collection', style: TextStyle(fontSize: 12)), onPressed: _recordCollection, style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8))),
+          const SizedBox(width: 6),
           if (_currentVoucher != null) IconButton(icon: const Icon(Icons.history_outlined, size: 20), onPressed: _showAuditTrail, tooltip: 'Audit Trail'),
           if (_currentVoucher != null) IconButton(icon: const Icon(Icons.print_outlined, size: 20), onPressed: _print, tooltip: 'Print'),
           if (_currentVoucher != null) IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red), onPressed: _delete, tooltip: 'Delete'),
@@ -539,7 +651,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
           Expanded(flex: 3, child: Text('Description', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
           SizedBox(width: 8),
           SizedBox(width: 130, child: Text('Amount (Rs.)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary), textAlign: TextAlign.right)),
-          SizedBox(width: 30),
+          SizedBox(width: 56),
         ])),
         const Divider(height: 1),
         // Lines
@@ -554,6 +666,8 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
                 line: _lines[i], lineNum: i + 1,
                 allAccounts: _allAccounts, filterFn: _filterAccounts,
                 locked: _isLocked,
+                showMenu: _currentVoucher != null && _lines[i].accountId != null && _lines[i].accountType == 'customer',
+                onMenu: (a) => _lineMenu(i, a),
                 autoFocus: _lines[i].id == _pendingFocusId,
                 onRemove: () => _removeLine(i),
                 onNextLine: i == _lines.length - 1 ? _addLine : () {},
@@ -564,6 +678,7 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
         // Footer
         Container(decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppTheme.border))), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10), child: Row(children: [
           if (!_isLocked) TextButton.icon(icon: const Icon(Icons.add, size: 15), label: const Text('Add Line'), onPressed: _addLine),
+          if (!_isLocked) Padding(padding: const EdgeInsets.only(left: 6), child: OutlinedButton.icon(icon: const Icon(Icons.download_outlined, size: 15), label: Text('Pull from Pending ($_pendingCount)'), onPressed: _pullFromPending, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.primary, side: const BorderSide(color: AppTheme.primary)))),
           const Spacer(),
           Text('${_lines.where((l) => l.accountId != null).length} lines', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
           const SizedBox(width: 16),
@@ -614,6 +729,7 @@ class Explained extends StatelessWidget {
 class _VLine {
   final String id = uniqueId('vl');
   String? accountId; String accountName = ''; String accountType = 'coa';
+  String? sourceType, sourceId, receiptNo, manualRef; // set when the line came from Pending collections
   final TextEditingController descCtrl = TextEditingController();
   final TextEditingController amtCtrl = TextEditingController();
   void dispose() { descCtrl.dispose(); amtCtrl.dispose(); }
@@ -627,7 +743,9 @@ class _LineWidget extends StatefulWidget {
   final bool locked;
   final bool autoFocus;
   final VoidCallback onRemove, onNextLine, onChanged, onAmountChanged;
-  const _LineWidget({super.key, required this.line, required this.lineNum, required this.allAccounts, required this.filterFn, required this.locked, required this.onRemove, required this.onNextLine, required this.onChanged, required this.onAmountChanged, this.autoFocus = false});
+  final bool showMenu;
+  final void Function(String)? onMenu;
+  const _LineWidget({super.key, this.showMenu = false, this.onMenu, required this.line, required this.lineNum, required this.allAccounts, required this.filterFn, required this.locked, required this.onRemove, required this.onNextLine, required this.onChanged, required this.onAmountChanged, this.autoFocus = false});
   @override State<_LineWidget> createState() => _LineWidgetState();
 }
 
@@ -734,6 +852,18 @@ class _LineWidgetState extends State<_LineWidget> {
         onSubmitted: (_) => widget.onNextLine(),
       )),
       const SizedBox(width: 4),
+      SizedBox(width: 26, child: widget.showMenu
+          ? PopupMenuButton<String>(
+              tooltip: 'Receipt for the customer',
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.more_vert, size: 16, color: AppTheme.textSecondary),
+              onSelected: (a) => widget.onMenu?.call(a),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'whatsapp', child: Row(children: [Icon(Icons.chat_outlined, size: 16), SizedBox(width: 8), Text('Share receipt (WhatsApp)', style: TextStyle(fontSize: 13))])),
+                PopupMenuItem(value: 'print', child: Row(children: [Icon(Icons.print_outlined, size: 16), SizedBox(width: 8), Text('Print / PDF receipt', style: TextStyle(fontSize: 13))])),
+              ],
+            )
+          : const SizedBox()),
       SizedBox(width: 26, child: widget.locked ? const SizedBox() : IconButton(icon: const Icon(Icons.close, size: 13), onPressed: widget.onRemove, color: Colors.red.shade300, padding: EdgeInsets.zero, visualDensity: VisualDensity.compact)),
     ]));
   }
