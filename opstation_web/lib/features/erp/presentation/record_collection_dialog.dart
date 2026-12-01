@@ -40,9 +40,13 @@ class RecordCollectionDialog extends StatefulWidget {
   final bool paperless;
   final List<Map<String, dynamic>> customers; // {id, label, phone?}
   final List<Map<String, dynamic>> cashAccounts; // {id, label}
+  final bool canPost; // may post a CRV here (Receipt Vouchers access); false hides the switch
+  final Map<String, dynamic>? presetCustomer; // opened from a customer: that customer is fixed
+  final double outstanding;
   const RecordCollectionDialog({
     super.key, required this.orgId, required this.branchId, required this.userId, required this.userName,
     required this.paperless, required this.customers, required this.cashAccounts,
+    this.canPost = true, this.presetCustomer, this.outstanding = 0,
   });
 
   static Future<RecordedCollection?> show(BuildContext context, RecordCollectionDialog d) =>
@@ -67,6 +71,15 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
   String? _fileName;
   Uint8List? _fileBytes;
   String _fileType = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.presetCustomer != null) {
+      _cust = widget.presetCustomer;
+      _custCtrl.text = '${widget.presetCustomer!['label']}';
+    }
+  }
 
   @override
   void dispose() {
@@ -184,6 +197,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
     if (amount <= 0) return setState(() => _err = 'Enter the amount received.');
     if (!widget.paperless && manual.isEmpty) return setState(() => _err = 'Enter the manual CR ref (paper receipt number).');
     if (_mode != 'cash' && _bankRefCtrl.text.trim().isEmpty) return setState(() => _err = _mode == 'cheque' ? 'Enter the cheque number and bank.' : 'Enter the bank transfer reference.');
+    if (_autoPost && !widget.canPost) return setState(() => _err = 'You do not have access to post a voucher.');
     if (_autoPost && _cashAccId == null) return setState(() => _err = 'Choose the account the money was received into.');
     setState(() { _busy = true; _err = null; });
     final c = Supabase.instance.client;
@@ -258,6 +272,16 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
                 flex: 3,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _label('Customer *'),
+                  if (widget.presetCustomer != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      decoration: BoxDecoration(color: const Color(0xFFF1F5F9), border: Border.all(color: const Color(0xFFCBD5E1)), borderRadius: BorderRadius.circular(4)),
+                      child: Text('${widget.presetCustomer!['label']}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ),
+                    if (widget.outstanding > 0)
+                      Padding(padding: const EdgeInsets.only(top: 3), child: Text('Outstanding Rs. ${NumberFormat('#,##0.00').format(widget.outstanding)}', style: const TextStyle(fontSize: 11, color: Colors.red))),
+                  ] else
                   Autocomplete<Map<String, dynamic>>(
                     displayStringForOption: (o) => '${o['label']}',
                     optionsBuilder: (v) {
@@ -269,6 +293,8 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
                     fieldViewBuilder: (ctx, ctrl, focus, onSubmit) => TextField(
                       controller: ctrl,
                       focusNode: focus,
+                      // Enter picks the highlighted customer (the first one until you use the arrow keys).
+                      onSubmitted: (_) => onSubmit(),
                       decoration: InputDecoration(
                         hintText: 'Search customer…', isDense: true,
                         suffixIcon: _cust != null ? const Icon(Icons.check_circle, color: Colors.green, size: 16) : null,
@@ -344,6 +370,9 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
             _label('Notes (optional)'),
             TextField(controller: _notesCtrl, decoration: const InputDecoration(isDense: true)),
             const SizedBox(height: 12),
+            if (!widget.canPost)
+              const Text('This payment goes to Pending collections. An accountant posts it on a Receipt Voucher.', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))
+            else
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
               decoration: BoxDecoration(color: const Color(0xFFF8FAFC), border: Border.all(color: const Color(0xFFE2E8F0)), borderRadius: BorderRadius.circular(8)),

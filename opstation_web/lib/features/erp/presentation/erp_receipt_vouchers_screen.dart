@@ -505,32 +505,38 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
     final orgName = ref.read(currentUserProvider)?.orgName ?? '';
     final branchName = (ref.read(selectedBranchProvider)?['name'] as String?) ?? '';
     // Payment mode, bank details and the attachment live on the office collection (when there is one).
-    var payMode = 'cash', bankRef = '', proofUrl = '', proofIsPdf = false;
+    var payMode = 'cash', bankRef = '', proofUrl = '', receivedBy = '', proofIsPdf = false;
     if (l.sourceType == 'office' && l.sourceId != null) {
       try {
         final c = Supabase.instance.client;
-        final o = await c.from('office_collections').select('mode, bank_ref, proof_path').eq('id', l.sourceId!).maybeSingle();
+        final o = await c.from('office_collections').select('mode, bank_ref, proof_path, created_by_name').eq('id', l.sourceId!).maybeSingle();
         payMode = '${o?['mode'] ?? 'cash'}';
         bankRef = '${o?['bank_ref'] ?? ''}';
+        receivedBy = '${o?['created_by_name'] ?? ''}';
         final pp = '${o?['proof_path'] ?? ''}';
         if (pp.isNotEmpty) {
           proofUrl = await c.storage.from('collection-proofs').createSignedUrl(pp, 3600);
           proofIsPdf = pp.toLowerCase().endsWith('.pdf');
         }
       } catch (_) {}
+    } else if (l.sourceType == 'visit' && l.sourceId != null) {
+      try {
+        final o = await Supabase.instance.client.from('visits').select('user_name').eq('id', l.sourceId!).maybeSingle();
+        receivedBy = '${o?['user_name'] ?? ''}';
+      } catch (_) {}
     }
     final bankDetails = payMode == 'cash' ? '' : '${payMode == 'cheque' ? 'Cheque' : 'Bank transfer'}${bankRef.isEmpty ? '' : ' · $bankRef'}';
     if (action == 'whatsapp') {
       final cust = _customerList.firstWhere((c) => '${c['id']}' == l.accountId, orElse: () => <String, dynamic>{});
       shareOnWhatsApp(
-        paymentReceiptText(orgName: orgName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt, reference: reference, receivedIn: _cashAccountName, bankDetails: bankDetails),
+        paymentReceiptText(orgName: orgName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt, reference: reference, receivedIn: _cashAccountName, bankDetails: bankDetails, receivedBy: receivedBy),
         phone: '${cust['phone'] ?? ''}',
       );
     } else {
       openPaymentReceiptPrint(
         orgName: orgName, branchName: branchName, receiptNo: no, date: _voucherDate, customer: l.accountName, amount: amt,
         reference: reference, receivedIn: _cashAccountName, voucherNo: vNo,
-        bankDetails: bankDetails, proofUrl: proofUrl, proofIsPdf: proofIsPdf,
+        bankDetails: bankDetails, proofUrl: proofUrl, proofIsPdf: proofIsPdf, receivedBy: receivedBy,
       );
     }
   }

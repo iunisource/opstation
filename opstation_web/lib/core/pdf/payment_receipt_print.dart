@@ -17,6 +17,7 @@ String paymentReceiptText({
   String reference = '',
   String receivedIn = '',
   String bankDetails = '',
+  String receivedBy = '',
 }) {
   final money = NumberFormat('#,##0.00');
   return [
@@ -28,6 +29,7 @@ String paymentReceiptText({
     if (reference.isNotEmpty) 'Ref: $reference',
     if (receivedIn.isNotEmpty) 'Received in: $receivedIn',
     if (bankDetails.isNotEmpty) 'Paid by: $bankDetails',
+    if (receivedBy.isNotEmpty) 'Received by: $receivedBy',
     'Thank you.',
   ].join('\n');
 }
@@ -58,6 +60,7 @@ void openPaymentReceiptPrint({
   String bankDetails = '', // e.g. "Cheque · 123456"
   String proofUrl = '', // signed link of the attachment
   bool proofIsPdf = false,
+  String receivedBy = '', // the user who took the payment, printed under the signature line
 }) {
   final money = NumberFormat('#,##0.00');
   row(String k, String v) => v.trim().isEmpty ? '' : '<div class="l"><span class="k">${_esc(k)}</span><b>${_esc(v)}</b></div>';
@@ -87,9 +90,8 @@ void openPaymentReceiptPrint({
   ${row('Paid by', bankDetails)}
   <div class="amt"><span class="k">AMOUNT RECEIVED</span><b>Rs. ${money.format(amount)}</b></div>
   <div class="words"><b>Amount in words:</b> ${_esc(amountInWordsPkr(amount))}</div>
-  ${row('Collected by', collectedBy)}
   ${proofUrl.isEmpty ? '' : (proofIsPdf ? '<div class="att"><span class="k">Attachment</span> <a href="${_esc(proofUrl)}" target="_blank">Open attached PDF</a></div>' : '<div class="att"><div class="k">Attachment</div><img src="${_esc(proofUrl)}" alt="Attachment"></div>')}
-  <div class="sig"><div>Received by</div></div>
+  <div class="sig"><div>Received by${receivedBy.isEmpty ? '' : '<br><b style="color:#2d3748;font-size:11.5px">${_esc(receivedBy)}</b>'}</div></div>
   <div class="foot">Computer-generated receipt${voucherNo.isEmpty ? '' : ' · issued from voucher ${_esc(voucherNo)}'}.</div>
   </body></html>''';
   final blob = html.Blob([htmlStr], 'text/html;charset=utf-8');

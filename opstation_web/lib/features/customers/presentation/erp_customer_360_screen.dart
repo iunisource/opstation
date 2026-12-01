@@ -23,6 +23,7 @@ import '../../product_lines/product_line_rules.dart';
 import '../../product_lines/product_lines_repo.dart';
 import 'customer_shop_notes.dart';
 import '../../erp/widgets/customer_receipt_dialog.dart';
+import '../../erp/widgets/record_collection_launcher.dart';
 import '../../../core/format/time_format.dart';
 
 /// Customer 360 — a unified view of a single shop:
@@ -1081,10 +1082,10 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
   // Quick receipt for this customer: opens the Receipt Voucher form in a dialog
   // (customer already chosen) and posts it. Refreshes the balances afterwards.
   Future<void> _recordPayment() async {
-    final vNo = await showCustomerReceiptDialog(context, ref,
+    // Same Record collection dialog as Receipt Vouchers; the "post a CRV" switch needs CRV access.
+    final res = await openRecordCollection(context, ref,
         customer: widget.customer, outstanding: _arTotal > 0 ? _arTotal.toDouble() : 0);
-    if (vNo == null || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Receipt $vNo posted ✓')));
+    if (res == null || !mounted) return;
     _refresh();
   }
 
