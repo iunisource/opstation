@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/utils/receipt_books.dart';
+import '../../../../core/utils/paperless_receipts.dart';
+import '../../../auth/providers/auth_controller.dart';
 import '../widgets/receipt_book_hint.dart';
 import '../../../../core/services/device_gps_service.dart';
 import '../../../../core/services/sound_controller.dart';
@@ -39,6 +41,7 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
 
   bool _submitting = false;
   String? _errorText;
+  String? _auto; // Go Paperless: the receipt number issued by the app (null = type the paper CR#)
 
   SimulatedFix? _deviceFix;
   bool _fetchingDeviceFix = false;
@@ -50,6 +53,7 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
   void initState() {
     super.initState();
     _prefillReceipt();
+    _initPaperless();
     CustomerLocations.ensureLoaded(ref.read(appDatabaseProvider)).then((_) {
       if (mounted) setState(() {});
     });
@@ -58,6 +62,61 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
       _startGpsPolling();
     });
   }
+
+
+  /// Go Paperless: show the app-issued receipt number instead of asking for the
+  /// paper slip number. Works from the copy kept on the phone; tops up online.
+  Future<void> _initPaperless() async {
+    final db = ref.read(appDatabaseProvider);
+    await PaperlessReceipts.ensureLoaded(db);
+    if (!mounted) return;
+    _applyAuto();
+    final org = ref.read(orgIdProvider);
+    final uid = ref.read(authControllerProvider).valueOrNull?.id;
+    if (org != null && uid != null) {
+      await PaperlessReceipts.refresh(db, org, uid);
+      if (mounted) _applyAuto();
+    }
+  }
+
+  void _applyAuto() {
+    final a = PaperlessReceipts.peek();
+    setState(() {
+      // Switching to the auto number: drop any guessed paper CR# that was pre-filled.
+      if (a != null && _auto == null) _crCtrl.clear();
+      _auto = a;
+    });
+  }
+
+  /// What is saved as the visit's receipt: "CR-AH-0043" or "CR-AH-0043 | <paper ref>".
+  String? _receiptForSave(int amount) {
+    final manual = _crCtrl.text.trim();
+    if (_auto != null && amount > 0) return manual.isEmpty ? _auto : '$_auto | $manual';
+    return manual.isEmpty ? null : manual;
+  }
+
+  Widget _autoReceiptBox() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.primary.withOpacity(0.08),
+          border: Border.all(color: AppColors.primary.withOpacity(0.35)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(children: [
+          const Icon(Icons.receipt_long_outlined, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Receipt no. (issued by the app)', style: TextStyle(fontSize: 11)),
+              Text(_auto ?? '', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+            ]),
+          ),
+          const Icon(Icons.lock_outline, size: 15),
+          const SizedBox(width: 4),
+          const Text('auto', style: TextStyle(fontSize: 11)),
+        ]),
+      );
 
   /// Pre-fill CR# with the next number in sequence — the highest numeric
   /// receipt this salesperson has entered today (across the active trip and
@@ -69,7 +128,7 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
   void _prefillReceipt() {
     // Receipt books ON: the next free slip of the salesperson's book is filled
     // in by ReceiptBookHint instead.
-    if (ReceiptBooks.on) return;
+    if (ReceiptBooks.on || PaperlessReceipts.on) return;
     final s = ref.read(tripControllerProvider).valueOrNull;
     if (s == null) return;
     // Letters kept: last "B-1234" → "B-1235" (SQL 487 lettered books).
@@ -232,7 +291,7 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
     final amount = amountText.isEmpty ? 0 : (int.tryParse(amountText) ?? -1);
     if (amount < 0) { setState(() => _errorText = 'Amount must be a valid number.'); return; }
     if (widget.addPayment && amount <= 0) { setState(() => _errorText = 'Enter the amount of this payment.'); return; }
-    if (amount > 0 && _crCtrl.text.trim().isEmpty) {
+    if (amount > 0 && _auto == null && _crCtrl.text.trim().isEmpty) {
       setState(() => _errorText = 'Receipt number is required when amount > 0.');
       return;
     }
@@ -299,10 +358,11 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
         capturedLng: fix.lng,
         accuracyMeters: fix.accuracyMeters,
         amount: amount,
-        receiptNumber: _crCtrl.text.trim().isEmpty ? null : _crCtrl.text.trim(),
+        receiptNumber: _receiptForSave(amount),
         notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
         photoPaths: List.unmodifiable(_photos),
       );
+      if (_auto != null && amount > 0) await PaperlessReceipts.consume(ref.read(appDatabaseProvider), _auto!);
       ref.read(soundControllerProvider.notifier).play(AppSound.visitMarked);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -430,16 +490,24 @@ class _MarkVisitDialogState extends ConsumerState<MarkVisitDialog> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      if (_auto != null) ...[
+                        _autoReceiptBox(),
+                        const SizedBox(height: 10),
+                      ],
                       TextField(
                         controller: _crCtrl,
                         decoration: InputDecoration(
-                          hintText: 'CR# (only when amount is collected)',
-                          helperText: 'Not saved when nothing is collected — the slip stays for the next collection.',
-                          prefixIcon: const Icon(Icons.receipt_long_outlined),
-                          suffixIcon: _addSlipButton(),
+                          hintText: _auto != null
+                              ? 'Manual CR ref (paper slip, optional)'
+                              : 'CR# (only when amount is collected)',
+                          helperText: _auto != null
+                              ? null
+                              : 'Not saved when nothing is collected — the slip stays for the next collection.',
+                          prefixIcon: Icon(_auto != null ? Icons.edit_note_outlined : Icons.receipt_long_outlined),
+                          suffixIcon: _auto != null ? null : _addSlipButton(),
                         ),
                       ),
-                      ReceiptBookHint(crCtrl: _crCtrl),
+                      if (_auto == null) ReceiptBookHint(crCtrl: _crCtrl),
                       const SizedBox(height: 10),
                       TextField(
                         controller: _notesCtrl,

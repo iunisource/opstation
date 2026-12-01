@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/utils/receipt_books.dart';
+import '../../../../core/utils/paperless_receipts.dart';
+import '../../../../core/database/app_database_provider.dart';
+import '../../../auth/providers/auth_controller.dart';
 import '../widgets/receipt_book_hint.dart';
 import '../../../../core/services/sound_controller.dart';
 import '../../../../core/services/device_gps_service.dart';
@@ -57,12 +60,69 @@ class _AdHocCollectionDialogState extends ConsumerState<AdHocCollectionDialog> {
 
   bool _submitting = false;
   String? _errorText;
+  String? _auto; // Go Paperless: the receipt number issued by the app (null = type the paper CR#)
 
   @override
   void initState() {
     super.initState();
     _prefillReceipt();
+    _initPaperless();
   }
+
+  /// Go Paperless: show the app-issued receipt number instead of asking for the
+  /// paper slip number. Works from the copy kept on the phone; tops up online.
+  Future<void> _initPaperless() async {
+    final db = ref.read(appDatabaseProvider);
+    await PaperlessReceipts.ensureLoaded(db);
+    if (!mounted) return;
+    _applyAuto();
+    final org = ref.read(orgIdProvider);
+    final uid = ref.read(authControllerProvider).valueOrNull?.id;
+    if (org != null && uid != null) {
+      await PaperlessReceipts.refresh(db, org, uid);
+      if (mounted) _applyAuto();
+    }
+  }
+
+  void _applyAuto() {
+    final a = PaperlessReceipts.peek();
+    setState(() {
+      // Switching to the auto number: drop any guessed paper CR# that was pre-filled.
+      if (a != null && _auto == null) _crCtrl.clear();
+      _auto = a;
+    });
+  }
+
+  /// What is saved as the visit's receipt: "CR-AH-0043" or "CR-AH-0043 | <paper ref>".
+  String? _receiptForSave(int amount) {
+    final manual = _crCtrl.text.trim();
+    if (_auto != null && amount > 0) return manual.isEmpty ? _auto : '$_auto | $manual';
+    return manual.isEmpty ? null : manual;
+  }
+
+  Widget _autoReceiptBox() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.primary.withOpacity(0.08),
+          border: Border.all(color: AppColors.primary.withOpacity(0.35)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(children: [
+          const Icon(Icons.receipt_long_outlined, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Receipt no. (issued by the app)', style: TextStyle(fontSize: 11)),
+              Text(_auto ?? '', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+            ]),
+          ),
+          const Icon(Icons.lock_outline, size: 15),
+          const SizedBox(width: 4),
+          const Text('auto', style: TextStyle(fontSize: 11)),
+        ]),
+      );
+
 
   /// Same "next in sequence" convenience as the mark-visit sheet: pre-fill CR#
   /// with the highest numeric receipt entered today + 1, fully editable. Left
@@ -70,7 +130,7 @@ class _AdHocCollectionDialogState extends ConsumerState<AdHocCollectionDialog> {
   void _prefillReceipt() {
     // Receipt books ON: the next free slip of the salesperson's book is filled
     // in by ReceiptBookHint instead.
-    if (ReceiptBooks.on) return;
+    if (ReceiptBooks.on || PaperlessReceipts.on) return;
     final s = ref.read(tripControllerProvider).valueOrNull;
     if (s == null) return;
     // Letters kept: last "B-1234" → "B-1235" (SQL 487 lettered books).
@@ -183,7 +243,7 @@ class _AdHocCollectionDialogState extends ConsumerState<AdHocCollectionDialog> {
       setState(() => _errorText = 'Enter a valid amount.');
       return;
     }
-    if (_crCtrl.text.trim().isEmpty) {
+    if (_auto == null && _crCtrl.text.trim().isEmpty) {
       setState(() => _errorText = 'Receipt number (CR#) is required.');
       return;
     }
@@ -215,9 +275,10 @@ class _AdHocCollectionDialogState extends ConsumerState<AdHocCollectionDialog> {
             capturedLat: fix.lat,
             capturedLng: fix.lng,
             accuracyMeters: fix.accuracy,
-            receiptNumber: _crCtrl.text.trim(),
+            receiptNumber: _receiptForSave(amount),
             notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
           );
+      if (_auto != null) await PaperlessReceipts.consume(ref.read(appDatabaseProvider), _auto!);
       ref.read(soundControllerProvider.notifier).play(AppSound.visitMarked);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -412,15 +473,19 @@ class _AdHocCollectionDialogState extends ConsumerState<AdHocCollectionDialog> {
                           ),
                         ),
                         const SizedBox(height: 10),
+                        if (_auto != null) ...[
+                          _autoReceiptBox(),
+                          const SizedBox(height: 10),
+                        ],
                         TextField(
                           controller: _crCtrl,
                           decoration: InputDecoration(
-                            hintText: 'CR# (receipt number)',
-                            prefixIcon: const Icon(Icons.receipt_long_outlined),
-                            suffixIcon: _addSlipButton(),
+                            hintText: _auto != null ? 'Manual CR ref (paper slip, optional)' : 'CR# (receipt number)',
+                            prefixIcon: Icon(_auto != null ? Icons.edit_note_outlined : Icons.receipt_long_outlined),
+                            suffixIcon: _auto != null ? null : _addSlipButton(),
                           ),
                         ),
-                      ReceiptBookHint(crCtrl: _crCtrl),
+                      if (_auto == null) ReceiptBookHint(crCtrl: _crCtrl),
                         const SizedBox(height: 10),
                         TextField(
                           controller: _notesCtrl,
