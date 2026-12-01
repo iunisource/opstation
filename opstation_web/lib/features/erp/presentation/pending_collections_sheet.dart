@@ -1,3 +1,4 @@
+import 'dart:html' as html;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -14,13 +15,13 @@ import '../../../core/utils/friendly_error.dart';
 /// (a row of the `pending_collections` view).
 class PendingRow {
   final String sourceType, sourceId, customerId, customerName, receiptNo, manualRef;
-  final String collectedById, collectedByName, mode, origin;
+  final String collectedById, collectedByName, mode, origin, proofPath;
   final double amount;
   final DateTime? at;
   PendingRow({
     required this.sourceType, required this.sourceId, required this.customerId, required this.customerName,
     required this.receiptNo, required this.manualRef, required this.collectedById, required this.collectedByName,
-    required this.mode, required this.origin, required this.amount, required this.at,
+    required this.mode, required this.origin, required this.amount, required this.at, this.proofPath = '',
   });
   String get key => '$sourceType:$sourceId';
   bool get isBank => mode == 'cheque' || mode == 'bank';
@@ -38,6 +39,7 @@ class PendingRow {
         origin: '${m['origin'] ?? 'field'}',
         amount: (m['amount'] as num?)?.toDouble() ?? 0,
         at: DateTime.tryParse('${m['collected_at'] ?? ''}'),
+        proofPath: '${m['proof_path'] ?? ''}',
       );
 }
 
@@ -165,6 +167,15 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
         ),
       );
 
+  Future<void> _openProof(String path) async {
+    try {
+      final url = await Supabase.instance.client.storage.from('collection-proofs').createSignedUrl(path, 300);
+      html.window.open(url, '_blank');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not open the attachment', e))));
+    }
+  }
+
   Widget _tag(String t, Color bg, Color fg) => Container(
         margin: const EdgeInsets.only(left: 4),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -281,7 +292,14 @@ class _PendingCollectionsSheetState extends State<PendingCollectionsSheet> {
                                 Expanded(
                                   flex: 3,
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(_cust(r), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                    Row(children: [
+                                      Flexible(child: Text(_cust(r), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                                      if (r.proofPath.isNotEmpty)
+                                        InkWell(
+                                          onTap: () => _openProof(r.proofPath),
+                                          child: const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.attach_file, size: 14, color: AppTheme.primary)),
+                                        ),
+                                    ]),
                                     if (r.isBank) Text(r.mode == 'cheque' ? 'Cheque' : 'Bank transfer', style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
                                   ]),
                                 ),

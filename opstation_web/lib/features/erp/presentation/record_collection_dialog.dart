@@ -1,3 +1,6 @@
+import 'dart:html' as html;
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -61,6 +64,9 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
   String? _cashAccId;
   bool _busy = false;
   String? _err;
+  String? _fileName;
+  Uint8List? _fileBytes;
+  String _fileType = '';
 
   @override
   void dispose() {
@@ -143,6 +149,34 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
     return _CrvOutcome(vNum, null);
   }
 
+  /// Optional proof (cheque / transfer slip / receipt photo). Images and PDF, up to 5 MB.
+  void _pickFile() {
+    final input = html.FileUploadInputElement()..accept = 'image/*,application/pdf';
+    input.onChange.listen((_) {
+      final f = input.files?.isNotEmpty == true ? input.files!.first : null;
+      if (f == null) return;
+      if (f.size > 5 * 1024 * 1024) { setState(() => _err = 'That file is over 5 MB. Choose a smaller photo or PDF.'); return; }
+      final rd = html.FileReader()..readAsArrayBuffer(f);
+      rd.onLoadEnd.listen((_) {
+        final r = rd.result;
+        if (r is! ByteBuffer && r is! Uint8List) return;
+        setState(() {
+          _fileBytes = r is Uint8List ? r : (r as ByteBuffer).asUint8List();
+          _fileName = f.name; _fileType = f.type; _err = null;
+        });
+      });
+    });
+    input.click();
+  }
+
+  Future<String?> _uploadProof(SupabaseClient c, String collectionId) async {
+    if (_fileBytes == null) return null;
+    final safe = (_fileName ?? 'proof').replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final path = '${widget.orgId}/$collectionId/$safe';
+    await c.storage.from('collection-proofs').uploadBinary(path, _fileBytes!, fileOptions: FileOptions(contentType: _fileType.isEmpty ? null : _fileType, upsert: true));
+    return path;
+  }
+
   Future<void> _save() async {
     final amount = double.tryParse(_amtCtrl.text.replaceAll(',', '').trim()) ?? 0;
     final manual = _manualCtrl.text.trim();
@@ -157,8 +191,17 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
       if (widget.paperless) {
         final r = await c.rpc('issue_receipt_no', params: {'p_org': widget.orgId, 'p_user': widget.userId});
         receiptNo = '${r ?? ''}';
+        if (receiptNo.isEmpty && manual.isEmpty) {
+          setState(() { _busy = false; _err = 'No receipt number could be issued. Check Go Paperless is on for this organisation, or enter the manual CR ref.'; });
+          return;
+        }
       }
       final id = 'oc_${DateTime.now().millisecondsSinceEpoch}';
+      String? proofPath;
+      try { proofPath = await _uploadProof(c, id); } catch (e) {
+        setState(() { _busy = false; _err = friendlyError('The attachment could not be uploaded, nothing was saved', e); });
+        return;
+      }
       await c.from('office_collections').insert({
         'id': id, 'org_id': widget.orgId, 'branch_id': widget.branchId, 'customer_id': _cust!['id'],
         'customer_name': _cust!['label'], 'amount': amount, 'mode': _mode,
@@ -166,6 +209,7 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
         if (manual.isNotEmpty) 'manual_ref': manual,
         if (_bankRefCtrl.text.trim().isNotEmpty) 'bank_ref': _bankRefCtrl.text.trim(),
         if (_autoPost) 'received_into_id': _cashAccId,
+        if (proofPath != null) 'proof_path': proofPath,
         if (_notesCtrl.text.trim().isNotEmpty) 'notes': _notesCtrl.text.trim(),
         'created_by': widget.userId, 'created_by_name': widget.userName,
       });
@@ -276,6 +320,25 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
               _label(_mode == 'cheque' ? 'Cheque no. / bank (optional)' : 'Bank reference (optional)'),
               TextField(controller: _bankRefCtrl, decoration: const InputDecoration(isDense: true)),
             ],
+            const SizedBox(height: 12),
+            _label('Attachment (optional) — slip, cheque or receipt photo'),
+            Row(children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _pickFile,
+                icon: const Icon(Icons.attach_file, size: 16),
+                label: Text(_fileName == null ? 'Attach file' : 'Change file'),
+              ),
+              const SizedBox(width: 10),
+              if (_fileName != null) ...[
+                Flexible(child: Text(_fileName!, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                IconButton(
+                  tooltip: 'Remove', iconSize: 16, visualDensity: VisualDensity.compact,
+                  onPressed: _busy ? null : () => setState(() { _fileName = null; _fileBytes = null; _fileType = ''; }),
+                  icon: const Icon(Icons.close),
+                ),
+              ] else
+                const Text('Image or PDF, up to 5 MB', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+            ]),
             const SizedBox(height: 12),
             _label('Notes (optional)'),
             TextField(controller: _notesCtrl, decoration: const InputDecoration(isDense: true)),
