@@ -325,11 +325,32 @@ class _State extends ConsumerState<HrPayrollScreen> {
         final restMin = (shift?['rest_day_min_days'] as num?)?.toDouble() ?? orgRestMin;
         final extraPerUnapproved = shift?['penalize_unapproved_absence'] == true
             ? ((shift?['absence_penalty_days'] as num?)?.toDouble() ?? 1) : 1.0;
+        // Half day = HR set "Half day", or a present day with both punches whose
+        // worked hours are at/below the shift's half-day threshold (same rule as attendance).
+        final halfHrs = (() {
+          final h = (shift?['half_day_hours'] as num?)?.toDouble();
+          if (h != null && h > 0) return h;
+          return ((shift?['work_hours'] as num?)?.toDouble() ?? 0) / 2;
+        })();
+        int? mins(Object? t) {
+          final p = '${t ?? ''}'.split(':');
+          if (p.length < 2) return null;
+          final h = int.tryParse(p[0]), m = int.tryParse(p[1]);
+          return (h == null || m == null) ? null : h * 60 + m;
+        }
+        String? effStatus(Map? r) {
+          final st = r?['status'] as String?;
+          if (st != 'present' || halfHrs <= 0) return st;
+          final a = mins(r?['check_in']), b = mins(r?['check_out']);
+          if (a == null || b == null) return st;
+          var diff = b - a; if (diff <= 0) diff += 1440;
+          return diff / 60.0 <= halfHrs ? 'half_day' : st;
+        }
         // Days worked (½ for half day) in the 6 days before [d].
         double workedBefore(DateTime d) {
           double w = 0;
           for (var k = 1; k <= 6; k++) {
-            final st = att[empId]?[_fmt(d.subtract(Duration(days: k)))]?['status'];
+            final st = effStatus(att[empId]?[_fmt(d.subtract(Duration(days: k)))]);
             if (st == 'present') {
               w += 1;
             } else if (st == 'half_day') w += 0.5;
@@ -343,7 +364,7 @@ class _State extends ConsumerState<HrPayrollScreen> {
         for (var d = monthStart; !d.isAfter(lastCount); d = d.add(const Duration(days: 1))) {
           final ds = _fmt(d);
           final row = att[empId]?[ds];
-          final st = row?['status'] as String?;
+          final st = effStatus(row);
           if ((d.isBefore(start) || d.isAfter(end)) && row == null) { notJoined++; continue; } // not employed — unpaid (rest days too)
           if (_isRest(d)) {
             // Rest day is paid only if earned: worked ≥ restMin days in the 6 days
