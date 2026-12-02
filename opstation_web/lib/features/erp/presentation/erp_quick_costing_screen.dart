@@ -1098,30 +1098,100 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
         ],
       );
 
+  /// Searchable picker over labour AND overhead rates. Picking one sets the line's kind too.
+  Widget _ratePicker(_QLine l, {required bool showRate}) {
+    final all = <Map<String, dynamic>>[
+      for (final e in _laborTypes) {...e, '_k': 'labor'},
+      for (final e in _overheadTypes) {...e, '_k': 'overhead'},
+    ];
+    final cur = all.where((r) => r['id'] == l.rateId && r['_k'] == l.kind).toList();
+    final text = cur.isEmpty ? '' : '${cur.first['name']}';
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () async {
+        final r = await _pickRate(all, showRate: showRate);
+        if (r == null) return;
+        setState(() {
+          l.kind = r['_k'] as String;
+          l.rateId = r['id'] as String;
+          l.label = '${r['name'] ?? ''}';
+          l.amount = null;
+        });
+        _scheduleCalc();
+      },
+      child: InputDecorator(
+        decoration: _dec('Labour / overhead').copyWith(suffixIcon: const Icon(Icons.arrow_drop_down)),
+        child: Row(children: [
+          Expanded(child: Text(text.isEmpty ? 'Select…' : text, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: text.isEmpty ? AppTheme.textSecondary : null))),
+          if (text.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(right: 20), child: Text(l.kind == 'labor' ? 'Labour' : 'Overhead',
+                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+        ]),
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _pickRate(List<Map<String, dynamic>> all, {required bool showRate}) {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) {
+        var q = '';
+        var tab = 'all';
+        return StatefulBuilder(builder: (ctx, setD) {
+          final shown = all.where((r) {
+            if (tab != 'all' && r['_k'] != tab) return false;
+            return q.isEmpty || '${r['name']}'.toLowerCase().contains(q);
+          }).toList();
+          return AlertDialog(
+            title: const Text('Select labour / overhead', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            content: SizedBox(
+              width: 460,
+              height: 440,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(isDense: true, hintText: 'Search', prefixIcon: Icon(Icons.search, size: 18)),
+                  onChanged: (v) => setD(() => q = v.trim().toLowerCase()),
+                ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, children: [
+                  for (final t in const [['all', 'All'], ['labor', 'Labour'], ['overhead', 'Overhead']])
+                    ChoiceChip(label: Text(t[1], style: const TextStyle(fontSize: 12)), selected: tab == t[0], onSelected: (_) => setD(() => tab = t[0])),
+                ]),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: shown.isEmpty
+                      ? const Center(child: Text('Nothing matches.', style: TextStyle(color: AppTheme.textSecondary)))
+                      : ListView.builder(
+                          itemCount: shown.length,
+                          itemBuilder: (_, i) {
+                            final r = shown[i];
+                            return ListTile(
+                              dense: true,
+                              title: Text('${r['name']}'),
+                              subtitle: Text(r['_k'] == 'labor' ? 'Labour' : 'Overhead', style: const TextStyle(fontSize: 11)),
+                              trailing: showRate && _canSee ? Text(money(r['rate'] as num?), style: const TextStyle(fontWeight: FontWeight.w600)) : null,
+                              onTap: () => Navigator.pop(ctx, r),
+                            );
+                          },
+                        ),
+                ),
+              ]),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
+          );
+        });
+      },
+    );
+  }
+
   Widget _simpleRow(_QLine l) {
     final isCost = l.kind != 'material';
-    final list = l.kind == 'labor' ? _laborTypes : _overheadTypes;
     Widget nameCell;
     if (isCost) {
-      final valid = list.any((r) => r['id'] == l.rateId);
-      nameCell = DropdownButtonFormField<String>(
-        value: valid ? l.rateId : null,
-        isDense: true,
-        isExpanded: true,
-        decoration: _dec(l.kind == 'labor' ? 'Labour' : 'Overhead'),
-        items: [
-          for (final r in [..._laborTypes.map((e) => {...e, '_k': 'labor'}), ..._overheadTypes.map((e) => {...e, '_k': 'overhead'})])
-            if (r['_k'] == l.kind)
-              DropdownMenuItem(value: r['id'] as String, child: Text('${r['name']}', overflow: TextOverflow.ellipsis)),
-        ],
-        onChanged: (v) {
-          setState(() {
-            l.rateId = v;
-            l.label = _rateName(l.kind, v);
-          });
-          _scheduleCalc();
-        },
-      );
+      nameCell = _ratePicker(l, showRate: false);
     } else if (l.oneOff) {
       nameCell = TextField(controller: l.descCtrl, decoration: _dec('One-off item'), onChanged: (_) => _scheduleCalc());
     } else {
@@ -1317,8 +1387,6 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
   }
 
   Widget _costRow(_QLine l) {
-    final list = l.kind == 'labor' ? _laborTypes : _overheadTypes;
-    final valid = list.any((r) => r['id'] == l.rateId);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -1343,30 +1411,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
             },
           ),
         ),
-        SizedBox(
-          width: 260,
-          child: DropdownButtonFormField<String>(
-            value: valid ? l.rateId : null,
-            isDense: true,
-            isExpanded: true,
-            decoration: _dec('Rate'),
-            items: [
-              for (final r in list)
-                DropdownMenuItem(
-                  value: r['id'] as String,
-                  child: Text(_canSee ? '${r['name']} · ${money(r['rate'] as num?)}' : '${r['name']}',
-                      overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: (v) {
-              setState(() {
-                l.rateId = v;
-                l.label = _rateName(l.kind, v);
-              });
-              _scheduleCalc();
-            },
-          ),
-        ),
+        SizedBox(width: 300, child: _ratePicker(l, showRate: true)),
         SizedBox(
           width: 110,
           child: TextField(
