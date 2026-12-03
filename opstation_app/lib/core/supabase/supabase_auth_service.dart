@@ -17,7 +17,9 @@ class SupabaseAuthService {
         throw const SupabaseAuthException('Sign in failed — no session returned.');
       }
     } on AuthRetryableFetchException {
-      throw const SupabaseAuthException('Network error. Check your connection.');
+      // NOT a SupabaseAuthException: the login screen treats that type as a
+      // wrong password and gives up at once. A network error must be retried.
+      throw const SupabaseNetworkException('Network error. Check your connection.');
     } on AuthException catch (e) {
       throw SupabaseAuthException(_friendlyMessage(e.message));
     }
@@ -85,6 +87,14 @@ class SupabaseAuthService {
 class SupabaseAuthException implements Exception {
   final String message;
   const SupabaseAuthException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// The server could not be reached (weak signal, ISP). Safe to retry.
+class SupabaseNetworkException implements Exception {
+  final String message;
+  const SupabaseNetworkException(this.message);
   @override
   String toString() => message;
 }

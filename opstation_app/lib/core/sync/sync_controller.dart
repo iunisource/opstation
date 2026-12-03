@@ -50,6 +50,18 @@ class SyncStatus {
   }
 }
 
+/// The sync cycle runs every 30 seconds. A failure that repeats must not send
+/// an event to Sentry each time, so each call site reports at most once per
+/// 30 minutes.
+final Map<String, DateTime> _sentryLastSent = {};
+Future<void> _captureThrottled(String key, Object e, StackTrace st) async {
+  final now = DateTime.now();
+  final last = _sentryLastSent[key];
+  if (last != null && now.difference(last) < const Duration(minutes: 30)) return;
+  _sentryLastSent[key] = now;
+  await Sentry.captureException(e, stackTrace: st);
+}
+
 class SyncController extends Notifier<SyncStatus> {
   Timer? _retryTimer;
   StreamSubscription<bool>? _onlineSub;
@@ -742,7 +754,7 @@ class SyncController extends Notifier<SyncStatus> {
         } catch (e, st) {
           // ignore: avoid_print
           print('pushVisit FAILED for visit ${v.id}: $e');
-          await Sentry.captureException(e, stackTrace: st);
+          await _captureThrottled('sync_1', e, st);
         }
       }
 
@@ -802,7 +814,7 @@ class SyncController extends Notifier<SyncStatus> {
             }
           } catch (e, st) {
             print('pushDeliveryStop FAILED for ${stop.id}: $e');
-            await Sentry.captureException(e, stackTrace: st);
+            await _captureThrottled('sync_2', e, st);
           }
         }
       }
@@ -857,7 +869,7 @@ class SyncController extends Notifier<SyncStatus> {
         state = state.copyWith(lastSyncedAt: DateTime.now());
       } catch (e, st) {
         print('pushCustomer FAILED for ${c.id}: $e');
-        await Sentry.captureException(e, stackTrace: st);
+        await _captureThrottled('sync_3', e, st);
       }
     }
   }
@@ -891,7 +903,7 @@ class SyncController extends Notifier<SyncStatus> {
         state = state.copyWith(lastSyncedAt: DateTime.now());
       } catch (e, st) {
         print('pushFieldOrder FAILED for ${o.id}: $e');
-        await Sentry.captureException(e, stackTrace: st);
+        await _captureThrottled('sync_4', e, st);
       }
     }
   }
@@ -967,7 +979,7 @@ class SyncController extends Notifier<SyncStatus> {
       } catch (e, st) {
         print('pushCompetitorSpotting batch FAILED: $e');
         SmsService.note('sync: competitor_spotting push FAILED — $e');
-        await Sentry.captureException(e, stackTrace: st);
+        await _captureThrottled('sync_5', e, st);
       }
     }
 
@@ -1001,7 +1013,7 @@ class SyncController extends Notifier<SyncStatus> {
       } catch (e, st) {
         print('pushPlacementAudit batch FAILED: $e');
         SmsService.note('sync: placement_audit push FAILED — $e');
-        await Sentry.captureException(e, stackTrace: st);
+        await _captureThrottled('sync_6', e, st);
       }
     }
 

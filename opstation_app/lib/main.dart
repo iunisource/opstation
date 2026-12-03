@@ -48,14 +48,6 @@ Future<void> main() async {
         anonKey: _supabaseAnonKey,
       );
 
-      // TEMPORARY — remove after confirming Sentry works. Fires one event on
-      // every launch; if it shows up under opstation-mobile > Issues, Sentry
-      // reporting is live (and the SMS-failure captures will surface too).
-      await Sentry.captureMessage(
-        'SENTRY CONNECTIVITY TEST — Opstation app launched',
-        level: SentryLevel.info,
-      );
-
       runApp(const ProviderScope(child: OpstationApp()));
     },
   );

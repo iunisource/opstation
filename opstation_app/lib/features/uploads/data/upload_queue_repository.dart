@@ -96,18 +96,45 @@ class UploadQueueRepository {
     return id;
   }
 
-  /// Returns the next queued (or previously failed and retryable) job,
-  /// or null if nothing to do. Failed jobs with retryCount >= [maxRetry]
-  /// are skipped to avoid hammering a broken upload.
+  /// Wait before a failed job is tried again: 20 s, then 40 s, 60 s ... up to 5 min.
+  static Duration retryDelay(int failures) {
+    final s = 20 + 20 * failures;
+    return Duration(seconds: s > 300 ? 300 : s);
+  }
+
+  /// Returns the next job that is due, or null if nothing to do.
+  ///  - queued: due at once;
+  ///  - failed: due after [retryDelay] (a job still waiting does not block the
+  ///    ones behind it);
+  ///  - uploading for over 5 minutes: the app was closed or killed mid-upload,
+  ///    so it is picked up again (it used to stay 'uploading' for ever);
+  ///  - failed more than [maxRetry] times with a real error: skipped.
   Future<UploadJob?> nextDue({int maxRetry = 5}) async {
-    final row = await (_db.select(_db.uploadQueue)
+    final rows = await (_db.select(_db.uploadQueue)
           ..where((t) =>
-              t.status.isIn([UploadStatus.queued, UploadStatus.failed]) &
+              t.status.isIn([
+                UploadStatus.queued,
+                UploadStatus.failed,
+                UploadStatus.uploading,
+              ]) &
               t.retryCount.isSmallerOrEqualValue(maxRetry))
           ..orderBy([(t) => OrderingTerm.asc(t.createdAt)])
-          ..limit(1))
-        .getSingleOrNull();
-    return row == null ? null : UploadJob.fromRow(row);
+          ..limit(200))
+        .get();
+    final now = DateTime.now();
+    for (final r in rows) {
+      final age = now.difference(r.updatedAt);
+      final bool due;
+      if (r.status == UploadStatus.queued) {
+        due = true;
+      } else if (r.status == UploadStatus.uploading) {
+        due = age >= const Duration(minutes: 5);
+      } else {
+        due = age >= retryDelay(r.retryCount);
+      }
+      if (due) return UploadJob.fromRow(r);
+    }
+    return null;
   }
 
   Future<void> markUploading(String id) async {

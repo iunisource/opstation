@@ -50,6 +50,12 @@ class UploadWorker {
         print('UPLOAD WORKER: tick — offline, skipping');
         return;
       }
+      // No login = every upload would be refused. Leave the queue untouched
+      // (nothing is counted against it); it drains after the next sign-in.
+      if (Supabase.instance.client.auth.currentSession == null) {
+        print('UPLOAD WORKER: tick — no Supabase session, waiting for sign-in');
+        return;
+      }
       print('UPLOAD WORKER: tick — online, checking queue');
       // Drain loop: keep processing as long as jobs are due AND we stay
       // online. Short-circuits quickly when the queue is empty.
@@ -91,20 +97,41 @@ class UploadWorker {
 
     try {
       await repo.markUploading(job.id);
-      await storage.uploadFile(
-        bucket: job.bucket,
-        remotePath: job.remotePath,
-        file: file,
-      );
+      // A limit, so a stalled connection cannot hold the worker for ever.
+      await storage
+          .uploadFile(
+            bucket: job.bucket,
+            remotePath: job.remotePath,
+            file: file,
+          )
+          .timeout(const Duration(seconds: 90));
       print('UPLOAD WORKER: SUCCESS job=${job.id}');
       await repo.markUploaded(job.id);
       return true;
     } catch (e, st) {
       print('UPLOAD WORKER: FAILED job=${job.id} bucket=${job.bucket} remotePath=${job.remotePath}: $e');
       print(st);
-      await repo.markFailed(job.id, e.toString(), job.retryCount + 1);
+      // Weak signal, timeout or an expired login says nothing about the photo
+      // itself: keep it, do not count the attempt, try again after a pause.
+      // Only a real rejection counts towards giving up.
+      final transient = _isTransient(e);
+      await repo.markFailed(
+          job.id, e.toString(), transient ? job.retryCount : job.retryCount + 1);
       return false;
     }
+  }
+
+  static bool _isTransient(Object e) {
+    if (e is SocketException || e is TimeoutException) return true;
+    if (e is StorageException && e.statusCode == '401') return true;
+    final t = e.toString().toLowerCase();
+    return t.contains('socketexception') ||
+        t.contains('clientexception') ||
+        t.contains('failed host lookup') ||
+        t.contains('connection') ||
+        t.contains('timed out') ||
+        t.contains('network') ||
+        t.contains('jwt expired');
   }
 }
 
