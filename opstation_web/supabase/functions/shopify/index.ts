@@ -37,6 +37,13 @@ const cors = {
 const json = (o: unknown, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
+// An org is live when it is not disabled and has not expired (view public.live_orgs).
+// deno-lint-ignore no-explicit-any
+async function orgIsLive(admin: any, orgId: string): Promise<boolean> {
+  const { data } = await admin.from("live_orgs").select("id").eq("id", orgId).maybeSingle();
+  return !!data;
+}
+
 type Store = { id: string; org_id: string; shop_domain: string; name: string | null; branch_id: string | null; is_active: boolean; match_groups?: string[] | null; sku_rules?: unknown };
 type Secret = { store_id: string; client_id: string | null; client_secret: string | null; access_token: string | null; token_expires_at: string | null };
 
@@ -905,7 +912,7 @@ Deno.serve(async (req) => {
     try {
       const body = JSON.parse(new TextDecoder().decode(raw));
       const gid = body.admin_graphql_api_id ?? (body.id ? `gid://shopify/Order/${body.id}` : null);
-      if (gid && store.is_active) await refreshOne(admin, store, sec, gid);
+      if (gid && store.is_active && (await orgIsLive(admin, store.org_id))) await refreshOne(admin, store, sec, gid);
     } catch (e) {
       await admin.from("shop_stores").update({ last_error: `Notification: ${(e as Error).message}`.slice(0, 500) }).eq("id", store.id);
     }
@@ -922,7 +929,11 @@ Deno.serve(async (req) => {
   // 2) Scheduled sync (service key)
   if (action === "sync_all") {
     if (claims?.role !== "service_role") return json({ error: "not allowed" }, 403);
-    const { data: stores } = await admin.from("shop_stores").select("id").eq("is_active", true);
+    // Only stores of live orgs (not disabled, not expired) are synced.
+    const { data: live } = await admin.from("live_orgs").select("id");
+    const liveIds = new Set((live ?? []).map((o: { id: string }) => o.id));
+    const { data: all } = await admin.from("shop_stores").select("id, org_id").eq("is_active", true);
+    const stores = (all ?? []).filter((s: { org_id: string }) => liveIds.has(s.org_id));
     const out: Record<string, unknown> = {};
     for (const s of stores ?? []) {
       const loaded = await loadStore(admin, s.id);
