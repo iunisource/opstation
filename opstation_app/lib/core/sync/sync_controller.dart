@@ -561,6 +561,7 @@ class SyncController extends Notifier<SyncStatus> {
     }
     // Surface a dead server session — the one failure mode that lets a
     // device work all day while RLS rejects every upload.
+    var sessionDead = false;
     try {
       final auth = Supabase.instance.client.auth;
       var s = auth.currentSession;
@@ -573,11 +574,20 @@ class SyncController extends Notifier<SyncStatus> {
           s = null;
         } catch (_) {}
         if (s == null) {
+          sessionDead = true;
           SmsService.note(
               'sync: SUPABASE SESSION DEAD — sign out and sign in again');
         }
       }
     } catch (_) {}
+    // With no session every request goes out as the public anon user and is
+    // refused (42501 / 401). The 30-second timer used to re-send every recent
+    // trip and shop list that way, over and over. Send nothing until the user
+    // signs in again; the queue stays on the phone and drains after login.
+    if (sessionDead) {
+      print('FLUSH: BAIL — no Supabase session, nothing sent until sign-in');
+      return;
+    }
     if (_flushing) { print('FLUSH: BAIL — already flushing'); return; }
     _flushing = true;
     try {
