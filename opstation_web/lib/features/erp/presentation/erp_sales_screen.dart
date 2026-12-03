@@ -11,7 +11,6 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/audit_label.dart';
 import '../widgets/schemes_banner.dart';
 import '../widgets/erp_look.dart';
-import 'do_delivery_card.dart';
 import '../../../core/permissions/access_control.dart';
 import '../../../core/widgets/pulse_attention.dart';
 import '../../../core/search/text_search.dart';
@@ -1920,8 +1919,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   final _drvContactCtrl = TextEditingController();
   final _vehicleNoCtrl = TextEditingController();
   bool _vehicleOpen = false;
-  // Stops run against this DO (delivery flow ON shows them as a Delivery card).
-  List<Map<String, dynamic>> _doDelivery = [];
 
   @override
   void initState() {
@@ -2062,13 +2059,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             .eq('voucher_type', 'SO').eq('voucher_id', soId).order('applied_at', ascending: true));
       } catch (_) {}
 
-      // Delivery stops for this DO (tolerant: never fails the open).
-      List<Map<String, dynamic>> doDelivery = [];
-      try {
-        doDelivery = await DoDelivery.load(
-            client: client, orgId: orgId, doId: id, voucher: do_['voucher_number'] as String?);
-      } catch (_) {}
-
       String? linkedSiId;
       final live = ((await sisF) as List).where((s) => s['is_voided'] != true).toList();
       if (live.isNotEmpty) linkedSiId = live.first['id'] as String?;
@@ -2084,7 +2074,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         _collectAmount = (do_['collect_amount'] as num?);
         _collectEnabled = _collectAmount != null;
         _linkedSiId = linkedSiId;
-        _doDelivery = doDelivery;
         _drvNameCtrl.text = (do_['vehicle_driver_name'] as String?) ?? '';
         _drvContactCtrl.text = (do_['vehicle_driver_contact'] as String?) ?? '';
         _vehicleNoCtrl.text = (do_['vehicle_number'] as String?) ?? '';
@@ -2349,8 +2338,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       if (_vt(_detail['vehicle_driver_name']) != null) 'Driver': _vt(_detail['vehicle_driver_name'])!,
       if (_vt(_detail['vehicle_driver_contact']) != null) 'Driver contact': _vt(_detail['vehicle_driver_contact'])!,
       if (_vt(_detail['vehicle_number']) != null) 'Vehicle #': _vt(_detail['vehicle_number'])!,
-      // Delivery flow ON and delivered by a driver: when, by whom, cash, GPS.
-      if (_deliveryFlow) ...DoDelivery.pdfRefs(_doDelivery),
     };
     await VoucherPdf.printVoucher(
       watermark: VoucherPdf.voidMark(_detail),
@@ -2373,9 +2360,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       createdAt: createdAt,
       footerNote: _meta.doFooter,
       relatedRefs: pdfRefs.isEmpty ? null : pdfRefs,
-      deliveryAttempts: _deliveryFlow && _doDelivery.isNotEmpty
-          ? DoDelivery.pdfAttempts(_doDelivery, collectAmount: _detail['collect_amount'] as num?)
-          : null,
     );
   }
 
@@ -3003,9 +2987,30 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       final alreadyDelivered = (soItem['qty_delivered'] as num?)?.toDouble() ?? 0;
       final pending = ordered - alreadyDelivered;
       if (deliverQty > pending) { _showSnack('${soItem['products']?['name']}: qty exceeds pending (${_n4(pending)})'); return; }
-      // Check stock
-      final available = stockOf(soItem['product_id'] as String);
-      if (deliverQty > available) { _showSnack('${soItem['products']?['name']}: insufficient stock (${_n4(available)} available)'); return; }
+    }
+    // Stock check per PRODUCT, not per line: a normal line and an FOC (free) line of the
+    // same product draw from the same stock, so their quantities are added together.
+    final demand = <String, double>{};
+    final focDemand = <String, double>{};
+    final pname = <String, String>{};
+    for (final entry in _deliverQtyCtrl.entries) {
+      final q = double.tryParse(entry.value.text.trim()) ?? 0;
+      if (q <= 0) continue;
+      final so = _soItems.firstWhere((i) => i['id'] == entry.key, orElse: () => {});
+      if (so.isEmpty) continue;
+      final pid = so['product_id'] as String;
+      demand[pid] = (demand[pid] ?? 0) + q;
+      if (so['is_foc'] == true) focDemand[pid] = (focDemand[pid] ?? 0) + q;
+      pname[pid] = '${so['products']?['name'] ?? ''}';
+    }
+    for (final e in demand.entries) {
+      final available = stockOf(e.key);
+      if (e.value > available) {
+        final foc = focDemand[e.key] ?? 0;
+        _showSnack('${pname[e.key]}: insufficient stock (${_n4(available)} available, ${_n4(e.value)} needed'
+            '${foc > 0 ? ' incl. ${_n4(foc)} free' : ''})');
+        return;
+      }
     }
 
     // Build the delivery lines from the validated controllers.
@@ -3529,15 +3534,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
               const SizedBox(height: 10),
               _vehicleSection(),
             ],
-            // Delivery flow ON: what the driver did against this DO.
-            if (_deliveryFlow && _detail['id'] != null && !isVoided) ...[
-              const SizedBox(height: 12),
-              DoDeliveryCard(
-                attempts: _doDelivery,
-                collectAmount: _detail['collect_amount'] as num?,
-                onOpenDelivery: (did) => context.push('/deliveries/$did'),
-              ),
-            ],
             const SizedBox(height: 16),
 
             // Delivered items
@@ -3668,6 +3664,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                     final delivered = (item['qty_delivered'] as num?)?.toDouble() ?? 0;
                     final pending = ordered - delivered;
                     final available = _stockByProduct[item['product_id'] as String] ?? 0;
+                    // Normal + FOC lines of one product share the same stock: compare against all of them.
+                    final totalPending = pendingSoItems
+                        .where((o) => o['product_id'] == item['product_id'])
+                        .fold<double>(0, (a, o) => a + (((o['quantity'] as num?)?.toDouble() ?? 0) - ((o['qty_delivered'] as num?)?.toDouble() ?? 0)));
                     final ctrl = _deliverQtyCtrl[item['id'] as String];
                     final justScanned = _scanMode && _lastScannedSoItem == item['id'];
                     final full = _scanMode && ctrl != null && (double.tryParse(ctrl.text) ?? 0) >= pending && pending > 0;
@@ -3691,7 +3691,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                           Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                           Expanded(flex: 2, child: Text(_n4(pending), style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.w600))),
                           Expanded(flex: 2, child: Text(_n4(available),
-                              style: TextStyle(color: available >= pending ? AppTheme.success : AppTheme.danger, fontWeight: FontWeight.w600))),
+                              style: TextStyle(color: available >= totalPending ? AppTheme.success : AppTheme.danger, fontWeight: FontWeight.w600))),
                           Expanded(flex: 2, child: ctrl != null ? SizedBox(height: 32, child: Focus(
                             onFocusChange: (has) {
                               if (has) _scannedBefore[item['id'] as String] = double.tryParse(ctrl.text) ?? 0;

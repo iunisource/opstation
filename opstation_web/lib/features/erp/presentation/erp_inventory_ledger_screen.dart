@@ -1230,11 +1230,11 @@ class _ErpInventoryLedgerScreenState extends ConsumerState<ErpInventoryLedgerScr
             ]),
             if (_movements.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Expanded(child: stockCard),
                 const SizedBox(width: 10),
                 Expanded(child: movesCard),
-              ]),
+              ])),
               const SizedBox(height: 8),
               SizedBox(width: double.infinity, child: printBtn),
             ],

@@ -677,7 +677,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
       builder: (c) => AlertDialog(
         title: const Text('Default profit'),
         content: SizedBox(
-          width: 360,
+          width: MediaQuery.of(c).size.width < 500 ? MediaQuery.of(c).size.width - 128 : 360,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Used for new costings, and for costings made by people who can\'t see costs.',
                 style: TextStyle(color: AppTheme.textSecondary)),
@@ -720,6 +720,14 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
     return _doc == null ? _buildList() : _buildEditor();
   }
 
+  /// Field width that never exceeds the screen (phones): the wanted width on wide screens.
+  double _w(double w) {
+    final m = MediaQuery.of(context).size.width - 76;
+    return w > m ? m : w;
+  }
+
+  bool get _narrow => MediaQuery.of(context).size.width < 720;
+
   Widget _statusChip(String? s) {
     final (label, color) = switch (s) {
       'sent' => ('Sent', AppTheme.primary),
@@ -738,12 +746,12 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
     final rows = _rows.where((r) => _search.trim().isEmpty ||
         matchesQuery('${r['code']} ${r['prospect_name']} ${r['title']}', _search)).toList();
     return Padding(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.all(_narrow ? 12 : 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Text('Quick Costing', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           SizedBox(
-            width: 280,
+            width: _w(280),
             child: TextField(
               decoration: const InputDecoration(
                   isDense: true, prefixIcon: Icon(Icons.search, size: 20), hintText: 'Search prospect, item or code',
@@ -919,7 +927,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
       ),
       Expanded(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(18),
+          padding: EdgeInsets.all(_narrow ? 10 : 18),
           child: _simple
               ? Center(
                   child: ConstrainedBox(
@@ -931,7 +939,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
                   ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Expanded(child: left),
                       const SizedBox(width: 16),
-                      SizedBox(width: 360, child: right),
+                      SizedBox(width: _w(360), child: right),
                     ])
                   : Column(children: [left, right]),
         ),
@@ -941,9 +949,9 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
 
   Widget _detailsCard() => _card('Request', [
         Wrap(spacing: 12, runSpacing: 12, children: [
-          SizedBox(width: 300, child: _prospectField()),
-          SizedBox(width: 200, child: TextField(controller: _phoneCtrl, decoration: _dec('Phone'), onChanged: (_) => _markDirty())),
-          SizedBox(width: 400, child: TextField(controller: _titleCtrl, decoration: _dec('Item being priced *', hint: 'e.g. 3-core cable 2.5 mm, 100 m coil'), onChanged: (_) => _markDirty())),
+          SizedBox(width: _w(300), child: _prospectField()),
+          SizedBox(width: _w(200), child: TextField(controller: _phoneCtrl, decoration: _dec('Phone'), onChanged: (_) => _markDirty())),
+          SizedBox(width: _w(400), child: TextField(controller: _titleCtrl, decoration: _dec('Item being priced *', hint: 'e.g. 3-core cable 2.5 mm, 100 m coil'), onChanged: (_) => _markDirty())),
           _numField(_qtyCtrl, 'Quantity asked *', width: 160),
           SizedBox(
             width: 170,
@@ -1023,8 +1031,8 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _card('Request', [
         Wrap(spacing: 12, runSpacing: 12, children: [
-          SizedBox(width: 300, child: _prospectField()),
-          SizedBox(width: 340, child: TextField(controller: _titleCtrl, decoration: _dec('Item being priced *'), onChanged: (_) => _markDirty())),
+          SizedBox(width: _w(300), child: _prospectField()),
+          SizedBox(width: _w(340), child: TextField(controller: _titleCtrl, decoration: _dec('Item being priced *'), onChanged: (_) => _markDirty())),
           _numField(_qtyCtrl, 'Quantity *', width: 140),
         ]),
         const SizedBox(height: 12),
@@ -1147,7 +1155,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
             title: const Text('Select labour / overhead', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             content: SizedBox(
-              width: 460,
+              width: MediaQuery.of(ctx).size.width < 560 ? MediaQuery.of(ctx).size.width - 128 : 460,
               height: 440,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 TextField(
@@ -1200,7 +1208,12 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border, width: 0.6))),
-      child: Row(children: [
+      child: (_narrow ? (List<Widget> k) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                (k.first as Expanded).child,
+                const SizedBox(height: 8),
+                Row(children: [for (final w in k.skip(2)) w is SizedBox && w.width == 110 && w.child is TextField ? Expanded(child: w.child!) : (w is SizedBox && w.width == 120 ? Expanded(child: w.child!) : w)]),
+              ])
+            : (List<Widget> k) => Row(children: k))([
         Expanded(child: nameCell),
         const SizedBox(width: 10),
         SizedBox(
@@ -1293,7 +1306,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
       padding: const EdgeInsets.only(bottom: 10),
       child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(
-          width: 320,
+          width: _w(320),
           child: l.oneOff
               ? TextField(
                   controller: l.descCtrl,
@@ -1411,7 +1424,7 @@ class _State extends ConsumerState<ErpQuickCostingScreen> {
             },
           ),
         ),
-        SizedBox(width: 300, child: _ratePicker(l, showRate: true)),
+        SizedBox(width: _w(300), child: _ratePicker(l, showRate: true)),
         SizedBox(
           width: 110,
           child: TextField(
@@ -1515,7 +1528,7 @@ class _BomPickerDialogState extends State<_BomPickerDialog> {
     return AlertDialog(
       title: const Text('Copy from a BOM'),
       content: SizedBox(
-        width: 480,
+        width: MediaQuery.of(context).size.width < 560 ? MediaQuery.of(context).size.width - 128 : 480,
         height: 460,
         child: Column(children: [
           TextField(
@@ -1573,7 +1586,7 @@ class _MakeProductDialogState extends State<_MakeProductDialog> {
     return AlertDialog(
       title: const Text('Make product & BOM'),
       content: SizedBox(
-        width: 440,
+        width: MediaQuery.of(context).size.width < 520 ? MediaQuery.of(context).size.width - 128 : 440,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Creates a finished product with this costing\'s materials, labour and overheads as its BOM. '
@@ -1691,7 +1704,7 @@ class _CustomerPickerDialogState extends State<_CustomerPickerDialog> {
     return AlertDialog(
       title: const Text('Pick a customer'),
       content: SizedBox(
-        width: 480,
+        width: MediaQuery.of(context).size.width < 560 ? MediaQuery.of(context).size.width - 128 : 480,
         height: 460,
         child: Column(children: [
           TextField(

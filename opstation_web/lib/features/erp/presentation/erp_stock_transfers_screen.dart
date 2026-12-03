@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/layout/main_layout.dart';
+import '../../../core/layout/narrow_layout.dart';
 import '../../../core/notifications/global_transfer_alert.dart';
 import '../../../core/widgets/product_picker.dart';
 import '../../../core/widgets/scan_bar.dart';
@@ -200,9 +201,11 @@ class _ErpStockTransfersScreenState
       ['cancelled', 'Cancelled'],
     ];
     final branchName = ref.read(selectedBranchProvider)?['name'] as String?;
+    final narrow = isNarrowWidth(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-      child: Row(children: [
+      padding: EdgeInsets.fromLTRB(narrow ? 12 : 24, 0, narrow ? 12 : 24, 12),
+      child: (narrow ? (List<Widget> k) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final w in k) if (w is Expanded) w.child else w])
+                     : (List<Widget> k) => Row(children: k))([
         Expanded(
           child: Wrap(
             spacing: 8,
@@ -223,7 +226,7 @@ class _ErpStockTransfersScreenState
           ),
         ),
         if (_branchId != null) ...[
-          const SizedBox(width: 12),
+          SizedBox(width: 12, height: narrow ? 8 : 0),
           FilterChip(
             avatar: Icon(Icons.call_received,
                 size: 15, color: _incomingOnly ? AppTheme.primary : AppTheme.textSecondary),
@@ -252,12 +255,14 @@ class _ErpStockTransfersScreenState
       if (next != null) _openRequestedTransfer(next);
     });
     final filtered = _visibleTransfers();
+    final narrowL = isNarrowWidth(context);
     return Container(
       color: AppTheme.background,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-          child: Row(children: [
+          padding: EdgeInsets.fromLTRB(narrowL ? 12 : 24, narrowL ? 14 : 20, narrowL ? 12 : 24, 12),
+          child: (narrowL ? (List<Widget> k) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final w in k) if (w is Spacer) const SizedBox(height: 0) else if (w is SizedBox && w.child == null) const SizedBox(height: 10) else if (w is SizedBox && w.width == 300) w.child! else w])
+                         : (List<Widget> k) => Row(children: k))([
             const Text('Stock Transfers',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             const Spacer(),
@@ -296,14 +301,14 @@ class _ErpStockTransfersScreenState
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: EdgeInsets.symmetric(horizontal: narrowL ? 12 : 24),
                   child: Container(
                     decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppTheme.border)),
                     child: Column(children: [
-                      Container(
+                      if (!narrowL) Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 20, vertical: 12),
                         decoration: const BoxDecoration(
@@ -355,7 +360,7 @@ class _ErpStockTransfersScreenState
                                       color: AppTheme.textSecondary))),
                         ]),
                       ),
-                      const Divider(height: 1),
+                      if (!narrowL) const Divider(height: 1),
                       Expanded(
                         child: filtered.isEmpty
                             ? Center(
@@ -374,6 +379,33 @@ class _ErpStockTransfersScreenState
                                   final status =
                                       t['status'] as String? ?? 'pending';
                                   final date = t['transfer_date'] as String?;
+                                  if (narrowL) {
+                                    return InkWell(
+                                      onTap: () => _openTransfer(t),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                          Row(children: [
+                                            Expanded(child: Text(t['voucher_number'] as String? ?? '—', style: const TextStyle(fontWeight: FontWeight.w700))),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                              decoration: BoxDecoration(color: _stStatusColor(status).withOpacity(0.1), borderRadius: BorderRadius.circular(6)),
+                                              child: Text(_stStatusLabel(status), style: TextStyle(color: _stStatusColor(status), fontSize: 12, fontWeight: FontWeight.w600)),
+                                            ),
+                                          ]),
+                                          const SizedBox(height: 4),
+                                          Row(children: [
+                                            Flexible(child: Text(t['from_branch']?['name'] as String? ?? '-', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+                                            const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.arrow_forward, size: 14, color: AppTheme.textSecondary)),
+                                            Flexible(child: Text(t['to_branch']?['name'] as String? ?? '-', overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w600))),
+                                          ]),
+                                          const SizedBox(height: 2),
+                                          Text('${date ?? '-'}${(t['notes'] as String?)?.isNotEmpty == true ? '  ·  ${t['notes']}' : ''}',
+                                              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                        ]),
+                                      ),
+                                    );
+                                  }
                                   return InkWell(
                                     onTap: () => _openTransfer(t),
                                     child: Padding(
@@ -1646,7 +1678,7 @@ class _StockTransferVoucherScreenState
     var q = '';
     showDialog(context: context, builder: (ctx) => Dialog(
       insetPadding: const EdgeInsets.all(24),
-      child: SizedBox(width: 760, height: 620, child: StatefulBuilder(builder: (ctx, setSt) {
+      child: SizedBox(width: MediaQuery.of(ctx).size.width < 800 ? MediaQuery.of(ctx).size.width - 48 : 760, height: 620, child: StatefulBuilder(builder: (ctx, setSt) {
         final ql = q.trim().toLowerCase();
         final rows = _items.where((it) {
           if (ql.isEmpty) return true;
@@ -1743,6 +1775,7 @@ class _StockTransferVoucherScreenState
         .map((b) => b['id'] as String)
         .toSet();
     final canApprove = _toBranchId != null && accessibleIds.contains(_toBranchId);
+    final narrow = isNarrowWidth(context);
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
@@ -1790,13 +1823,14 @@ class _StockTransferVoucherScreenState
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+              padding: EdgeInsets.all(narrow ? 12 : 24),
+              child: (narrow
+                  ? (List<Widget> k) => SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final w in k) if (w is Expanded) w.child else w]))
+                  : (List<Widget> k) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: k))(
+                  [
                     _headerCard(editable),
                     const SizedBox(height: 20),
-                    Row(children: [
+                    Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                       const Text('Items',
                           style: TextStyle(
                               fontSize: 18, fontWeight: FontWeight.w700)),
@@ -1804,13 +1838,12 @@ class _StockTransferVoucherScreenState
                       Text('(${_items.length})',
                           style: const TextStyle(
                               fontSize: 14, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
-                      const Spacer(),
+                      if (!narrow) const SizedBox(width: 24),
                       if (_items.isNotEmpty) ...[
                         OutlinedButton.icon(
                             onPressed: _showAllItems,
                             icon: const Icon(Icons.zoom_out_map, size: 16),
                             label: Text('Show all (${_items.length})')),
-                        const SizedBox(width: 10),
                       ],
                       if (editable)
                         ElevatedButton.icon(
@@ -1829,7 +1862,7 @@ class _StockTransferVoucherScreenState
                           hint: 'Scan items as they arrive to check against what was sent'),
                       const SizedBox(height: 12),
                     ],
-                    Expanded(child: _itemsCard(editable)),
+                    Expanded(child: _itemsCard(editable, narrow)),
                     if (!_isNew) ...[
                       const SizedBox(height: 16),
                       _auditCard(),
@@ -1840,6 +1873,8 @@ class _StockTransferVoucherScreenState
             ),
     );
   }
+
+  double _hw(double w) => isNarrowWidth(context) ? MediaQuery.of(context).size.width - 24 - 32 - 4 : w;
 
   Widget _headerCard(bool editable) {
     return Container(
@@ -1879,7 +1914,7 @@ class _StockTransferVoucherScreenState
           _hField(
               _mode == 'from_processor' ? 'From Processor' : 'From Branch',
               SizedBox(
-                width: 220,
+                width: _hw(220),
                 // Only a RETURN ('from_processor') needs to pick the source — a
                 // processor. Every other mode originates from your own branch.
                 child: (editable && _isNew && _mode == 'from_processor')
@@ -1907,7 +1942,7 @@ class _StockTransferVoucherScreenState
           _hField(
               _mode == 'to_processor' ? 'To Processor' : 'To Branch',
               SizedBox(
-                width: 220,
+                width: _hw(220),
                 child: (editable && _mode != 'from_processor')
                     ? DropdownButtonFormField<String>(
                         value: _toOptions.any((b) => b['id'] == _toBranchId)
@@ -1932,7 +1967,7 @@ class _StockTransferVoucherScreenState
           _hField(
               'Date',
               SizedBox(
-                width: 160,
+                width: _hw(160),
                 child: editable
                     ? InkWell(
                         onTap: () async {
@@ -1959,7 +1994,7 @@ class _StockTransferVoucherScreenState
             _hField(
               'Return due',
               SizedBox(
-                width: 150,
+                width: _hw(150),
                 child: editable
                     ? DropdownButtonFormField<int>(
                         value: _returnDueDays,
@@ -1980,7 +2015,7 @@ class _StockTransferVoucherScreenState
           _hField(
               'Notes',
               SizedBox(
-                width: 260,
+                width: _hw(260),
                 child: editable
                     ? TextField(
                         controller: _notesCtrl,
@@ -2031,7 +2066,8 @@ class _StockTransferVoucherScreenState
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppTheme.border),
       ),
-      child: Row(children: [
+      child: (isNarrowWidth(context) ? (List<Widget> k) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [k[0] is Expanded ? (k[0] as Expanded).child : k[0], const SizedBox(height: 10), Row(children: k.sublist(2))])
+                                      : (List<Widget> k) => Row(children: k))([
         Expanded(
           flex: 4,
           child: InkWell(
@@ -2086,7 +2122,57 @@ class _StockTransferVoucherScreenState
     );
   }
 
-  Widget _itemsCard(bool editable) {
+  Widget _itemsCardNarrow(bool editable) {
+    if (_items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppTheme.border)),
+        child: const Center(child: Text('No items yet.', style: TextStyle(color: AppTheme.textSecondary))),
+      );
+    }
+    return Container(
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppTheme.border)),
+      child: Column(children: [
+        for (var i = 0; i < _items.length; i++) ...[
+          if (i > 0) const Divider(height: 1),
+          Builder(builder: (_) {
+            final item = _items[i];
+            final qty = (item['quantity'] as num?)?.toDouble() ?? 0;
+            final have = _inHand[item['product_id'] as String? ?? ''] ?? 0;
+            final short = have < qty;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (item['products']?['sku'] != null)
+                    Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 14, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text('Qty ${_fmtQty(qty)} ${item['uoms']?['abbreviation'] as String? ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    if (_isInTransit && _rcvScanned.isNotEmpty) Builder(builder: (_) {
+                      final pid = item['product_id'] as String? ?? '';
+                      final got = _rcvScanned[pid] ?? 0;
+                      final sent = _onTransfer(pid);
+                      final c = got == sent ? AppTheme.success : AppTheme.danger;
+                      return Text('Scanned ${_fmtQty(got)} / ${_fmtQty(sent)}', style: TextStyle(fontWeight: FontWeight.w700, color: c, fontSize: 12.5));
+                    }),
+                    if (_isDraft) Text('In hand ${_fmtQty(have)}${short ? '  ⚠' : ''}',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: short ? AppTheme.danger : AppTheme.success)),
+                  ]),
+                ])),
+                if (editable)
+                  IconButton(icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.danger), onPressed: () => _removeItem(item)),
+              ]),
+            );
+          }),
+        ],
+      ]),
+    );
+  }
+
+  Widget _itemsCard(bool editable, [bool narrow = false]) {
+    if (narrow) return _itemsCardNarrow(editable);
     return Container(
       decoration: BoxDecoration(
           color: Colors.white,
@@ -2282,6 +2368,10 @@ class _StockTransferVoucherScreenState
       children.add(Text(
           'This transfer is ${_stStatusLabel(_status).toLowerCase()}.',
           style: const TextStyle(color: AppTheme.textSecondary)));
+    }
+    if (isNarrowWidth(context)) {
+      return Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center,
+          children: [for (final c in children) if (c is! Spacer) c]);
     }
     return Row(children: children);
   }
