@@ -16,6 +16,8 @@ class SupabaseAuthService {
       if (res.session == null) {
         throw const SupabaseAuthException('Sign in failed — no session returned.');
       }
+    } on AuthRetryableFetchException {
+      throw const SupabaseAuthException('Network error. Check your connection.');
     } on AuthException catch (e) {
       throw SupabaseAuthException(_friendlyMessage(e.message));
     }

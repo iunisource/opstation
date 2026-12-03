@@ -49,6 +49,8 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
         final refreshed = await sb.auth.refreshSession();
         sbSession = refreshed.session;
         dead = sbSession == null;
+      } on AuthRetryableFetchException {
+        dead = false; // could not reach the server (network/ISP) — never a reason to sign out
       } on AuthException {
         dead = true; // server says the stored session is invalid
       } catch (_) {

@@ -567,6 +567,8 @@ class SyncController extends Notifier<SyncStatus> {
       if (s == null || s.isExpired) {
         try {
           s = (await auth.refreshSession()).session;
+        } on AuthRetryableFetchException {
+          // server unreachable — not a dead session; keep going exactly as before
         } on AuthException {
           s = null;
         } catch (_) {}

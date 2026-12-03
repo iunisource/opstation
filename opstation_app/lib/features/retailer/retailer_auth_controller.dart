@@ -99,6 +99,8 @@ class RetailerAuthController extends AsyncNotifier<RetailerUser?> {
       // 2) Supabase Auth
       try {
         await client.auth.signInWithPassword(email: email, password: password);
+      } on AuthRetryableFetchException catch (_) {
+        throw Exception('Could not reach the server. Check your internet and try again.');
       } on AuthException catch (_) {
         throw Exception('Invalid code or password.');
       }
