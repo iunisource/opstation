@@ -14,6 +14,7 @@ import '../../../core/format/money.dart';
 import '../../../core/pdf/ledger_pdf.dart';
 import '../../../core/widgets/saving_overlay.dart';
 import '../services/ledger_particulars.dart';
+import '../widgets/price_check_dialog.dart';
 import '../../../core/widgets/adaptive_table.dart';
 import '../../../core/widgets/adaptive_master_detail.dart';
 import '../../auth/auth_controller.dart';
@@ -55,9 +56,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
   // Basic / Detailed view. Detailed shows each voucher's particulars (products,
   // rates, payment mode, cheque, other side of a journal…) under the description.
   bool _detailed = false;
-  // Group Purchase Invoices that share a vendor invoice # under one subtotal.
-  bool _groupVen = false;
-  final Set<String> _collapsedGroups = {};
   Map<String, LedgerDetail> _particulars = {};
   bool _partLoading = false;
   int _partSeq = 0;
@@ -69,7 +67,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
   void initState() {
     super.initState();
     try { _detailed = html.window.localStorage['supp_ledger_view'] == 'detailed'; } catch (_) {}
-    try { _groupVen = html.window.localStorage['supp_ledger_group'] == '1'; } catch (_) {}
     _earlyRestore();
     _loadSuppliers();
     _loadFooterMsg();
@@ -306,7 +303,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
               return parts.join('  ·  ');
             }(),
             'debit': 0.0, 'credit': total, 'id': si['id'] as String?, 'type': 'Purchase Invoice',
-            'vendor_inv': ((si['vendor_invoice_no'] as String?) ?? '').trim(),
           });
         }
       }
@@ -548,124 +544,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
     return desc.isEmpty ? part : '$desc — $part';
   }
 
-  // ── Group by vendor invoice ──────────────────────────────────────────────
-  void _setGroupVen(bool v) {
-    setState(() => _groupVen = v);
-    try { html.window.localStorage['supp_ledger_group'] = v ? '1' : '0'; } catch (_) {}
-  }
-
-  Widget _groupToggle() {
-    final on = _groupVen;
-    return Tooltip(
-      message: 'Gather Purchase Invoices with the same vendor invoice # under one subtotal',
-      child: InkWell(
-        onTap: () => _setGroupVen(!on),
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            color: on ? AppTheme.primary.withOpacity(0.1) : Colors.white,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: on ? AppTheme.primary : AppTheme.border),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(on ? Icons.check_box : Icons.check_box_outline_blank, size: 15, color: on ? AppTheme.primary : AppTheme.textSecondary),
-            const SizedBox(width: 6),
-            Text('Group by vendor invoice',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? AppTheme.primary : AppTheme.textSecondary)),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  /// Purchase Invoices that share a vendor invoice # (2 or more, same
-  /// supplier ledger) are gathered together at the first one's position.
-  /// [withHeader] (the on-screen table) adds a collapsible header row; exports
-  /// get the invoices plus a subtotal row. Each invoice keeps its own running
-  /// balance, so balances and totals are unchanged.
-  List<Map<String, dynamic>> _grouped(List<Map<String, dynamic>> display, {bool withHeader = false}) {
-    if (!_groupVen) return display;
-    String keyOf(Map<String, dynamic> e) => e['type'] == 'Purchase Invoice'
-        ? ((e['vendor_inv'] as String?) ?? '').trim().toLowerCase()
-        : '';
-    final counts = <String, int>{};
-    for (final e in display) {
-      final k = keyOf(e);
-      if (k.isNotEmpty) counts[k] = (counts[k] ?? 0) + 1;
-    }
-    final done = <String>{};
-    final out = <Map<String, dynamic>>[];
-    for (final e in display) {
-      final k = keyOf(e);
-      if (k.isEmpty || (counts[k] ?? 0) < 2) { out.add(e); continue; }
-      if (!done.add(k)) continue;
-      final members = [for (final m in display) if (keyOf(m) == k) m];
-      final ven = ((members.first['vendor_inv'] as String?) ?? '').trim();
-      var dr = 0.0, cr = 0.0;
-      for (final m in members) { dr += m['debit'] as double; cr += m['credit'] as double; }
-      final collapsed = withHeader && _collapsedGroups.contains(k);
-      if (withHeader) {
-        out.add({'_kind': 'group', 'key': k, 'ven': ven, 'count': members.length, 'debit': dr, 'credit': cr, 'collapsed': collapsed});
-      }
-      if (!collapsed) {
-        for (final m in members) { out.add({...m, '_child': true}); }
-        out.add({'_kind': 'sub', 'key': k, 'ven': ven, 'debit': dr, 'credit': cr});
-      }
-    }
-    return out;
-  }
-
-  /// Cell for a group header / subtotal row; null for ordinary entries.
-  Widget? _synthCell(Map<String, dynamic> e, String col) {
-    final kind = e['_kind'] as String?;
-    if (kind == null) return null;
-    final isGroup = kind == 'group';
-    final ven = e['ven'] as String? ?? '';
-    final dr = (e['debit'] as double?) ?? 0, cr = (e['credit'] as double?) ?? 0;
-    final collapsed = e['collapsed'] == true;
-    const blue = Color(0xFF1E3A8A);
-    switch (col) {
-      case 'voucher':
-        return isGroup
-            ? InkWell(
-                onTap: () => setState(() {
-                  final k = e['key'] as String;
-                  if (!_collapsedGroups.remove(k)) _collapsedGroups.add(k);
-                }),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 18, color: blue),
-                  Text('${e['count']} vouchers', style: const TextStyle(fontSize: 11, color: blue, fontWeight: FontWeight.w700)),
-                ]),
-              )
-            : const SizedBox.shrink();
-      case 'desc':
-        return Text(
-          isGroup ? 'Vendor Inv #$ven' : 'Vendor Inv #$ven total',
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: blue),
-        );
-      case 'type':
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-            decoration: BoxDecoration(color: blue.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
-            child: Text(isGroup ? 'Group' : 'Subtotal', style: const TextStyle(fontSize: 9, color: blue, fontWeight: FontWeight.w700)),
-          ),
-        );
-      case 'debit':
-        return (!isGroup || collapsed) && dr > 0
-            ? Text('Rs. ${money(dr)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: blue))
-            : const SizedBox.shrink();
-      case 'credit':
-        return (!isGroup || collapsed) && cr > 0
-            ? Text('Rs. ${money(cr)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: blue))
-            : const SizedBox.shrink();
-      default:
-        return const SizedBox.shrink();
-    }
-  }
-
   List<Map<String, dynamic>> get _displayEntries {
     var list = _entries.where((e) {
       if (_typeFilter != 'All' && e['type'] != _typeFilter) return false;
@@ -748,6 +626,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
             if (_selectedSupplier != null && _entries.isNotEmpty) ...[
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
+                  PriceCheckButton(mode: PriceCheckMode.purchase, partyId: _selectedSupplier!['id'] as String, partyName: '${_selectedSupplier!['name'] ?? _selectedSupplier!['company_name'] ?? ''}'),
                   OutlinedButton.icon(
                     icon: _loading
                       ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
@@ -787,6 +666,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
               ]);
               final actions = (_selectedSupplier != null && _entries.isNotEmpty)
                 ? Wrap(spacing: 8, runSpacing: 8, children: [
+                  PriceCheckButton(mode: PriceCheckMode.purchase, partyId: _selectedSupplier!['id'] as String, partyName: '${_selectedSupplier!['name'] ?? _selectedSupplier!['company_name'] ?? ''}'),
                   OutlinedButton.icon(
                     icon: _loading
                       ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
@@ -840,10 +720,9 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
           ),
           // Search + date range. On a phone the 340px search plus the date button did not
           // fit the screen; now the search takes the width and the filters wrap beneath it.
-          // Supplier search, date range and the three totals share ONE row on a
-          // wide screen (more room for the entries below); phones keep the stacked layout.
-          Builder(builder: (context) {
-            final searchCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          AdaptiveFilterRow(
+            searchWidth: 340,
+            search: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Focus(
                 onKeyEvent: (_, event) {
                   if (!_showDropdown || event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -891,8 +770,8 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                     },
                   ),
                 ),
-            ]);
-            final trailingWidgets = <Widget>[
+            ]),
+            trailing: [
             if (_selectedSupplier != null) ...[
               OutlinedButton.icon(
                 icon: const Icon(Icons.date_range, size: 14),
@@ -914,37 +793,15 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 TextButton(onPressed: () => setState(() { _dateFrom = null; _dateTo = null; }), child: const Text('Clear', style: TextStyle(fontSize: 12))),
               ],
             ],
-            ];
-            final showStats = _selectedSupplier != null && _entries.isNotEmpty;
-            final stats = <Widget>[
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_selectedSupplier != null && _entries.isNotEmpty) ...[
+            AdaptiveKpiRow(children: [
               _Stat(label: _dated ? 'Debit · selected period' : 'Total Debit', value: 'Rs. ${money(totalDebit)}', color: AppTheme.primary),
               _Stat(label: _dated ? 'Credit · selected period' : 'Total Credit', value: 'Rs. ${money(totalCredit)}', color: Colors.green.shade700),
               _Stat(label: _dated ? 'Net · selected period' : netBal <= 0 ? 'Net Payable' : 'Net Advance', value: 'Rs. ${money(netBal)}', color: netBal < 0 ? AppTheme.danger : Colors.green.shade700),
-            ];
-            if (context.isMobile || MediaQuery.of(context).size.width < 1000) {
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                AdaptiveFilterRow(searchWidth: 340, search: searchCol, trailing: trailingWidgets),
-                if (showStats) ...[const SizedBox(height: 12), AdaptiveKpiRow(children: stats)],
-              ]);
-            }
-            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 340, child: searchCol),
-              if (trailingWidgets.isNotEmpty) ...[
-                const SizedBox(width: 10),
-                Padding(padding: const EdgeInsets.only(top: 2), child: Row(mainAxisSize: MainAxisSize.min, children: trailingWidgets)),
-              ],
-              if (showStats) ...[
-                const SizedBox(width: 14),
-                Expanded(child: Row(children: [
-                  for (var i = 0; i < stats.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 10),
-                    Expanded(child: stats[i]),
-                  ],
-                ])),
-              ],
-            ]);
-          }),
-          if (_selectedSupplier != null && _entries.isNotEmpty) ...[
+            ]),
             // A date range also shows the ledger from its very beginning.
             if (_dated) ...[
               const SizedBox(height: 8),
@@ -969,9 +826,9 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                   onChanged: (v) { setState(() => _typeFilter = v ?? 'All'); _persist(); },
                 )),
               ),
-              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle(), const SizedBox(width: 10), _groupToggle()],
+              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle()],
             ]),
-            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 10, runSpacing: 8, children: [_viewToggle(), _groupToggle()])),
+            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: _viewToggle()),
             const SizedBox(height: 12),
           ],
           if (_loading) const Expanded(child: Center(child: CircularProgressIndicator()))
@@ -981,21 +838,20 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
             const Text('Search and select a supplier to view their ledger', style: TextStyle(color: AppTheme.textSecondary, fontSize: 14)),
           ])))
           else Expanded(child: AdaptiveTable<Map<String, dynamic>>(
-            rows: _grouped(display, withHeader: true),
+            rows: display,
             rowAlignment: _detailed ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             empty: const Center(child: Text('No transactions found.', style: TextStyle(color: AppTheme.textSecondary))),
             columns: [
               AdaptiveColumn(
                 label: 'Date', width: 90,
                 cell: (e) {
-                  final syn = _synthCell(e, 'date'); if (syn != null) return syn;
                   final dt = DateTime.tryParse(e['date'] as String? ?? '');
                   return Text(dt != null ? DateFormat('d MMM yy').format(dt) : '-', style: const TextStyle(fontSize: 12));
                 },
               ),
               AdaptiveColumn(
                 label: 'Voucher', width: 100, isTitle: true,
-                cell: (e) => _synthCell(e, 'voucher') ?? MouseRegion(
+                cell: (e) => MouseRegion(
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
                     onTap: () => _openVoucher(e),
@@ -1007,12 +863,11 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
               ),
               AdaptiveColumn(
                 label: 'Description', width: null,
-                cell: (e) => _synthCell(e, 'desc') ?? (e['_child'] == true ? Padding(padding: const EdgeInsets.only(left: 14), child: _descCell(e)) : _descCell(e)),
+                cell: (e) => _descCell(e),
               ),
               AdaptiveColumn(
                 label: 'Type', width: 80,
                 cell: (e) {
-                  final syn = _synthCell(e, 'type'); if (syn != null) return syn;
                   final type = e['type'] as String;
                   return Align(alignment: Alignment.centerLeft, child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
@@ -1024,7 +879,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
               AdaptiveColumn(
                 label: 'Debit', width: 110, align: TextAlign.right,
                 cell: (e) {
-                  final syn = _synthCell(e, 'debit'); if (syn != null) return syn;
                   final d = e['debit'] as double;
                   return Text(d > 0 ? 'Rs. ${money(d)}' : '-', textAlign: TextAlign.right,
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: d > 0 ? AppTheme.primary : Colors.black26));
@@ -1033,7 +887,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
               AdaptiveColumn(
                 label: 'Credit', width: 110, align: TextAlign.right,
                 cell: (e) {
-                  final syn = _synthCell(e, 'credit'); if (syn != null) return syn;
                   final c = e['credit'] as double;
                   return Text(c > 0 ? 'Rs. ${money(c)}' : '-', textAlign: TextAlign.right,
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c > 0 ? Colors.green.shade700 : Colors.black26));
@@ -1042,7 +895,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
               AdaptiveColumn(
                 label: 'Balance', width: 110, align: TextAlign.right, isTrailing: true,
                 cell: (e) {
-                  final syn = _synthCell(e, 'balance'); if (syn != null) return syn;
                   final b = e['display_balance'] as double;
                   return Text('Rs. ${money(b)}', textAlign: TextAlign.right,
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: b < 0 ? AppTheme.danger : Colors.green.shade700));
@@ -1114,12 +966,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
     buf.writeln('');
     buf.writeln('Date,Voucher,Description,Type,Debit,Credit,Balance');
     double td = 0, tc = 0;
-    for (final e in _grouped(display)) {
-      if (e['_kind'] == 'sub') {
-        // Vendor-invoice subtotal (informational: not added to the totals).
-        buf.writeln(['', '', esc('Vendor Inv #${e['ven']} total'), esc('Subtotal'), (e['debit'] as double).toStringAsFixed(2), (e['credit'] as double).toStringAsFixed(2), ''].join(','));
-        continue;
-      }
+    for (final e in display) {
       final ds = e['date'] as String? ?? '';
       final dt = DateTime.tryParse(ds); final date = dt != null ? DateFormat('yyyy-MM-dd').format(dt) : '';
       td += e['debit'] as double; tc += e['credit'] as double;
@@ -1466,13 +1313,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
       ? (_dateFrom != null ? DateFormat('d MMM yy').format(_dateFrom!) : 'Beginning') + ' to ' + (_dateTo != null ? DateFormat('d MMM yy').format(_dateTo!) : 'Today')
       : '';
     final lines = <LedgerLine>[];
-    for (final e in _grouped(display)) {
-      if (e['_kind'] == 'sub') {
-        final sd = e['debit'] as double, sc = e['credit'] as double;
-        lines.add(LedgerLine('', '', 'Vendor Inv #${e['ven']} total', 'Subtotal',
-            sd > 0 ? money(sd) : '-', sc > 0 ? money(sc) : '-', ''));
-        continue;
-      }
+    for (final e in display) {
       final dt = DateTime.tryParse(e['date'] as String? ?? '');
       final date = dt != null ? DateFormat('d MMM yy').format(dt) : '-';
       final debit = e['debit'] as double; final credit = e['credit'] as double;
