@@ -357,7 +357,8 @@ class _IntelligenceDashboardScreenState
                 var q = client
                     .from('placement_audit')
                     .select('customer_id, product_id, is_present, surveyed_at')
-                    .eq('org_id', orgId);
+                    .eq('org_id', orgId)
+                    .isFilter('voided_at', null);
                 if (sinceIso != null) q = q.gte('surveyed_at', sinceIso);
                 return q.range(f, t);
               }),
@@ -375,7 +376,8 @@ class _IntelligenceDashboardScreenState
                 var q = client
                     .from('competitor_spotting')
                     .select('customer_id, category_id, brand_name, surveyed_at')
-                    .eq('org_id', orgId);
+                    .eq('org_id', orgId)
+                    .isFilter('voided_at', null);
                 if (sinceIso != null) q = q.gte('surveyed_at', sinceIso);
                 return q.range(f, t);
               }),
@@ -811,6 +813,7 @@ class _IntelligenceDashboardScreenState
             .from('placement_audit')
             .select('customer_id, product_id, is_present, surveyed_at')
             .eq('org_id', orgId)
+            .isFilter('voided_at', null)
             .gte('surveyed_at', trendSinceIso)
             .range(from, from + 999);
         final list = List<Map<String, dynamic>>.from(page as List);
