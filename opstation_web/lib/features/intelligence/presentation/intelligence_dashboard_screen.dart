@@ -220,6 +220,10 @@ class _IntelligenceDashboardScreenState
   // "Survey coverage" view of routes not surveyed yet.
   Set<String> _auditedCustIds = {};
 
+  // Shops that pass the current route / salesperson filter — the same set the
+  // KPI "Shops audited" counts. The task sheet's shop list uses it too.
+  Set<String> _scopeCustIds = {};
+
   final _pct = NumberFormat('#,##0.0');
   final _int = NumberFormat('#,##0');
 
@@ -617,7 +621,8 @@ class _IntelligenceDashboardScreenState
         return true;
       }
 
-      final shopsInScope = auditedCustomers.where(passesRoute).length;
+      final scopeCustIds = auditedCustomers.where(passesRoute).toSet();
+      final shopsInScope = scopeCustIds.length;
 
       int totPresent = 0, totAll = 0;
       for (final cid in auditedCustomers) {
@@ -769,6 +774,7 @@ class _IntelligenceDashboardScreenState
         _orgAvgScore = orgAvgScore;
         _routeShopCount = routeShopCount;
         _auditedCustIds = auditedCustomers;
+        _scopeCustIds = scopeCustIds;
         _salespeopleWithData = salespeopleWithData;
         _salespersonShopCount = salespersonShopCount;
         _loading = false;
@@ -1132,7 +1138,7 @@ class _IntelligenceDashboardScreenState
     final taskSheetBtn = OutlinedButton.icon(
       onPressed: _loading ? null : _openTaskSheet,
       icon: const Icon(Icons.assignment_outlined, size: 16),
-      label: Text(_filterRouteId != null ? 'Market task sheet' : 'Task sheet',
+      label: Text(_filterRouteId != null ? 'Market task sheet' : (_filterSalespersonId != null ? 'Salesperson task sheet' : 'Task sheet'),
           style: const TextStyle(fontSize: 12)),
       style: OutlinedButton.styleFrom(
         foregroundColor: AppTheme.primary,
@@ -2485,9 +2491,11 @@ class _IntelligenceDashboardScreenState
 
   void _openTaskSheet() {
     final marketMode = _filterRouteId != null;
+    final spMode = !marketMode && _filterSalespersonId != null;
+    final spName = spMode ? (_salespeopleWithData[_filterSalespersonId] ?? 'Salesperson') : '';
     final scopeName = marketMode
         ? (_routesWithData[_filterRouteId] ?? 'Market')
-        : 'All markets (company-wide)';
+        : (spMode ? 'Salesperson: $spName' : 'All markets (company-wide)');
     final orgName = ref.read(currentUserProvider)?.orgName ?? '';
     final generated = DateFormat(orgTime('d MMM yyyy, h:mm a')).format(DateTime.now());
     final periodLabel = _range == 'all'
@@ -2551,7 +2559,7 @@ class _IntelligenceDashboardScreenState
         ? (assignedNames.isEmpty
             ? 'Assigned to: <i>no salesperson linked to this route</i>'
             : 'Assigned to: <b>${_esc(assignedNames.join(', '))}</b>')
-        : '';
+        : (spMode ? 'Shops on the routes of: <b>${_esc(spName)}</b>' : '');
 
     // Optional org-wide reference tables.
     String marketTable() {
@@ -2592,8 +2600,9 @@ class _IntelligenceDashboardScreenState
     // Every shop in scope that had at least one tracked SKU off-shelf on its
     // last check, biggest gaps first, with the exact SKUs to place.
     String shopTargets() {
-      bool inScope(String cid) =>
-          !marketMode || (_custRoutes[cid]?.contains(_filterRouteId) ?? false);
+      // Same shops the dashboard counts under the current route / salesperson
+      // filter (or every audited active shop when neither is set).
+      bool inScope(String cid) => _scopeCustIds.contains(cid);
       final rows = _custMissing.entries
           .where((e) => e.value.isNotEmpty && inScope(e.key))
           .toList()

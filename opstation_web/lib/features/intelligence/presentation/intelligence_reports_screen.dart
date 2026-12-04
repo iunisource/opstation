@@ -52,6 +52,7 @@ class _State extends ConsumerState<IntelligenceReportsScreen> {
   final Map<String, Set<String>> _routeUsers = {}; // route -> owners
   final Map<String, Set<String>> _routeShops = {}; // route -> shops
   bool _filtersReady = false;
+  bool _groupByRoute = false; // Surveyor report: shops under route headings
   String? _busy; // report being created
 
   @override
@@ -144,6 +145,20 @@ class _State extends ConsumerState<IntelligenceReportsScreen> {
     return null;
   }
 
+  /// Shop -> route name, for the Surveyor report's route headings. A shop on
+  /// several routes is listed under the first one (by name) inside the chosen
+  /// salesperson / route, so no visit is printed twice.
+  Map<String, String> get _shopRouteLabel {
+    final out = <String, String>{};
+    final routes = _routeId != null ? [_routeId!] : _routeOptions;
+    for (final r in routes) {
+      for (final c in _routeShops[r] ?? const <String>{}) {
+        out.putIfAbsent(c, () => _routeName[r] ?? '');
+      }
+    }
+    return out;
+  }
+
   String? get _scope {
     if (_routeId != null) return 'Route: ${_routeName[_routeId] ?? ''}';
     if (_salespersonId != null) return 'Salesperson: ${_userName[_salespersonId] ?? ''}';
@@ -188,7 +203,8 @@ class _State extends ConsumerState<IntelligenceReportsScreen> {
           ? await SurveyReportsPdf.auditReport(
               orgId: orgId, orgName: orgName, from: _range.start, to: _range.end, shopIds: _shops, scope: _scope)
           : await SurveyReportsPdf.surveyorReport(
-              orgId: orgId, orgName: orgName, from: _range.start, to: _range.end, shopIds: _shops, scope: _scope);
+              orgId: orgId, orgName: orgName, from: _range.start, to: _range.end, shopIds: _shops, scope: _scope,
+              groupByRoute: _groupByRoute && _filtersReady, shopRoute: _groupByRoute && _filtersReady ? _shopRouteLabel : null);
       await outputPdf(bytes, r.key == 'audit' ? 'Survey Audit Report' : 'Surveyor Report');
     } catch (e) {
       if (mounted) {
@@ -290,6 +306,18 @@ class _State extends ConsumerState<IntelligenceReportsScreen> {
                     Text(r.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 4),
                     Text(r.about, style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+                    if (r.key == 'surveyor' && _filtersReady) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Group shops under route headings', style: TextStyle(fontSize: 13)),
+                        subtitle: const Text('Each route is printed as its own section with its shops listed under it.',
+                            style: TextStyle(fontSize: 11.5)),
+                        value: _groupByRoute,
+                        onChanged: (v) => setState(() => _groupByRoute = v),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       onPressed: _busy != null ? null : () => _run(r),

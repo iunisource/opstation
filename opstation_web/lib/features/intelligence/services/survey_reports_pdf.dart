@@ -211,6 +211,8 @@ class SurveyReportsPdf {
     required DateTime to,
     Set<String>? shopIds,
     String? scope,
+    bool groupByRoute = false,
+    Map<String, String>? shopRoute,
   }) async {
     if (scope != null) orgName = '$orgName  ·  $scope';
     bool inScope(Map<String, dynamic> r) => shopIds == null || shopIds.contains('${r['customer_id']}');
@@ -331,34 +333,72 @@ class SurveyReportsPdf {
               'No location = phone GPS off or the shop has no saved location. "-" = not recorded.',
               style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
           pw.SizedBox(height: 14),
-          pw.Text('All survey visits', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 4),
-          _table(
-            ['Date', 'Surveyor', 'Shop', 'Placement (displayed)', 'Competitor categories', 'Location'],
-            [
-              for (final v in list)
-                [
-                  _tf.format(v.first),
-                  name(v.user),
-                  '${shops[v.shop]?['shop_name'] ?? v.shop}\n${shops[v.shop]?['code'] ?? ''}',
-                  v.products.isEmpty ? '-' : '${v.products.values.where((x) => x).length} of ${v.products.length}',
-                  v.categories.isEmpty ? '-' : '${v.categories.length}',
-                  locText(v),
-                ]
-            ],
-            const {
-              0: pw.FlexColumnWidth(1.5),
-              1: pw.FlexColumnWidth(1.5),
-              2: pw.FlexColumnWidth(2.6),
-              3: pw.FlexColumnWidth(1.3),
-              4: pw.FlexColumnWidth(1.3),
-              5: pw.FlexColumnWidth(1.4),
-            },
-          ),
+          ..._visitSections(list, groupByRoute, shopRoute, shops, name, locText),
         ],
       ],
     ));
     return doc.save();
+  }
+
+  static const _visitCols = {
+    0: pw.FlexColumnWidth(1.5),
+    1: pw.FlexColumnWidth(1.5),
+    2: pw.FlexColumnWidth(2.6),
+    3: pw.FlexColumnWidth(1.3),
+    4: pw.FlexColumnWidth(1.3),
+    5: pw.FlexColumnWidth(1.4),
+  };
+
+  /// "All survey visits": one table, or (when [groupByRoute]) one table per
+  /// route with the route name as a heading and the shops listed under it.
+  static List<pw.Widget> _visitSections(
+    List<_Visit> list,
+    bool groupByRoute,
+    Map<String, String>? shopRoute,
+    Map<String, Map<String, dynamic>> shops,
+    String Function(String) name,
+    String Function(_Visit) locText,
+  ) {
+    List<String> row(_Visit v) => [
+          _tf.format(v.first),
+          name(v.user),
+          '${shops[v.shop]?['shop_name'] ?? v.shop}\n${shops[v.shop]?['code'] ?? ''}',
+          v.products.isEmpty ? '-' : '${v.products.values.where((x) => x).length} of ${v.products.length}',
+          v.categories.isEmpty ? '-' : '${v.categories.length}',
+          locText(v),
+        ];
+    const head = ['Date', 'Surveyor', 'Shop', 'Placement (displayed)', 'Competitor categories', 'Location'];
+    pw.Widget title(String t) => pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 10, bottom: 4),
+          child: pw.Text(t, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+        );
+
+    if (!groupByRoute) {
+      return [
+        title('All survey visits'),
+        _table(head, [for (final v in list) row(v)], _visitCols),
+      ];
+    }
+    const none = 'No route / Unassigned';
+    final groups = <String, List<_Visit>>{};
+    for (final v in list) {
+      final r = (shopRoute?[v.shop] ?? '').trim();
+      groups.putIfAbsent(r.isEmpty ? none : r, () => []).add(v);
+    }
+    final keys = groups.keys.toList()
+      ..sort((a, b) {
+        if (a == none) return 1;
+        if (b == none) return -1;
+        return a.toLowerCase().compareTo(b.toLowerCase());
+      });
+    return [
+      title('Survey visits by route'),
+      for (final k in keys) ...[
+        title('$k  ·  ${groups[k]!.length} visit${groups[k]!.length == 1 ? '' : 's'}  ·  '
+            '${groups[k]!.map((v) => v.shop).toSet().length} shop${groups[k]!.map((v) => v.shop).toSet().length == 1 ? '' : 's'}'),
+        _table(head, [for (final v in groups[k]!) row(v)], _visitCols),
+      ],
+    ];
   }
 }
 
