@@ -290,11 +290,19 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       final qids = list.map((r) => r['id'] as String).toList();
       final Map<String, double> subtotals = {};
       if (qids.isNotEmpty) {
-        final items = await _client
+        // The ids go in the web address; with a few hundred quotations the
+        // address got too long for the relay (HTTP 414) and the whole list
+        // silently came back empty. Ask in small batches instead.
+        final batches = <List<String>>[
+          for (var i = 0; i < qids.length; i += 60)
+            qids.sublist(i, i + 60 > qids.length ? qids.length : i + 60),
+        ];
+        final parts = await Future.wait(batches.map((b) => _client
             .from('quotation_items')
             .select('quotation_id, line_total')
-            .inFilter('quotation_id', qids);
-        for (final it in (items as List)) {
+            .inFilter('quotation_id', b)));
+        final items = <dynamic>[for (final part in parts) ...(part as List)];
+        for (final it in items) {
           final qid = it['quotation_id'] as String?;
           if (qid == null) continue;
           subtotals[qid] = (subtotals[qid] ?? 0) + ((it['line_total'] as num?)?.toDouble() ?? 0);
