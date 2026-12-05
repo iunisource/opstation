@@ -627,7 +627,8 @@ final jvPendingCountProvider = FutureProvider<int>((ref) async {
     if (superviseOn) {
       final res = await client.from('journal_entries').select('id')
           .eq('org_id', user.orgId!).eq('reference_type', 'jv')
-          .eq('status', 'posted').filter('supervised_at', 'is', null);
+          .eq('status', 'posted').filter('supervised_at', 'is', null)
+          .or('is_voided.is.null,is_voided.eq.false'); // voided JVs need no supervision
       total += (res as List).length;
     }
     return total;

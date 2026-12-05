@@ -1427,7 +1427,7 @@ class _ErpPurchaseScreenState extends ConsumerState<ErpPurchaseScreen> {
             _PoFilterTab(label: 'Voided', value: 'voided', current: _filter, count: cnt('voided'), onTap: (v) => setState(() => _filter = v)),
             if (_closeReqIds.isNotEmpty) ...[
               const SizedBox(width: 5),
-              _PoFilterTab(label: 'Close requested (${_closeReqIds.length})', value: 'closereq', current: _filter,
+              _PoFilterTab(label: 'Close requested', value: 'closereq', current: _filter, count: _closeReqIds.length, urgent: true,
                   onTap: (v) => setState(() => _filter = v)),
             ],
           ])),

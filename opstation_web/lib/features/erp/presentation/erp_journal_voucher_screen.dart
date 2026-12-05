@@ -574,7 +574,8 @@ class _State extends ConsumerState<ErpJournalVoucherScreen> {
   // ── Bulk actions (admins): approve pending JVs when the approval flow is on,
   // supervise posted JVs when the supervision flow is on. ──────────────────
   bool _isPendingJv(Map v) => v['status'] != 'posted' && v['approval_status'] == 'pending';
-  bool _isSupPendingJv(Map v) => v['status'] == 'posted' && v['supervised_at'] == null;
+  // A voided JV is closed: nothing left to supervise.
+  bool _isSupPendingJv(Map v) => v['status'] == 'posted' && v['supervised_at'] == null && v['is_voided'] != true;
 
   Future<void> _auditMany(List<String> ids, String action, String notes) async {
     final userId = ref.read(currentUserProvider)?.id;
@@ -947,12 +948,12 @@ class _State extends ConsumerState<ErpJournalVoucherScreen> {
       }
       if (_jvSuperviseFlow && _supFilter != 'all') {
         final sup = v['supervised_at'] != null;
-        if (_supFilter == 'yes' ? !sup : (sup || !posted)) return false;
+        if (_supFilter == 'yes' ? !sup : (sup || !posted || v['is_voided'] == true)) return false;
       }
       return true;
     }).toList();
     final pendingCount = _vouchers.where(isPending).length;
-    final supPending = _vouchers.where((v) => v['status'] == 'posted' && v['supervised_at'] == null).length;
+    final supPending = _vouchers.where(_isSupPendingJv).length;
     Widget chip(String label, String value, String current, ValueChanged<String> onTap, {int count = 0}) {
       final active = value == current;
       return GestureDetector(onTap: () => setState(() => onTap(value)), child: Container(
