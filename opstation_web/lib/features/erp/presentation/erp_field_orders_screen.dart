@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:opstation_web/core/utils/friendly_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,9 +55,10 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
     _installAudio();
     _restoreSoundPref();
     _loadProducts();
-    _loadOrders().then((_) => _openFocus());
+    _loadOrders().then((_) { _openFocus(); _pollNew(); });
     _loadBranches();
     _subscribe();
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _pollNew());
   }
 
   Future<void> _loadBranches() async {
@@ -70,6 +72,7 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     final ch = _channel;
     if (ch != null) Supabase.instance.client.removeChannel(ch);
     super.dispose();
@@ -94,6 +97,47 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
           callback: (payload) => _onOrderChanged(payload.newRecord),
         )
         .subscribe();
+  }
+
+  // Live updates can't connect on some networks, so also look every 30 s:
+  // new orders (chime + badge), orders gone from the list, and the open order
+  // changed or cancelled by the salesperson.
+  Timer? _poll;
+  final Set<String> _seenIds = {};
+  bool _seeded = false;
+
+  Future<void> _pollNew() async {
+    final orgId = _orgId;
+    if (orgId == null || !mounted || _saving) return;
+    try {
+      final rows = List<Map<String, dynamic>>.from(await Supabase.instance.client
+          .from('field_orders').select('*').eq('org_id', orgId).eq('status', 'submitted')
+          .order('submitted_at', ascending: false).limit(200));
+      if (!mounted) return;
+      final ids = {for (final r in rows) r['id'] as String};
+      ref.invalidate(fieldOrderPendingCountProvider);
+      if (!_seeded) {
+        _seenIds..clear()..addAll(ids);
+        _seeded = true;
+        return;
+      }
+      final fresh = rows.where((r) => !_seenIds.contains(r['id'])).toList();
+      final gone = _seenIds.any((id) => !ids.contains(id));
+      _seenIds..clear()..addAll(ids);
+      final sel = _selected;
+      if (sel != null && sel['status'] == 'submitted') {
+        Map<String, dynamic>? cur;
+        for (final r in rows) { if (r['id'] == sel['id']) { cur = r; break; } }
+        cur ??= await Supabase.instance.client.from('field_orders').select('*').eq('id', sel['id']).maybeSingle();
+        if (cur != null && mounted) {
+          final changed = cur['status'] != 'submitted' ||
+              ((cur['edit_count'] as num?) ?? 0) != ((sel['edit_count'] as num?) ?? 0);
+          if (changed) await _onOrderChanged(cur);
+        }
+      }
+      for (final r in fresh.reversed) { await _onNewOrder(r); }
+      if (gone && mounted && _filter == 'submitted') _loadOrders(quiet: true);
+    } catch (_) {}
   }
 
   // The salesperson changed or cancelled an order from the app.
@@ -248,9 +292,9 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadOrders() async {
+  Future<void> _loadOrders({bool quiet = false}) async {
     final orgId = _orgId; if (orgId == null) return;
-    setState(() => _loading = true);
+    if (!quiet) setState(() => _loading = true);
     try {
       final client = Supabase.instance.client;
       var q = client.from('field_orders')

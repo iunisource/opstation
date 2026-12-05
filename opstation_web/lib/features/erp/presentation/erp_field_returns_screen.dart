@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:opstation_web/core/utils/friendly_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -49,7 +50,15 @@ class _ErpFieldReturnsScreenState extends ConsumerState<ErpFieldReturnsScreen> {
     _loadBranches();
     _load().then((_) => _openFocus());
     _subscribe();
+    // Live updates can't connect on some networks: look every 45 s.
+    _poll = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (!mounted || _saving) return;
+      ref.invalidate(fieldReturnPendingCountProvider);
+      _load(quiet: true);
+    });
   }
+
+  Timer? _poll;
 
   @override
   void didUpdateWidget(covariant ErpFieldReturnsScreen oldWidget) {
@@ -59,6 +68,7 @@ class _ErpFieldReturnsScreenState extends ConsumerState<ErpFieldReturnsScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     final ch = _channel;
     if (ch != null) Supabase.instance.client.removeChannel(ch);
     _disposeLineCtrls();
@@ -129,9 +139,9 @@ class _ErpFieldReturnsScreenState extends ConsumerState<ErpFieldReturnsScreen> {
     } catch (_) {}
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool quiet = false}) async {
     final orgId = _orgId; if (orgId == null) return;
-    setState(() => _loading = true);
+    if (!quiet) setState(() => _loading = true);
     try {
       final client = Supabase.instance.client;
       final rows = List<Map<String, dynamic>>.from(await client.from('field_returns')

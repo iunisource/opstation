@@ -161,7 +161,10 @@ class _ErpPaymentAdviceScreenState
   void initState() {
     super.initState();
     _loadAll().then((_) { _openFocused(); _listenRealtime(); });
+    _pollPA = Timer.periodic(const Duration(seconds: 45), (_) { if (mounted) _refreshLive(); });
   }
+
+  Timer? _pollPA;
 
   // ── Live updates: list statuses + the open advice's status refresh the
   // moment anyone approves / rejects / edits, with no page reload. ─────────
@@ -238,6 +241,7 @@ class _ErpPaymentAdviceScreenState
 
   @override
   void dispose() {
+    _pollPA?.cancel();
     _rtDebounce?.cancel();
     final rt = _rt;
     if (rt != null) _db.removeChannel(rt);

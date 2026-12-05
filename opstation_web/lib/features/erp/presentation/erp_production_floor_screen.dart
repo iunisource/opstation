@@ -27,6 +27,7 @@ class _State extends ConsumerState<ErpProductionFloorScreen> {
   Map<String, String> _custLabel = {};
   RealtimeChannel? _channel;
   Timer? _debounce;
+  Timer? _poll;
 
   // ── Job History state ──
   bool _histLoading = false;
@@ -44,7 +45,11 @@ class _State extends ConsumerState<ErpProductionFloorScreen> {
   String? get _branchId => ref.read(selectedBranchProvider)?['id'] as String?;
 
   @override
-  void initState() { super.initState(); WidgetsBinding.instance.addPostFrameCallback((_) => _load()); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) { if (mounted && !_loading) _reloadJobs(); });
+  }
 
   void _snack(String m) { if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating)); }
   static String _trim(double v) { if (v == v.roundToDouble()) return v.toStringAsFixed(0); return v.toString(); }
@@ -102,6 +107,7 @@ class _State extends ConsumerState<ErpProductionFloorScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     _debounce?.cancel();
     _histDebounce?.cancel();
     _histSearchCtrl.dispose();

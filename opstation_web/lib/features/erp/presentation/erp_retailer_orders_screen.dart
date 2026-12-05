@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:opstation_web/core/utils/friendly_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,12 +64,14 @@ class _ErpRetailerOrdersScreenState
     _restoreSoundPref();
     _loadProducts();
     _loadBranches();
-    _loadOrders().then((_) => _openFocus());
+    _loadOrders().then((_) { _openFocus(); _pollNew(); });
     _subscribe();
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _pollNew());
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     final ch = _channel;
     if (ch != null) _client.removeChannel(ch);
     super.dispose();
@@ -100,6 +103,36 @@ class _ErpRetailerOrdersScreenState
           callback: (payload) => _onNewOrder(payload.newRecord),
         )
         .subscribe();
+  }
+
+  // Live updates can't connect on some networks, so also look every 30 s.
+  Timer? _poll;
+  final Set<String> _seenIds = {};
+  bool _seeded = false;
+
+  Future<void> _pollNew() async {
+    final orgId = _orgId;
+    if (orgId == null || !mounted || _saving) return;
+    try {
+      final rows = List<Map<String, dynamic>>.from(await _client
+          .from('retailer_orders').select('id, status').eq('org_id', orgId).eq('status', 'submitted')
+          .order('submitted_at', ascending: false).limit(200));
+      if (!mounted) return;
+      final ids = {for (final r in rows) r['id'] as String};
+      ref.invalidate(retailerOrderPendingCountProvider);
+      if (!_seeded) {
+        _seenIds..clear()..addAll(ids);
+        _seeded = true;
+        return;
+      }
+      final fresh = rows.where((r) => !_seenIds.contains(r['id'])).toList();
+      final gone = _seenIds.any((id) => !ids.contains(id));
+      _seenIds..clear()..addAll(ids);
+      for (final r in fresh.reversed) { await _onNewOrder(r); }
+      if (gone && fresh.isEmpty && mounted && (_filter == 'submitted' || _filter == 'all')) {
+        _loadOrders(quiet: true);
+      }
+    } catch (_) {}
   }
 
   Future<void> _onNewOrder(Map<String, dynamic> row) async {
@@ -249,13 +282,13 @@ class _ErpRetailerOrdersScreenState
     } catch (_) {}
   }
 
-  Future<void> _loadOrders() async {
+  Future<void> _loadOrders({bool quiet = false}) async {
     final orgId = _orgId;
     if (orgId == null) {
       setState(() => _loading = false);
       return;
     }
-    setState(() => _loading = true);
+    if (!quiet) setState(() => _loading = true);
     try {
       var q = _client.from('retailer_orders').select().eq('org_id', orgId);
       if (_filter != 'all') q = q.eq('status', _filter);

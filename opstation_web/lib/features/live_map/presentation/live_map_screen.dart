@@ -307,6 +307,9 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     super.initState();
     _load();
     _subscribeToChanges();
+    _poll = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (mounted && _isToday && !_loading) _load(quiet: true);
+    });
     if ((widget.tripId ?? '').isNotEmpty) _openTrip(widget.tripId!);
   }
 
@@ -732,6 +735,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     _playTimer?.cancel();
     _debounce?.cancel();
     _custSearchCtrl.dispose();
@@ -739,11 +743,13 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Timer? _poll;
+
+  Future<void> _load({bool quiet = false}) async {
     final orgId = ref.read(currentUserProvider)?.orgId;
     if (orgId == null) return;
     final seq = ++_loadSeq;
-    setState(() => _loading = true);
+    if (!quiet) setState(() => _loading = true);
 
     try {
       final client = Supabase.instance.client;
@@ -888,6 +894,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         }
       } else if (_focusTrip != null || _focusRequested != null || _selUserId != null) {
         // A route run / salesperson is open — keep the map on it.
+      } else if (quiet) {
+        // Background refresh: don't move the map under the user's hands.
       } else if (result.length == 1) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _mapController.move(LatLng(result.first.lat, result.first.lng), 14);

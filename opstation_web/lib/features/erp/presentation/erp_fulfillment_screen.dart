@@ -73,6 +73,7 @@ class _ErpFulfillmentScreenState extends ConsumerState<ErpFulfillmentScreen> {
     try { html.window.localStorage['ff_notify'] = v ? 'on' : 'off'; } catch (_) {}
   }
   Timer? _debounce;
+  Timer? _poll;
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
   bool get _isAdmin {
@@ -88,6 +89,7 @@ class _ErpFulfillmentScreenState extends ConsumerState<ErpFulfillmentScreen> {
     html.document.addEventListener('fullscreenchange', _onFsChange);
     _load();
     _subscribe();
+    _poll = Timer.periodic(const Duration(seconds: 45), (_) { if (mounted) _load(quiet: true); });
     // Back from authorising in Shopify: show what happened.
     final connected = Uri.base.queryParameters['connected'];
     if (connected != null) {
@@ -99,6 +101,7 @@ class _ErpFulfillmentScreenState extends ConsumerState<ErpFulfillmentScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     _debounce?.cancel();
     _searchCtrl.dispose();
     html.document.removeEventListener('fullscreenchange', _onFsChange);
