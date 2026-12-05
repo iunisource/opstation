@@ -182,6 +182,7 @@ class _DashboardStatsState extends State<_DashboardStats> {
   }
   RealtimeChannel? _channel;
   Timer? _debounce;
+  Timer? _poll; // realtime cannot cross the /sb relay, so refresh by polling
 
   @override
   void initState() {
@@ -189,6 +190,9 @@ class _DashboardStatsState extends State<_DashboardStats> {
     _load();
     _loadLock();
     _subscribeToChanges();
+    _poll = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (mounted && _isToday) _load();
+    });
   }
 
   void _scheduleReload() {
@@ -234,6 +238,7 @@ class _DashboardStatsState extends State<_DashboardStats> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _poll?.cancel();
     if (_channel != null) Supabase.instance.client.removeChannel(_channel!);
     super.dispose();
   }

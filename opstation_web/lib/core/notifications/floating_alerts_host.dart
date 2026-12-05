@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:html' as html;
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -152,6 +153,9 @@ class _FloatingAlertsHostState extends ConsumerState<FloatingAlertsHost> {
   }
 
   void _subscribe() {
+    // Release web goes through the /sb relay (no websockets): the channel can
+    // never connect and would retry forever. The safety poll covers updates.
+    if (kReleaseMode) return;
     final uid = _uid;
     if (uid == null || _ch != null) return;
     _ch = _db

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:html' as html;
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -114,6 +115,9 @@ class _GlobalTransferAlertState extends ConsumerState<GlobalTransferAlert> {
   }
 
   void _subscribe(String orgId) {
+    // Release web goes through the /sb relay (no websockets): the channel can
+    // never connect and would retry forever. The safety poll covers updates.
+    if (kReleaseMode) return;
     if (_channel != null) return;
     _channel = Supabase.instance.client
         .channel('global_transfer_alert_$orgId')

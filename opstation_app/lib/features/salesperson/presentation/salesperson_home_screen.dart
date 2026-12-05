@@ -194,12 +194,16 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
   ///    catch-up pull for anything missed while suspended.
   RealtimeChannel? _routesRealtimeChannel;
   Timer? _refreshDebounce;
+  Timer? _pollAssign; // realtime cannot cross the /sb relay: poll instead
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _setupRealtime());
+    _pollAssign = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (mounted) _refreshAssignments();
+    });
   }
 
   @override
@@ -272,6 +276,7 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _refreshDebounce?.cancel();
+    _pollAssign?.cancel();
     _routesRealtimeChannel?.unsubscribe();
     super.dispose();
   }
@@ -460,7 +465,18 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
     final orgId = user?.organizationId;
     if (orgId != null && orgId.isNotEmpty) {
       try {
-        await ref.read(supabasePullServiceProvider).pullOrgData(orgId);
+        final pull = ref.read(supabasePullServiceProvider);
+        // The spinner waits only for what this screen shows (2 small calls);
+        // the full pull (customers, products, history) continues in the
+        // background and refreshes the lists when it lands.
+        await pull.pullRouteAssignmentsForUser(user!.id);
+        await pull.pullRoutesAndStops(orgId);
+        unawaited(pull.pullOrgData(orgId).catchError((_) {}).whenComplete(() {
+          if (!mounted) return;
+          ref.invalidate(_allRoutesProvider);
+          ref.invalidate(_todayRosterProvider);
+          ref.invalidate(_lastRunProvider);
+        }));
       } catch (_) {
         // Network error → the phone's data still drives the screen.
       }
