@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app.dart';
 import 'core/utils/place_name.dart';
 import 'features/reports/pdf/report_pdf_builder.dart';
+import 'package:opstation_web/core/relay_http_client.dart';
 
 const _sentryDsn = String.fromEnvironment('SENTRY_DSN', defaultValue: '');
 
@@ -57,6 +58,7 @@ Future<void> main() async {
     },
     appRunner: () async {
       await Supabase.initialize(
+        httpClient: RelayHttpClient(),
         url: kReleaseMode ? '${Uri.base.origin}/sb' : 'https://xgptodkasmytddmdnbtb.supabase.co',
         anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhncHRvZGthc215dGRkbWRuYnRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY2NzA5MjUsImV4cCI6MjA5MjI0NjkyNX0.pc1VsvsvtnkBHyRzuXzzuspSTJRqU_BQgQulMQ9UCac',
         authOptions: const FlutterAuthClientOptions(

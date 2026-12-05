@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
 import 'firebase_options.dart';
+import 'package:Opstation/core/relay_http_client.dart';
 
 const _supabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
@@ -44,6 +45,7 @@ Future<void> main() async {
       );
 
       await Supabase.initialize(
+        httpClient: RelayHttpClient(),
         url: _supabaseUrl,
         anonKey: _supabaseAnonKey,
       );

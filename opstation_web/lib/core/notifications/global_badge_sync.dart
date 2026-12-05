@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:html' as html;
 import 'dart:js_util' as js_util;
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -30,6 +31,7 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
   Timer? _safety;
   StreamSubscription<html.Event>? _visSub;
   bool _resubscribing = false;
+  int _retries = 0;
   bool _booted = false;
 
   // Admin "new PO landed" ping.
@@ -198,10 +200,14 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     _checkPoPing(); // seed the PO baseline (no ping on first read)
     _checkShopPing(); // seed the online-order baseline (no ping on first read)
     // Safety net: re-check every 90s even if a realtime event is missed.
-    _safety = Timer.periodic(const Duration(seconds: 90), (_) => _refresh());
+    _safety = Timer.periodic(
+        Duration(seconds: kReleaseMode ? 60 : 90), (_) => _refresh());
   }
 
   void _subscribe(String orgId) {
+    // Release web goes through the /sb relay (no websockets): skip realtime and
+    // rely on the safety poll, otherwise the channel fails and retries forever.
+    if (kReleaseMode) return;
     if (_channel != null) return;
     var ch = Supabase.instance.client.channel('global_badge_sync_$orgId');
     for (final t in _tables) {
@@ -234,7 +240,9 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
   void _scheduleResubscribe() {
     if (_resubscribing) return;
     _resubscribing = true;
-    Future.delayed(const Duration(seconds: 2), () {
+    final wait = Duration(seconds: (2 << (_retries < 6 ? _retries : 6)));
+    _retries++;
+    Future.delayed(wait, () {
       _resubscribing = false;
       if (!mounted) return;
       final ch = _channel;
@@ -245,7 +253,6 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
       final orgId = _orgId;
       if (orgId != null) {
         _subscribe(orgId);
-        _refresh();
       }
     });
   }
