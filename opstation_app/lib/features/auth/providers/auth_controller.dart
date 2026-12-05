@@ -370,7 +370,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
 
       // This phone now runs this login's routes (any other phone is told).
       // Runs in the background so login doesn't wait for GPS + a server call.
-      unawaited(() async {
+      final claimTask = () async {
         try {
           // Where the sign-in happened (best effort, a few seconds at most).
           double? lat, lng;
@@ -383,7 +383,11 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
           await DeviceGuard.claim(lat: lat, lng: lng);
           unawaited(DeviceGuard.check(ref));
         } catch (_) {}
-      }());
+      }();
+      DeviceGuard.claiming = claimTask;
+      unawaited(claimTask.whenComplete(() {
+        if (identical(DeviceGuard.claiming, claimTask)) DeviceGuard.claiming = null;
+      }));
 
       Future.microtask(() async {
         try {

@@ -23,6 +23,11 @@ class DeviceGuard {
   static const _kId = 'opstation_device_id';
   static String? cachedId;
   static bool blocked = false;
+
+  /// Set while the sign-in claim is still being sent. A check made before the
+  /// claim lands would see the previous phone and wrongly say "you signed in on
+  /// another phone", so checks wait for it.
+  static Future<void>? claiming;
   static bool _blockAlerted = false;
   static bool _tzAlerted = false;
 
@@ -124,6 +129,12 @@ class DeviceGuard {
 
   /// May this phone run routes now? Updates [blocked], [message] and the banner.
   static Future<void> check(Ref ref) async {
+    final pending = claiming;
+    if (pending != null) {
+      try {
+        await pending.timeout(const Duration(seconds: 20));
+      } catch (_) {}
+    }
     final d = await id();
     // ignore: unawaited_futures
     _reportVersion(d);
