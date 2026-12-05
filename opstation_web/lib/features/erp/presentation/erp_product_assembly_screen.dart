@@ -1352,6 +1352,8 @@ class _ManageRatesDialogState extends State<_ManageRatesDialog> {
   late List<_RateRow> _labor;
   late List<_RateRow> _overhead;
   bool _saving = false;
+  final _searchCtrl = TextEditingController();
+  String _q = '';
 
   @override
   void initState() {
@@ -1364,6 +1366,7 @@ class _ManageRatesDialogState extends State<_ManageRatesDialog> {
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     for (final r in _labor) {
       r.dispose();
     }
@@ -1420,7 +1423,17 @@ class _ManageRatesDialogState extends State<_ManageRatesDialog> {
         const Padding(padding: EdgeInsets.symmetric(horizontal: 20),
           child: Text('Rates set here apply to every BOM that uses them. Changing a rate updates all recipes automatically; already-posted production stays at its original cost.',
             style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
-        const SizedBox(height: 8),
+        Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+          child: TextField(controller: _searchCtrl,
+            decoration: InputDecoration(hintText: 'Search labor & overhead rates...', isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 16),
+              suffixIcon: _q.isEmpty ? null : IconButton(icon: const Icon(Icons.close, size: 14),
+                onPressed: () => setState(() { _searchCtrl.clear(); _q = ''; })),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+              border: const OutlineInputBorder(), enabledBorder: const OutlineInputBorder()),
+            style: const TextStyle(fontSize: 12),
+            onChanged: (v) => setState(() => _q = v.trim().toLowerCase()))),
+        const SizedBox(height: 4),
         Expanded(child: SingleChildScrollView(padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             _group('Labor rates', _labor, () => setState(() => _labor.add(_RateRow()))),
@@ -1454,8 +1467,12 @@ class _ManageRatesDialogState extends State<_ManageRatesDialog> {
         SizedBox(width: 60, child: Text('Active', textAlign: TextAlign.center, style: TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600))),
       ]),
       const SizedBox(height: 4),
-      for (final r in rows)
-        Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [
+      // Search hides non-matching saved rates; new (unsaved) rows always stay visible.
+      if (_q.isNotEmpty && !rows.any((r) => r.id == null || r.nameCtrl.text.toLowerCase().contains(_q)))
+        const Padding(padding: EdgeInsets.only(bottom: 6),
+          child: Text('No matching rates', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
+      for (final r in rows.where((r) => _q.isEmpty || r.id == null || r.nameCtrl.text.toLowerCase().contains(_q)))
+        Padding(key: ObjectKey(r), padding: const EdgeInsets.only(bottom: 6), child: Row(children: [
           Expanded(child: TextField(controller: r.nameCtrl,
             decoration: const InputDecoration(hintText: 'e.g. Direct labor', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 9),
               border: OutlineInputBorder(), enabledBorder: OutlineInputBorder()),
