@@ -201,6 +201,11 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _setupRealtime());
+    // Right after login the background pull may not have written routes yet;
+    // fetch this user's routes now so they show without a manual refresh.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshAssignments();
+    });
     _pollAssign = Timer.periodic(const Duration(seconds: 60), (_) {
       if (mounted) _refreshAssignments();
     });

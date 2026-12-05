@@ -235,7 +235,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
             await ref
                 .read(syncControllerProvider.notifier)
                 .flushPending()
-                .timeout(const Duration(seconds: 20));
+                .timeout(const Duration(seconds: 8));
           } catch (e) {
             print('AUTH PRE-PULL FLUSH ERROR: $e');
           }
@@ -369,18 +369,21 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
       ref.invalidate(orgSettingsProvider);
 
       // This phone now runs this login's routes (any other phone is told).
-      try {
-        // Where the sign-in happened (best effort, a few seconds at most).
-        double? lat, lng;
+      // Runs in the background so login doesn't wait for GPS + a server call.
+      unawaited(() async {
         try {
-          final fix = await ref.read(deviceGpsServiceProvider).getFix()
-              .timeout(const Duration(seconds: 8));
-          lat = fix?.lat;
-          lng = fix?.lng;
+          // Where the sign-in happened (best effort, a few seconds at most).
+          double? lat, lng;
+          try {
+            final fix = await ref.read(deviceGpsServiceProvider).getFix()
+                .timeout(const Duration(seconds: 8));
+            lat = fix?.lat;
+            lng = fix?.lng;
+          } catch (_) {}
+          await DeviceGuard.claim(lat: lat, lng: lng);
+          unawaited(DeviceGuard.check(ref));
         } catch (_) {}
-        await DeviceGuard.claim(lat: lat, lng: lng);
-        unawaited(DeviceGuard.check(ref));
-      } catch (_) {}
+      }());
 
       Future.microtask(() async {
         try {

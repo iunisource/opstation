@@ -33,7 +33,14 @@ final sessionLostProvider = StreamProvider<bool>((ref) async* {
   final auth = Supabase.instance.client.auth;
   yield auth.currentSession == null;
   await for (final e in auth.onAuthStateChange) {
-    yield e.session == null;
+    if (e.session != null) {
+      yield false;
+      continue;
+    }
+    // Signing out clears the session a moment before the screen changes.
+    // Only warn if it is still gone after a few seconds.
+    await Future.delayed(const Duration(seconds: 3));
+    yield auth.currentSession == null;
   }
 });
 
