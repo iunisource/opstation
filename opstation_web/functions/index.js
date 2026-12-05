@@ -131,3 +131,5 @@ async function handle(req, res) {
 
 exports.paLink = onRequest({ region: 'us-central1', memory: '256MiB', maxInstances: 5 }, handle);
 exports._handle = handle; // for local testing
+
+exports.sbproxy = require('./sbproxy.cjs').sbproxy;

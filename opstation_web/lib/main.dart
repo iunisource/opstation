@@ -57,7 +57,7 @@ Future<void> main() async {
     },
     appRunner: () async {
       await Supabase.initialize(
-        url: 'https://xgptodkasmytddmdnbtb.supabase.co',
+        url: kReleaseMode ? '${Uri.base.origin}/sb' : 'https://xgptodkasmytddmdnbtb.supabase.co',
         anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhncHRvZGthc215dGRkbWRuYnRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY2NzA5MjUsImV4cCI6MjA5MjI0NjkyNX0.pc1VsvsvtnkBHyRzuXzzuspSTJRqU_BQgQulMQ9UCac',
         authOptions: const FlutterAuthClientOptions(
           authFlowType: AuthFlowType.pkce,

@@ -10,7 +10,7 @@ import 'firebase_options.dart';
 
 const _supabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
-  defaultValue: 'https://xgptodkasmytddmdnbtb.supabase.co',
+  defaultValue: 'https://opstation-f06c7.web.app/sb',
 );
 const _supabaseAnonKey = String.fromEnvironment(
   'SUPABASE_ANON_KEY',

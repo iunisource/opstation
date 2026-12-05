@@ -109,6 +109,13 @@
     ],
     "rewrites": [
       {
+        "source": "/sb/**",
+        "function": {
+          "functionId": "sbproxy",
+          "region": "asia-northeast1"
+        }
+      },
+      {
         "source": "/l/**",
         "function": {
           "functionId": "paLink",
