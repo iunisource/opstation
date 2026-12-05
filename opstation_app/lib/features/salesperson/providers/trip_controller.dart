@@ -391,7 +391,8 @@ class TripController extends AsyncNotifier<TripState> {
     final active = s?.active;
     if (s == null || active == null) return;
 
-    final fix = await ref.read(deviceGpsServiceProvider).getFix();
+    final fix = await ref.read(deviceGpsServiceProvider)
+        .getFix(timeout: const Duration(seconds: 8));
 
     final closed = active.copyWith(
       endedAt: DateTime.now(),

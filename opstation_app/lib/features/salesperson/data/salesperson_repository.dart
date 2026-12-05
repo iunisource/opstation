@@ -497,7 +497,9 @@ class SalespersonRepository {
       final row = await (_db.select(_db.trips)
             ..where((t) => t.id.equals(trip.id)))
           .getSingleOrNull();
-      if (row != null) await _sync?.pushTrip(row);
+      if (row != null) {
+        await _sync?.pushTrip(row).timeout(const Duration(seconds: 6));
+      }
     } catch (_) {}
   }
 

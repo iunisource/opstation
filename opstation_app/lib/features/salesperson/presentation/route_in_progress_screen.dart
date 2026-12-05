@@ -319,7 +319,8 @@ class _RouteInProgressScreenState extends ConsumerState<RouteInProgressScreen> {
     // is unverifiable and the geofencing rules are trivially bypassed. A weak
     // signal (permission granted, location on, no fix yet) is allowed through
     // so a rep inside a building isn't stranded mid-route.
-    final gate = await ref.read(deviceGpsServiceProvider).getFixResult();
+    final gate = await ref.read(deviceGpsServiceProvider)
+        .getFixResult(timeout: const Duration(seconds: 8));
     if (!mounted) return;
     String? blockReason;
     switch (gate.outcome) {
@@ -1246,6 +1247,7 @@ class _SlideToComplete extends StatefulWidget {
 
 class _SlideToCompleteState extends State<_SlideToComplete> {
   double _dragX = 0;
+  bool _busy = false;
   static const double _trackInset = 4;
   static const double _handleSize = 44;
 
@@ -1296,16 +1298,36 @@ class _SlideToCompleteState extends State<_SlideToComplete> {
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onHorizontalDragUpdate: (d) {
+                        if (_busy) return;
                         setState(() {
                           _dragX = (_dragX + d.delta.dx).clamp(0.0, maxDrag);
                         });
                       },
-                      onHorizontalDragEnd: (_) {
+                      onHorizontalDragEnd: (_) async {
+                        if (_busy) return;
                         if (_dragX >= maxDrag * 0.85) {
+                          _busy = true;
                           setState(() => _dragX = maxDrag);
-                          widget.onComplete().whenComplete(() {
+                          try {
+                            // Never wait forever: if GPS or the network stalls,
+                            // the handle springs back so the rider can retry.
+                            await widget.onComplete()
+                                .timeout(const Duration(seconds: 25));
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(e is TimeoutException
+                                      ? 'Taking too long — slide again to end the route.'
+                                      : '$e'.replaceFirst('Bad state: ', '')),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          } finally {
+                            _busy = false;
                             if (mounted) setState(() => _dragX = 0);
-                          });
+                          }
                         } else {
                           setState(() => _dragX = 0);
                         }
