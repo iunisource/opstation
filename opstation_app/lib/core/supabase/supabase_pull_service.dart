@@ -268,6 +268,36 @@ class SupabasePullService {
     }
   }
 
+  /// Quick pull for the salesperson home (pull-to-refresh and the periodic
+  /// check): only the routes assigned to [userId] and their stops, not every
+  /// route in the org. The org-wide version downloaded and rewrote thousands
+  /// of stop rows, which made the spinner crawl on a mobile connection.
+  /// Never prunes routes: a user-scoped pull cannot know what else exists.
+  Future<void> pullAssignedRoutesAndStops(String userId, String orgId) async {
+    try {
+      final assigned = await (_db.select(_db.routeAssignments)
+            ..where((a) => a.userId.equals(userId)))
+          .get();
+      final ids = [for (final a in assigned) a.routeId];
+      if (ids.isEmpty) return;
+      final res = await Future.wait([
+        Supabase.instance.client.from('sales_routes').select().inFilter('id', ids),
+        _sync.pullRouteStopsByRouteIds(ids),
+      ]);
+      final routes = List<Map<String, dynamic>>.from(res[0] as List);
+      final stops = List<Map<String, dynamic>>.from(res[1] as List);
+      final missingCustomers = await _fetchCustomerUpdates(orgId, stops);
+      await _db.transaction(() async {
+        await _pullCustomers(missingCustomers);
+        await _pullRoutes(routes);
+        await (_db.delete(_db.routeStops)..where((s) => s.routeId.isIn(ids))).go();
+        await _pullRouteStops(stops);
+      });
+    } catch (e) {
+      print('pullAssignedRoutesAndStops failed: $e');
+    }
+  }
+
   /// Targeted pull of routes + their stops for one org — used by the
   /// salesperson home's realtime subscription when an admin edits a route,
   /// and by the on-resume catch-up. Stops are replaced wholesale (the admin

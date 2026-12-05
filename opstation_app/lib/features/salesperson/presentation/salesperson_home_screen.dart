@@ -262,7 +262,7 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
     try {
       await pull.pullRouteAssignmentsForUser(user.id);
       final orgId = user.organizationId;
-      if (orgId != null) await pull.pullRoutesAndStops(orgId);
+      if (orgId != null) await pull.pullAssignedRoutesAndStops(user.id, orgId);
     } catch (e) {
       print('routes realtime refresh failed: $e');
     }
@@ -470,7 +470,7 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
         // the full pull (customers, products, history) continues in the
         // background and refreshes the lists when it lands.
         await pull.pullRouteAssignmentsForUser(user!.id);
-        await pull.pullRoutesAndStops(orgId);
+        await pull.pullAssignedRoutesAndStops(user.id, orgId);
         unawaited(pull.pullOrgData(orgId).catchError((_) {}).whenComplete(() {
           if (!mounted) return;
           ref.invalidate(_allRoutesProvider);
