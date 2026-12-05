@@ -1,20 +1,118 @@
+import 'dart:async';
+import 'dart:html' as html;
+
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 
-/// Google's front end rejects a body-less POST with a bare HTML 400. Supabase
-/// RPCs that take no arguments (my_org_memberships, current_org, ...) are sent
-/// that way, so give them an empty JSON object body.
+import 'long_url_split.dart';
+
+/// Where the data really lives. The app is built to talk to the Firebase relay
+/// (`<this site>/sb/...`, because some networks block supabase.co), but the relay
+/// costs money and is slower, so requests go straight to Supabase while that
+/// works and only fall back to the relay on a network that blocks it.
+const String _directOrigin = 'https://xgptodkasmytddmdnbtb.supabase.co';
+const String _relayUntilKey = 'opstation_relay_until';
+
 class RelayHttpClient extends http.BaseClient {
   final http.Client _inner = http.Client();
 
+  static const Duration _relayFor = Duration(minutes: 10);
+  static const Duration _directTrusted = Duration(minutes: 5);
+  static const Duration _probeTimeout = Duration(seconds: 5);
+  static const Duration _getTimeout = Duration(seconds: 15);
+
+  int _relayUntil = 0; // epoch ms: use the relay until then
+  int _directOkUntil = 0; // epoch ms: direct was reachable, no need to test
+  Future<void>? _probing;
+
+  static int _now() => DateTime.now().millisecondsSinceEpoch;
+
+  bool get _inRelayMode {
+    var until = _relayUntil;
+    try {
+      until = int.tryParse(html.window.localStorage[_relayUntilKey] ?? '') ?? until;
+    } catch (_) {}
+    return _now() < until;
+  }
+
+  void _enterRelayMode() {
+    _relayUntil = _now() + _relayFor.inMilliseconds;
+    _directOkUntil = 0;
+    try {
+      html.window.localStorage[_relayUntilKey] = '$_relayUntil';
+    } catch (_) {}
+  }
+
+  /// Is supabase.co reachable from this network? A cheap request decides; any
+  /// answer from the server (even "unauthorised") means it is.
+  Future<void> _probe(String apikey) async {
+    try {
+      await _inner
+          .get(Uri.parse('$_directOrigin/auth/v1/health'), headers: {'apikey': apikey})
+          .timeout(_probeTimeout);
+      _directOkUntil = _now() + _directTrusted.inMilliseconds;
+    } catch (_) {
+      _enterRelayMode();
+    }
+  }
+
+  http.Request _copy(http.Request r, Uri u) => http.Request(r.method, u)
+    ..headers.addAll(r.headers)
+    ..bodyBytes = r.bodyBytes
+    ..followRedirects = r.followRedirects
+    ..persistentConnection = r.persistentConnection;
+
+  Future<http.StreamedResponse> _viaRelay(http.BaseRequest request) async {
+    if (request is http.Request) {
+      final split = await sendSplitByInFilter(request, _inner.send);
+      if (split != null) return split;
+    }
+    return _inner.send(request);
+  }
+
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request is http.Request &&
         request.method == 'POST' &&
         (request.bodyBytes.isEmpty || request.body == 'null') &&
         request.url.path.contains('/rest/v1/rpc/')) {
       request.body = '{}';
     }
-    return _inner.send(request);
+
+    final url = request.url;
+    final isRelayAddress =
+        kReleaseMode && url.host == Uri.base.host && url.path.startsWith('/sb/');
+    // Development builds, other hosts, and streamed uploads (can't be replayed)
+    // keep the old behaviour.
+    if (!isRelayAddress || request is! http.Request) return _viaRelay(request);
+
+    if (_inRelayMode) return _viaRelay(request);
+
+    if (_now() >= _directOkUntil) {
+      final key = request.headers['apikey'];
+      if (key != null && key.isNotEmpty) {
+        _probing ??= _probe(key).whenComplete(() => _probing = null);
+        await _probing;
+        if (_inRelayMode) return _viaRelay(request);
+      }
+    }
+
+    final directUrl = Uri.parse(
+        '$_directOrigin${url.path.substring(3)}${url.hasQuery ? '?${url.query}' : ''}');
+    final isRead = request.method == 'GET' || request.method == 'HEAD';
+    try {
+      final pending = _inner.send(_copy(request, directUrl));
+      return isRead ? await pending.timeout(_getTimeout) : await pending;
+    } on TimeoutException {
+      if (!isRead) rethrow;
+      _enterRelayMode();
+      return _viaRelay(request);
+    } on http.ClientException {
+      // Reads are safe to repeat; a failed write is reported as before.
+      if (!isRead) rethrow;
+      _enterRelayMode();
+      return _viaRelay(request);
+    }
   }
 
   @override
