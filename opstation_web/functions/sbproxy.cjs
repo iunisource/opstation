@@ -11,6 +11,7 @@ const DROP_REQ = new Set([
 ]);
 const DROP_RES = new Set([
   'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'keep-alive',
+  'set-cookie',
 ]);
 
 async function readBody(req) {
