@@ -38,6 +38,15 @@ function fmtDate(d?: string | null): string {
 const title = (s?: string | null) =>
   !s ? "" : s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
+/** Orgs that are switched off (is_active = false) or past their expiry: no emails for them.
+ *  Fails open: if the lookup errors, behaviour is unchanged. */
+async function inactiveOrgIds(): Promise<Set<string>> {
+  const rows = await rest(
+    `orgs?or=(is_active.eq.false,expires_at.lt.${enc(new Date().toISOString())})&select=id`,
+  );
+  return new Set(rows.map((o) => String(o.id)));
+}
+
 Deno.serve(async (req) => {
   if (CRON_SECRET && req.headers.get("x-cron-secret") !== CRON_SECRET) {
     return new Response("forbidden", { status: 403 });
@@ -48,9 +57,11 @@ Deno.serve(async (req) => {
   const toggles = await rest(
     `app_config?key=eq.org.facility_reminder&select=org_id,value`,
   );
+  const blocked = await inactiveOrgIds();
   const orgs = toggles
     .filter((t) => ["true", "1", "on", "yes"].includes(String(t.value).toLowerCase()))
-    .map((t) => t.org_id as string);
+    .map((t) => t.org_id as string)
+    .filter((o) => !blocked.has(o));
 
   if (!orgs.length) {
     return new Response(JSON.stringify({ orgs: 0, sent: 0 }), {

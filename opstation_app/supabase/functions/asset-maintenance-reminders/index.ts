@@ -69,6 +69,11 @@ serve(async (req) => {
         byOrg[o].emails = v.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
     }
 
+    // Switched-off or expired orgs get no reminders.
+    const { data: offOrgs } = await admin.from("orgs").select("id")
+      .or(`is_active.eq.false,expires_at.lt.${new Date().toISOString()}`);
+    for (const o of offOrgs ?? []) delete byOrg[o.id as string];
+
     const gmailUser = Deno.env.get("GMAIL_USER")!;
     const gmailPass = Deno.env.get("GMAIL_APP_PASSWORD")!;
 

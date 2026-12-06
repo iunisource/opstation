@@ -23,6 +23,15 @@ const H = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
+/** Orgs that are switched off (is_active = false) or past their expiry: no emails for them.
+ *  Fails open: if the lookup errors, behaviour is unchanged. */
+async function inactiveOrgIds(): Promise<Set<string>> {
+  const rows = await rest(
+    `orgs?or=(is_active.eq.false,expires_at.lt.${enc(new Date().toISOString())})&select=id`,
+  );
+  return new Set(rows.map((o) => String(o.id)));
+}
+
 async function rest(path: string): Promise<any[]> {
   try {
     const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
@@ -74,7 +83,8 @@ Deno.serve(async (req) => {
   const { date, weekday } = pktNow();
 
   const toggles = await rest(`app_config?key=eq.org.attendance_summary&select=org_id,value`);
-  const orgs = toggles.filter((t) => ENABLED(t.value)).map((t) => t.org_id as string);
+  const blocked = await inactiveOrgIds();
+  const orgs = toggles.filter((t) => ENABLED(t.value)).map((t) => t.org_id as string).filter((o) => !blocked.has(o));
   if (!orgs.length) {
     return new Response(JSON.stringify({ slot, orgs: 0, sent: 0 }), {
       headers: { "content-type": "application/json" },
