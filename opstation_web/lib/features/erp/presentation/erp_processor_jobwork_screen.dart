@@ -96,6 +96,7 @@ class _ErpProcessorJobworkScreenState
   final List<_Line> _outputs = [];
   final List<_Head> _heads = [];
   String _status = 'draft';
+  String? _voidedByName, _postedByName;
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
   String? get _userId => ref.read(currentUserProvider)?.id;
@@ -283,6 +284,17 @@ class _ErpProcessorJobworkScreenState
         heads = await client.from('processor_jobwork_overheads')
             .select('*').eq('jobwork_id', h['id']).order('line_order');
       } catch (_) {}
+      // Who posted / voided it (shown under the title).
+      String? voidedBy, postedBy;
+      try {
+        final ids = <String>{for (final k in ['voided_by', 'posted_by']) if (h[k] != null) '${h[k]}'}.toList();
+        if (ids.isNotEmpty) {
+          final us = await client.from('users').select('id, name').inFilter('id', ids);
+          final nm = {for (final u in us as List) '${u['id']}': '${u['name']}'};
+          voidedBy = nm['${h['voided_by']}'];
+          postedBy = nm['${h['posted_by']}'];
+        }
+      } catch (_) {}
       if (!mounted) return;
       _disposeRows();
       _Line mk(Map<String, dynamic> l) {
@@ -316,6 +328,8 @@ class _ErpProcessorJobworkScreenState
         _date = DateTime.tryParse('${h['jobwork_date']}') ?? DateTime.now();
         _notesCtrl.text = (h['notes'] as String?) ?? '';
         _status = (h['status'] as String?) ?? 'draft';
+        _voidedByName = voidedBy;
+        _postedByName = postedBy;
         _busy = false;
       });
     } catch (e) {
@@ -493,11 +507,17 @@ class _ErpProcessorJobworkScreenState
   }
 
   Future<void> _void(Map<String, dynamic> h) async {
+    final reasonCtl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Void ${h['voucher_number'] ?? 'receipt'}?'),
-        content: const Text('This reverses the stock, cost layers and GL of this job-work receipt.'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('This reverses the stock, cost layers and GL of this job-work receipt.'),
+          const SizedBox(height: 12),
+          TextField(controller: reasonCtl, autofocus: true, maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Reason for voiding *', border: OutlineInputBorder())),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
@@ -506,11 +526,14 @@ class _ErpProcessorJobworkScreenState
         ],
       ),
     );
+    final reason = reasonCtl.text.trim();
+    reasonCtl.dispose();
     if (ok != true || !mounted) return;
+    if (reason.isEmpty) { _snack('A reason is required to void', error: true); return; }
     setState(() => _busy = true);
     try {
       final msg = await Supabase.instance.client
-          .rpc('void_processor_jobwork', params: {'p_id': h['id'], 'p_user': _userId});
+          .rpc('void_processor_jobwork', params: {'p_id': h['id'], 'p_user': _userId, 'p_reason': reason});
       _snack('$msg');
     } catch (e) {
       _snack(friendlyError('Could not void', e), error: true);
@@ -750,6 +773,82 @@ class _ErpProcessorJobworkScreenState
     );
   }
 
+  // ── Audit trail ──────────────────────────────────────────────────────────
+  String _when(dynamic v) {
+    final d = DateTime.tryParse('${v ?? ''}')?.toLocal();
+    return d == null ? '' : DateFormat('d MMM yyyy, HH:mm').format(d);
+  }
+
+  /// "Posted by X on …" / "Voided by Y on … — reason" under the title.
+  Widget _auditLine() {
+    final h = _editing;
+    if (h == null) return const SizedBox.shrink();
+    final lines = <Widget>[];
+    if (h['posted_at'] != null) {
+      lines.add(Text('Posted${_postedByName != null ? ' by $_postedByName' : ''} on ${_when(h['posted_at'])}',
+          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)));
+    }
+    if (_status == 'void') {
+      final reason = '${h['void_reason'] ?? ''}'.trim();
+      lines.add(Text('Voided${_voidedByName != null ? ' by $_voidedByName' : ''} on ${_when(h['voided_at'])}'
+          '${reason.isNotEmpty ? ' — $reason' : ''}',
+          style: const TextStyle(fontSize: 12, color: AppTheme.danger, fontWeight: FontWeight.w600)));
+    }
+    if (lines.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 52, top: 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: lines),
+    );
+  }
+
+  Future<void> _showAudit() async {
+    final id = _editing?['id'];
+    if (id == null) return;
+    final c = Supabase.instance.client;
+    List rows = const [];
+    try {
+      rows = await c.from('voucher_audit_log').select('*, users(name)')
+          .eq('voucher_id', id).eq('voucher_type', 'JW').order('created_at', ascending: false).limit(50);
+    } catch (_) {
+      try {
+        rows = await c.from('voucher_audit_log').select('*')
+            .eq('voucher_id', id).eq('voucher_type', 'JW').order('created_at', ascending: false).limit(50);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Audit Trail'),
+        content: SizedBox(
+          width: 440,
+          child: rows.isEmpty
+              ? const Text('No history recorded for this job-work.')
+              : ListView(shrinkWrap: true, children: [
+                  for (final e in rows)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Text('${e['action'] ?? '-'}'.toUpperCase(),
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          const Spacer(),
+                          Text(_when(e['created_at']),
+                              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                        ]),
+                        Text('by ${(e['users'] is Map ? (e['users'] as Map)['name'] : null) ?? e['performed_by'] ?? '—'}',
+                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                        if ('${e['details'] ?? ''}'.isNotEmpty)
+                          Text('${e['details']}', style: const TextStyle(fontSize: 12)),
+                      ]),
+                    ),
+                ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ),
+    );
+  }
+
   // ── Editor ───────────────────────────────────────────────────────────────
   Widget _editorView() {
     final editable = _isDraft;
@@ -766,6 +865,7 @@ class _ErpProcessorJobworkScreenState
             if (!_isNew) ...[const SizedBox(width: 12), _statusChip(_status)],
           ]),
         ),
+        if (!_isNew) IconButton(icon: const Icon(Icons.history_outlined, size: 20), tooltip: 'Audit Trail', onPressed: _showAudit),
         if (_status == 'posted')
           OutlinedButton.icon(
             onPressed: _busy ? null : () => _void(_editing!),
@@ -786,6 +886,7 @@ class _ErpProcessorJobworkScreenState
           ),
         ],
       ]),
+      if (!_isNew) _auditLine(),
       const SizedBox(height: 16),
       Expanded(
         child: ListView(children: [
