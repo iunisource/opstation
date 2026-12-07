@@ -3,20 +3,23 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-/// The still background of the login page: deep blue with soft light trails, the same look as the video.
-/// It is what shows on phones, slow connections, with reduced motion, while the video loads and if it
-/// cannot play, so the page always looks finished.
+/// The still background of the login page: a night sky with stars and a full moon. It is painted once and
+/// cached (see [LoginTrails]), so it costs almost nothing, and it is what shows on phones, slow connections,
+/// with reduced motion and if the video cannot play, so the page always looks finished.
+/// `density: 0` gives the plain dark backdrop with no stars or moon (the sign-up wizard uses it).
 class LoginScenePainter extends CustomPainter {
   const LoginScenePainter({this.seed = 11, this.density = 34, this.t = 0});
 
-  /// Position in the slow loop, 0 to 1. 0 is the still picture.
+  /// Kept for callers; the sky does not move.
   final double t;
+
+  /// Picks which stars are drawn, so the sky always looks the same.
   final int seed;
+
+  /// 0 = no stars and no moon. Anything else = the night sky.
   final int density;
 
-  static const _blue = Color(0xFF4B84F5);
   static const _lightBlue = Color(0xFF9DBBFA);
-  static const _white = Color(0xFFFFFFFF);
   static const _amber = Color(0xFFFFB020);
 
   @override
@@ -24,60 +27,99 @@ class LoginScenePainter extends CustomPainter {
     final w = size.width, h = size.height;
     if (w <= 0 || h <= 0) return;
     final rect = Offset.zero & size;
+
+    // Night sky: near-black navy at the top, deeper blue toward the road.
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = ui.Gradient.linear(Offset.zero, Offset(w, h), const [Color(0xFF0B1220), Color(0xFF111B33), Color(0xFF16234A)], const [0, 0.55, 1]),
+        ..shader = ui.Gradient.linear(
+          Offset.zero,
+          Offset(0, h),
+          const [Color(0xFF040814), Color(0xFF0A1226), Color(0xFF101C3E), Color(0xFF17285A)],
+          const [0, 0.38, 0.7, 1],
+        ),
     );
-    canvas.drawRect(
-      rect,
-      Paint()..shader = ui.Gradient.radial(Offset(w * 0.74, h * 0.3), math.max(w, h) * 0.55, [const Color(0xFF2F6FED).withOpacity(0.5), const Color(0x002F6FED)]),
-    );
+    // The faint amber glow low on the left, as before.
     canvas.drawRect(
       rect,
       Paint()..shader = ui.Gradient.radial(Offset(w * 0.15, h * 0.95), math.max(w, h) * 0.5, [_amber.withOpacity(0.22), const Color(0x00FFB020)]),
     );
+    if (density <= 0) return;
 
+    // A soft diagonal band of light, like the Milky Way.
+    canvas.save();
+    canvas.translate(w * 0.5, h * 0.2);
+    canvas.rotate(-14 * math.pi / 180);
+    final bandH = h * 0.27;
+    canvas.drawRect(
+      Rect.fromCenter(center: Offset.zero, width: w * 1.5, height: bandH),
+      Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(0, -bandH / 2),
+          Offset(0, bandH / 2),
+          [const Color(0x002F6FED), const Color(0xFF6E96F5).withOpacity(0.16), const Color(0x002F6FED)],
+          const [0, 0.5, 1],
+        ),
+    );
+    canvas.restore();
+
+    // Stars: three sizes, thicker toward the top, none down on the road.
     final r = math.Random(seed);
-    const palette = [_blue, _blue, _blue, _blue, _blue, _blue, _blue, _blue, _blue, _lightBlue, _lightBlue, _lightBlue, _lightBlue, _lightBlue, _white, _white, _white, _amber, _amber, _amber];
-    double between(double a, double b) => a + r.nextDouble() * (b - a);
-    for (var i = 0; i < density; i++) {
-      final ph = 2 * math.pi * (t + i * 0.37);
-      final y0 = between(0.40 * h, 1.12 * h) + math.sin(ph) * 0.025 * h;
-      final rise = between(0.22 * h, 0.62 * h);
-      const x0 = -120.0;
-      final x1 = w + 120.0;
-      final c1x = x0 + between(0.25, 0.4) * w, c1y = y0 + between(-0.08, 0.1) * h;
-      final c2x = x0 + between(0.6, 0.78) * w, c2y = y0 - rise * between(0.7, 1.0);
-      final y1 = y0 - rise;
-      final color = palette[r.nextInt(palette.length)];
-      final width = between(0.8, 3.4);
-      final opacity = between(0.25, 0.8);
-      final path = Path()
-        ..moveTo(x0, y0)
-        ..cubicTo(c1x, c1y, c2x, c2y, x1, y1);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = width
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6)
-          ..shader = ui.Gradient.linear(
-            Offset(x0, y0),
-            Offset(x1, y1),
-            [color.withOpacity(0), color.withOpacity(opacity), color.withOpacity(0)],
-            [0, 0.5 + 0.22 * math.sin(ph + 1.3), 1],
-          ),
-      );
+    final scale = ((w * h) / (1440 * 900)).clamp(0.5, 1.6).toDouble();
+    final skyH = h * 0.84;
+    Offset pos() => Offset(r.nextDouble() * w, skyH * math.pow(r.nextDouble(), 1.25));
+    final dot = Paint();
+    for (var i = 0, n = (230 * scale).round(); i < n; i++) {
+      final o = pos();
+      canvas.drawCircle(o, 0.7, dot..color = Colors.white.withOpacity(0.25 + r.nextDouble() * 0.55));
     }
+    for (var i = 0, n = (70 * scale).round(); i < n; i++) {
+      final o = pos();
+      final a = 0.55 + r.nextDouble() * 0.4;
+      if (r.nextDouble() > 0.7) canvas.drawCircle(o, 3, dot..color = const Color(0xFFC8DAFF).withOpacity(0.12));
+      canvas.drawCircle(o, 1.1, dot..color = const Color(0xFFC8DAFF).withOpacity(a));
+    }
+    for (var i = 0, n = (14 * scale).round(); i < n; i++) {
+      final o = pos();
+      canvas.drawCircle(o, 6, dot..color = _lightBlue.withOpacity(0.10));
+      canvas.drawCircle(o, 3.2, dot..color = _lightBlue.withOpacity(0.22));
+      canvas.drawCircle(o, 1.6, dot..color = _lightBlue.withOpacity(0.95));
+    }
+
+    // The full moon: a glow, a lit disc and a few faint seas.
+    final mr = (w * 0.022).clamp(20.0, 40.0).toDouble();
+    final mc = Offset(w * 0.55, h * 0.14);
+    canvas.drawCircle(
+      mc,
+      mr * 5,
+      Paint()..shader = ui.Gradient.radial(mc, mr * 5, [_lightBlue.withOpacity(0.26), const Color(0x009DBBFA)]),
+    );
+    canvas.drawCircle(
+      mc,
+      mr,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          mc,
+          mr,
+          const [Color(0xFFF4F7FF), Color(0xFFC9D5F2), Color(0xFF9DB0DB)],
+          const [0, 0.62, 1],
+          TileMode.clamp,
+          null,
+          mc.translate(-mr * 0.3, -mr * 0.3),
+        ),
+    );
+    final sea = Paint()..color = const Color(0xFF7F92BF).withOpacity(0.22);
+    canvas.drawCircle(mc.translate(-mr * 0.25, -mr * 0.15), mr * 0.26, sea);
+    canvas.drawCircle(mc.translate(mr * 0.30, mr * 0.20), mr * 0.20, sea);
+    canvas.drawCircle(mc.translate(-mr * 0.05, mr * 0.45), mr * 0.14, sea);
+    canvas.drawCircle(mc.translate(mr * 0.38, -mr * 0.38), mr * 0.12, sea);
   }
 
   @override
   bool shouldRepaint(covariant LoginScenePainter old) => old.seed != seed || old.density != density || old.t != t;
 }
 
-/// The login background: the trails, standing still. It is painted once and cached by the RepaintBoundary,
+/// The login background: the night sky, standing still. It is painted once and cached by the RepaintBoundary,
 /// so it costs almost nothing on slow PCs. The truck and the road are what move.
 class LoginTrails extends StatelessWidget {
   const LoginTrails({super.key});
