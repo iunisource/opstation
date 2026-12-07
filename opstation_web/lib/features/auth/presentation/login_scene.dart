@@ -77,41 +77,15 @@ class LoginScenePainter extends CustomPainter {
   bool shouldRepaint(covariant LoginScenePainter old) => old.seed != seed || old.density != density || old.t != t;
 }
 
-/// The login background: the same trails, drifting slowly. One loop is 40 seconds.
-/// It stands still when the device asks for less motion.
-class LoginTrails extends StatefulWidget {
+/// The login background: the trails, standing still. It is painted once and cached by the RepaintBoundary,
+/// so it costs almost nothing on slow PCs. The truck and the road are what move.
+class LoginTrails extends StatelessWidget {
   const LoginTrails({super.key});
 
   @override
-  State<LoginTrails> createState() => _LoginTrailsState();
-}
-
-class _LoginTrailsState extends State<LoginTrails> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 40));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.of(context).disableAnimations) {
-      _c.stop();
-    } else if (!_c.isAnimating) {
-      _c.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, __) => CustomPaint(painter: LoginScenePainter(t: _c.value)),
-      ),
+    return const RepaintBoundary(
+      child: CustomPaint(painter: LoginScenePainter(), size: Size.infinite),
     );
   }
 }
