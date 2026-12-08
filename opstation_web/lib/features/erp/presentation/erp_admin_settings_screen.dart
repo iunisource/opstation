@@ -652,6 +652,18 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.bom_supervisor_users', 'BOM supervisors'),
   ),
   _AdminToggle(
+    'org.claim_supervise_flow',
+    'Supervision for Claim Processing Vouchers',
+    'When ON, every finalized Claim Processing Voucher needs a supervisor\'s check: '
+        'a "Supervise" action appears on the voucher, a Pending filter on the claims '
+        'list, and a pendency counter on Manufacturing → Claim Processing Voucher — '
+        'shown only to the people who can supervise. Supervision is NON-BLOCKING — it '
+        'only records that the claim was checked. Existing claims were auto-supervised, '
+        'so only claims finalized from now on appear. Admins and master admins can '
+        'always supervise; use the user picker below to also allow specific users.',
+    users: _UsersField('org.claim_supervisor_users', 'Extra users allowed to supervise Claim Processing Vouchers'),
+  ),
+  _AdminToggle(
     'org.do_supervise_flow',
     'Supervision for Delivery Orders',
     'When ON, a "Supervise" action appears on each Delivery Order as an extra '
@@ -1117,6 +1129,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.production_updates_cost_price',
     'feature.qc_station',
     'org.bom_supervise_flow',
+    'org.claim_supervise_flow',
   ]),
   _ToggleGroup('Inventory & Products', Icons.inventory_2_outlined, [
     'org.transfer_alert_skip_admin',

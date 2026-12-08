@@ -110,6 +110,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
     'org.ask_labels_after_production', 'org.production_updates_cost_price',
   ], ['serious.block_negative_stock']),
   '/manufacturing/product-assembly': _ScreenSettings('Product Assembly (BOM)', ['org.bom_supervise_flow']),
+  '/manufacturing/claim-processing-voucher': _ScreenSettings('Claim Processing Voucher', ['org.claim_supervise_flow']),
   '/manufacturing/quick-costing': _ScreenSettings('Quick Costing', ['org.quick_costing_cost_access']),
   '/manufacturing/qc-station': _ScreenSettings('QC Station', ['feature.qc_station']),
 

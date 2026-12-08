@@ -407,6 +407,7 @@ final poPendingApprovalCountProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   final client = Supabase.instance.client;
   try {
     final cfg = await client
@@ -416,7 +417,7 @@ final poPendingApprovalCountProvider = FutureProvider<int>((ref) async {
         .eq('key', 'org.po_approval_required')
         .maybeSingle();
     if ((cfg?['value'] as String?) != 'true') return 0;
-    final res = await client
+    var q = client
         .from('purchase_orders')
         .select('id')
         .eq('org_id', user.orgId!)
@@ -424,6 +425,8 @@ final poPendingApprovalCountProvider = FutureProvider<int>((ref) async {
         .filter('voided_at', 'is', null)
         .neq('status', 'received')
         .eq('is_locked', true);
+    if (branchId != null) q = q.eq('branch_id', branchId); // same branch as the PO list
+    final res = await q;
     return (res as List).length;
   } catch (_) {
     return 0;
@@ -458,7 +461,7 @@ Future<String?> poRejectAlertScope(String orgId, String uid) async {
 
 /// Rejected, not-yet-acknowledged POs this user should be alerted about.
 Future<List<Map<String, dynamic>>> poRejectAlertRows(String orgId, String uid,
-    {String select = 'id'}) async {
+    {String select = 'id', String? branchId}) async {
   final scope = await poRejectAlertScope(orgId, uid);
   if (scope == null) return const [];
   var q = Supabase.instance.client
@@ -469,6 +472,7 @@ Future<List<Map<String, dynamic>>> poRejectAlertRows(String orgId, String uid,
       .filter('reject_ack_at', 'is', null)
       .filter('voided_at', 'is', null);
   if (scope == 'mine') q = q.eq('created_by', uid);
+  if (branchId != null) q = q.eq('branch_id', branchId);
   final res = await q.order('rejected_at', ascending: false);
   return List<Map<String, dynamic>>.from(res as List);
 }
@@ -479,8 +483,9 @@ final poRejectedUnackedCountProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   try {
-    return (await poRejectAlertRows(user.orgId!, user.id)).length;
+    return (await poRejectAlertRows(user.orgId!, user.id, branchId: branchId)).length;
   } catch (_) {
     return 0;
   }
@@ -494,13 +499,16 @@ final poCloseRequestCountProvider = FutureProvider<int>((ref) async {
   if (user == null || user.orgId == null) return 0;
   final r = user.role;
   if (r != WebUserRole.admin && r != WebUserRole.masterAdmin && r != WebUserRole.superAdmin) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   try {
-    final res = await Supabase.instance.client
+    var q = Supabase.instance.client
         .from('purchase_orders')
         .select('id')
         .eq('org_id', user.orgId!)
         .eq('close_req_status', 'pending')
         .filter('voided_at', 'is', null);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).length;
   } catch (_) {
     return 0;
@@ -639,23 +647,26 @@ final jvPendingCountProvider = FutureProvider<int>((ref) async {
 /// org.doc_review_flow toggle. One provider per invoice type so each menu item
 /// gets its own badge; the parent menu sums them. Invalidated by the invoice
 /// screens on send/approve/reject.
-FutureProvider<int> _reviewPendingProvider(String table, String configKey) => FutureProvider<int>((ref) async {
+FutureProvider<int> _reviewPendingProvider(String table, String configKey, {bool byBranch = false}) => FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final String? branchId = byBranch ? (ref.watch(selectedBranchProvider)?['id'] as String?) : null;
   final client = Supabase.instance.client;
   try {
     final cfg = await client.from('app_config').select('value')
         .eq('org_id', user.orgId!).eq('key', configKey).maybeSingle();
     if ((cfg?['value'] as String?) != 'true') return 0;
-    final res = await client.from(table).select('id')
+    var q = client.from(table).select('id')
         .eq('org_id', user.orgId!).eq('review_status', 'pending');
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).length;
   } catch (_) { return 0; }
 });
-final piReviewPendingProvider  = _reviewPendingProvider('purchase_invoices', 'org.doc_review_flow_pi');
+final piReviewPendingProvider  = _reviewPendingProvider('purchase_invoices', 'org.doc_review_flow_pi', byBranch: true);
 final priReviewPendingProvider = _reviewPendingProvider('purchase_return_invoices', 'org.doc_review_flow_pri');
-final siReviewPendingProvider  = _reviewPendingProvider('sales_invoices', 'org.doc_review_flow_si');
+final siReviewPendingProvider  = _reviewPendingProvider('sales_invoices', 'org.doc_review_flow_si', byBranch: true);
 
 // Count of confirmed GRNs that are RECEIVED but not yet invoiced — i.e. awaiting
 // a Purchase Invoice. Drives a pendency badge on Purchase Invoices (and the
@@ -692,6 +703,7 @@ final grnSupervisePendingProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   final client = Supabase.instance.client;
   try {
     final cfg = await client.from('app_config').select('value')
@@ -699,11 +711,13 @@ final grnSupervisePendingProvider = FutureProvider<int>((ref) async {
     if ((cfg?['value'] as String?) != 'true') return 0;
     final isAdmin = user.role == WebUserRole.admin || user.role == WebUserRole.masterAdmin;
     if (!isAdmin) return 0;
-    final res = await client.from('purchase_grns').select('id')
+    var q = client.from('purchase_grns').select('id')
         .eq('org_id', user.orgId!)
         .filter('supervised_at', 'is', null)
         .not('is_voided', 'is', true)
         .neq('status', 'draft');
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).length;
   } catch (_) { return 0; }
 });
@@ -802,6 +816,7 @@ final siSupervisePendingProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   final client = Supabase.instance.client;
   try {
     final cfgRows = await client.from('app_config').select('key,value')
@@ -813,10 +828,12 @@ final siSupervisePendingProvider = FutureProvider<int>((ref) async {
     final extraIds = (cfgM['org.si_supervisor_users'] ?? '')
         .split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
     if (!isAdmin && !extraIds.contains(user.id)) return 0;
-    final res = await client.from('sales_invoices').select('id')
+    var q = client.from('sales_invoices').select('id')
         .eq('org_id', user.orgId!)
         .filter('supervised_at', 'is', null)
         .neq('is_voided', true);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).length;
   } catch (_) { return 0; }
 });
@@ -827,6 +844,7 @@ final doSupervisePendingProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   final client = Supabase.instance.client;
   try {
     final cfgRows = await client.from('app_config').select('key,value')
@@ -838,10 +856,39 @@ final doSupervisePendingProvider = FutureProvider<int>((ref) async {
     final extraIds = (cfgM['org.do_supervisor_users'] ?? '')
         .split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
     if (!isAdmin && !extraIds.contains(user.id)) return 0;
-    final res = await client.from('delivery_orders').select('id,is_voided')
+    var q = client.from('delivery_orders').select('id,is_voided')
         .eq('org_id', user.orgId!)
         .filter('supervised_at', 'is', null);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).where((r) => r['is_voided'] != true).length;
+  } catch (_) { return 0; }
+});
+
+// Count of finalized Claim Processing Vouchers still awaiting supervision (non-blocking
+// review layer), gated by org.claim_supervise_flow. Admins and the users picked in Admin
+// Settings (org.claim_supervisor_users) see it. The claims list shows every claim in the
+// org, so this counts the whole org too (the number always matches the list).
+final claimSupervisePendingProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null) return 0;
+  final client = Supabase.instance.client;
+  try {
+    final cfgRows = await client.from('app_config').select('key,value')
+        .eq('org_id', user.orgId!)
+        .inFilter('key', ['org.claim_supervise_flow', 'org.claim_supervisor_users']);
+    final cfgM = {for (final r in cfgRows as List) r['key'] as String: (r['value'] as String? ?? '')};
+    if (cfgM['org.claim_supervise_flow'] != 'true') return 0;
+    final isAdmin = user.role == WebUserRole.admin || user.role == WebUserRole.masterAdmin;
+    final extraIds = (cfgM['org.claim_supervisor_users'] ?? '')
+        .split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    if (!isAdmin && !extraIds.contains(user.id)) return 0;
+    final res = await client.from('claim_vouchers').select('id')
+        .eq('org_id', user.orgId!)
+        .eq('status', 'posted')
+        .filter('supervised_at', 'is', null);
+    return (res as List).length;
   } catch (_) { return 0; }
 });
 
@@ -851,6 +898,7 @@ final piSupervisePendingProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   final client = Supabase.instance.client;
   try {
     final cfg = await client.from('app_config').select('value')
@@ -858,10 +906,12 @@ final piSupervisePendingProvider = FutureProvider<int>((ref) async {
     if ((cfg?['value'] as String?) != 'true') return 0;
     final isAdmin = user.role == WebUserRole.admin || user.role == WebUserRole.masterAdmin;
     if (!isAdmin) return 0;
-    final res = await client.from('purchase_invoices').select('id')
+    var q = client.from('purchase_invoices').select('id')
         .eq('org_id', user.orgId!)
         .not('is_voided', 'is', true)
         .filter('supervised_at', 'is', null);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).length;
   } catch (_) { return 0; }
 });
@@ -872,6 +922,7 @@ final sriSupervisePendingProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
   if (user == null || user.orgId == null) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
   final client = Supabase.instance.client;
   try {
     final cfg = await client.from('app_config').select('value')
@@ -879,10 +930,12 @@ final sriSupervisePendingProvider = FutureProvider<int>((ref) async {
     if ((cfg?['value'] as String?) != 'true') return 0;
     final isAdmin = user.role == WebUserRole.admin || user.role == WebUserRole.masterAdmin;
     if (!isAdmin) return 0;
-    final res = await client.from('sales_return_invoices').select('id')
+    var q = client.from('sales_return_invoices').select('id')
         .eq('org_id', user.orgId!)
         .filter('supervised_at', 'is', null)
         .neq('is_voided', true);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    final res = await q;
     return (res as List).length;
   } catch (_) { return 0; }
 });
@@ -1471,6 +1524,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final piSupervisePending = gate('/erp/purchase-invoices', ref.watch(piSupervisePendingProvider).valueOrNull ?? 0);
   final jobAckPending = gate('/manufacturing/job-card', ref.watch(jobAckPendingCountProvider).valueOrNull ?? 0);
   final bomSupervisePending = gate('/manufacturing/product-assembly', ref.watch(bomSupervisePendingProvider).valueOrNull ?? 0);
+  final claimSupervisePending = gate('/manufacturing/claim-processing-voucher', ref.watch(claimSupervisePendingProvider).valueOrNull ?? 0);
   final transferPending = gate('/erp/stock-transfers', ref.watch(transferPendingCountProvider).valueOrNull ?? 0);
   final processorOverduePending = gate('/erp/processor-tracker', ref.watch(processorOverdueCountProvider).valueOrNull ?? 0);
   final integrityCount = gate('/erp/inventory-integrity', ref.watch(inventoryIntegrityCountProvider).valueOrNull ?? 0);
@@ -1644,7 +1698,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/manufacturing/production-voucher')) _menuItem(context, 'Production Voucher', Icons.precision_manufacturing_outlined, '/manufacturing/production-voucher', location),
       if (show('/manufacturing/damage-stock-voucher')) _menuItem(context, 'Damage Stock Voucher', Icons.report_gmailerrorred_outlined, '/manufacturing/damage-stock-voucher', location),
       if (show('/manufacturing/production-inverse-voucher')) _menuItem(context, 'Production Inverse Voucher', Icons.undo_outlined, '/manufacturing/production-inverse-voucher', location),
-      if (show('/manufacturing/claim-processing-voucher')) _menuItem(context, 'Claim Processing Voucher', Icons.assignment_return_outlined, '/manufacturing/claim-processing-voucher', location),
+      if (show('/manufacturing/claim-processing-voucher')) _menuItem(context, 'Claim Processing Voucher', Icons.assignment_return_outlined, '/manufacturing/claim-processing-voucher', location, badge: claimSupervisePending),
     ];
     final mfgReportItems = <Widget>[
       if (show('/manufacturing/production-report')) _menuItem(context, 'Production Report', Icons.factory_outlined, '/manufacturing/production-report', location),
@@ -1767,7 +1821,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
           ['/manufacturing/production-floor', '/manufacturing/production-plan', '/manufacturing/product-assembly', '/manufacturing/quick-costing', '/manufacturing/production-voucher', '/manufacturing/job-card', '/manufacturing/qc-checkpoints', '/manufacturing/qc-station', '/manufacturing/job-kiosk', '/manufacturing/duty-roster', '/manufacturing/label-printing',
            '/manufacturing/production-inverse-voucher', '/manufacturing/damage-stock-voucher',
            '/manufacturing/claim-processing-voucher', '/manufacturing/production-report', '/manufacturing/production-waste-report', '/manufacturing/overheads-summary', '/erp/fg-without-bom'],
-          _trimDividers(manufacturingItems), badge: jobAckPending + bomSupervisePending),
+          _trimDividers(manufacturingItems), badge: jobAckPending + bomSupervisePending + claimSupervisePending),
       if (_hasItems(financialItems))
         _navMenu(context, 'Financials', Icons.account_balance_outlined, location,
           ['/erp/chart-of-accounts', '/erp/payment-vouchers', '/erp/receipt-vouchers', '/erp/pdc-voucher', '/financials/payment-advice', '/financials/investors', '/financials/duplicate-references', '/financials/cash-book'],

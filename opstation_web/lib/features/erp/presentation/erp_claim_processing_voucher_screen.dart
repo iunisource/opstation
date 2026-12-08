@@ -53,6 +53,14 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
   bool _saving = false;
   bool _posting = false;
 
+  // ----- supervision (org.claim_supervise_flow): a NON-BLOCKING review mark on finalized claims.
+  // Admins/master admins can always supervise; org.claim_supervisor_users (picked in Admin
+  // Settings) adds specific users.
+  bool _superviseFlow = false;
+  bool _canSupervise = false;
+  bool _superviseBusy = false;
+  String _supFilter = 'all'; // all | pending
+
   // ----- insights -----
   String _view = 'entries';                          // entries | insights
   bool _insLoading = false;
@@ -70,7 +78,7 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadProducts(); _loadCustomers(); _loadReasons(); _loadVouchers();
+      _loadProducts(); _loadCustomers(); _loadReasons(); _loadVouchers(); _loadSupervision();
     });
   }
 
@@ -152,6 +160,58 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
       }
     } catch (_) {}
   }
+
+  Future<void> _loadSupervision() async {
+    final orgId = _orgId; if (orgId == null) return;
+    try {
+      final cfg = await Supabase.instance.client.from('app_config').select('key,value').eq('org_id', orgId)
+          .inFilter('key', ['org.claim_supervise_flow', 'org.claim_supervisor_users']);
+      final m = {for (final r in cfg as List) r['key'] as String: (r['value'] as String? ?? '')};
+      final role = ref.read(currentUserProvider)?.role;
+      final uid = ref.read(currentUserProvider)?.id;
+      final extraIds = (m['org.claim_supervisor_users'] ?? '')
+          .split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+      final can = role == WebUserRole.masterAdmin || role == WebUserRole.admin ||
+          (uid != null && extraIds.contains(uid));
+      if (mounted) setState(() { _superviseFlow = m['org.claim_supervise_flow'] == 'true'; _canSupervise = can; });
+    } catch (_) {}
+  }
+
+  Future<void> _superviseClaim() async {
+    final id = _current?['id'] as String?;
+    if (id == null) return;
+    if (!_canSupervise) { _snack('You are not allowed to supervise'); return; }
+    if (_superviseBusy) return;
+    setState(() => _superviseBusy = true);
+    final userId = ref.read(currentUserProvider)?.id;
+    final userName = ref.read(currentUserProvider)?.name;
+    final now = DateTime.now().toUtc().toIso8601String();
+    try {
+      await Supabase.instance.client.from('claim_vouchers').update({
+        'supervised_by': userId, 'supervised_at': now, 'supervised_by_name': userName, 'updated_at': now,
+      }).eq('id', id);
+      try {
+        await Supabase.instance.client.from('voucher_audit_log').insert({
+          'org_id': _orgId, 'voucher_type': 'CLM', 'voucher_id': id, 'action': 'supervised',
+          'details': 'Supervised by ${userName ?? userId ?? 'admin'}', 'performed_by': userId,
+        });
+      } catch (_) { /* audit is best-effort */ }
+      if (mounted) {
+        setState(() {
+          _current?['supervised_at'] = now; _current?['supervised_by'] = userId; _current?['supervised_by_name'] = userName;
+          final idx = _vouchers.indexWhere((r) => r['id'] == id);
+          if (idx >= 0) { _vouchers[idx]['supervised_at'] = now; _vouchers[idx]['supervised_by_name'] = userName; }
+        });
+      }
+      ref.invalidate(claimSupervisePendingProvider);
+      _snack('Marked as supervised');
+    } catch (e) { _snack(friendlyError('That did not save', e)); }
+    if (mounted) setState(() => _superviseBusy = false);
+  }
+
+  /// A finalized claim that still needs a supervisor (only while the flow is on).
+  bool _needsSupervision(Map<String, dynamic>? v) =>
+      _superviseFlow && v != null && v['status'] == 'posted' && v['supervised_at'] == null;
 
   Future<void> _loadVouchers() async {
     final orgId = _orgId; if (orgId == null) return;
@@ -473,7 +533,8 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
   @override
   Widget build(BuildContext context) {
     final filtered = _vouchers.where((v) =>
-      matchesQuery('${v['voucher_number'] ?? ''} ${_custLabel[v['customer_id']] ?? ''}', _listSearch)).toList();
+      matchesQuery('${v['voucher_number'] ?? ''} ${_custLabel[v['customer_id']] ?? ''}', _listSearch) &&
+      (_supFilter != 'pending' || _needsSupervision(v))).toList();
 
     return Container(color: AppTheme.background, child: Column(children: [
       _modeBar(),
@@ -523,6 +584,13 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
               const SizedBox(height: 8),
               TextField(decoration: const InputDecoration(hintText: 'Search...', prefixIcon: Icon(Icons.search, size: 15), isDense: true, border: OutlineInputBorder()),
                 onChanged: (v) => setState(() => _listSearch = v)),
+              if (_superviseFlow) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+                ChoiceChip(label: const Text('All', style: TextStyle(fontSize: 11)), selected: _supFilter == 'all', visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _supFilter = 'all')),
+                const SizedBox(width: 6),
+                ChoiceChip(label: Text('Pending supervision (${_vouchers.where(_needsSupervision).length})', style: const TextStyle(fontSize: 11)), selected: _supFilter == 'pending', visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _supFilter = 'pending')),
+              ])),
             ])),
           Expanded(child: _loadingList ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
             : filtered.isEmpty ? const Center(child: BranchEmptyHint('No claims yet', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)))
@@ -538,6 +606,12 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
                       Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                         decoration: BoxDecoration(color: (posted ? Colors.green : Colors.orange).withOpacity(0.13), borderRadius: BorderRadius.circular(3)),
                         child: Text(posted ? 'Finalized' : 'Draft', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: posted ? Colors.green.shade700 : Colors.orange.shade800))),
+                      if (_needsSupervision(v)) ...[
+                        const SizedBox(width: 4),
+                        Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(color: Colors.blue.withOpacity(0.12), borderRadius: BorderRadius.circular(3)),
+                          child: Text('To supervise', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.blue.shade700))),
+                      ],
                     ]),
                     const SizedBox(height: 2),
                     Text(_custLabel[v['customer_id']] ?? 'No customer', style: TextStyle(fontSize: 11, color: sel ? AppTheme.primary : AppTheme.textSecondary), overflow: TextOverflow.ellipsis),
@@ -559,6 +633,24 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
             if (_status == 'posted') Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(color: Colors.green.withOpacity(0.13), borderRadius: BorderRadius.circular(4)),
               child: Text('Finalized', style: TextStyle(fontSize: 11, color: Colors.green.shade700, fontWeight: FontWeight.w700))),
+            if (_superviseFlow && _status == 'posted' && _current != null) ...[
+              if (_current!['supervised_at'] != null)
+                Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: Colors.blue.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
+                  child: Text('Supervised${(_current!['supervised_by_name'] as String?)?.isNotEmpty == true ? ' by ${_current!['supervised_by_name']}' : ''}',
+                    style: TextStyle(fontSize: 11, color: Colors.blue.shade700, fontWeight: FontWeight.w700)))
+              else if (_canSupervise)
+                ElevatedButton.icon(
+                  icon: _superviseBusy ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.verified_outlined, size: 16),
+                  label: const Text('Supervise'),
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.blue.shade700, foregroundColor: Colors.white),
+                  onPressed: _superviseBusy ? null : _superviseClaim)
+              else
+                Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: Colors.orange.withOpacity(0.13), borderRadius: BorderRadius.circular(4)),
+                  child: Text('Awaiting supervision', style: TextStyle(fontSize: 11, color: Colors.orange.shade800, fontWeight: FontWeight.w700))),
+              const SizedBox(width: 8),
+            ],
             if (_current != null) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20), onPressed: _delete, tooltip: 'Delete claim'),
             const SizedBox(width: 8),
             if (_isDraft) OutlinedButton.icon(
