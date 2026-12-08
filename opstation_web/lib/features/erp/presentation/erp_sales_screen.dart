@@ -2515,6 +2515,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     if ((sos as List).isEmpty) { _showSnack('No confirmed Sales Orders available'); return; }
     String? soId;
     String soSearch = '';
+    bool creating = false; // blocks double-click / second tap on Create
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -2577,14 +2578,37 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             actions: [
               TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(), child: const Text('Cancel')),
               ElevatedButton(
-                onPressed: soId == null ? null : () async {
+                onPressed: (soId == null || creating) ? null : () async {
+                  if (creating) return;
+                  creating = true;
+                  setS(() {});
                   final year = DateTime.now().year;
                   try {
                     final so = sos.firstWhere((s) => s['id'] == soId);
+                    // Warn if this SO already has an open (saved, not voided) DO.
+                    try {
+                      final open = await Supabase.instance.client.from('delivery_orders')
+                          .select('voucher_number').eq('so_id', soId!).eq('status', 'saved')
+                          .not('is_voided', 'is', true);
+                      if ((open as List).isNotEmpty && ctx.mounted) {
+                        final go = await showDialog<bool>(
+                          context: ctx,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Open DO already exists'),
+                            content: Text('${so['voucher_number']} already has an open Delivery Order (${open.map((r) => r['voucher_number']).join(', ')}). Create another?'),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.of(dCtx, rootNavigator: true).pop(false), child: const Text('Cancel')),
+                              ElevatedButton(onPressed: () => Navigator.of(dCtx, rootNavigator: true).pop(true), child: const Text('Create anyway')),
+                            ],
+                          ),
+                        );
+                        if (go != true) { creating = false; if (ctx.mounted) setS(() {}); return; }
+                      }
+                    } catch (_) {}
                     final custName = (so['customers']?['shop_name'] as String?) ?? 'this customer';
                     final ok = await _passesCreditAndAgingCheck(
                         ctx, orgId, so['customer_id'] as String?, custName);
-                    if (!ok) return; // user cancelled at the credit/aging alert
+                    if (!ok) { creating = false; if (ctx.mounted) setS(() {}); return; } // user cancelled at the credit/aging alert
                     if (!ctx.mounted) return;
                     final voucherNum = await Supabase.instance.client.rpc('next_voucher_number',
                         params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year});
@@ -2602,10 +2626,11 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                     await _loadList();
                   _loadDetail(id);
                 } catch (e) {
-                  if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(friendlyError('That did not save', e))));
+                  creating = false;
+                  if (ctx.mounted) { setS(() {}); ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(friendlyError('That did not save', e)))); }
                 }
               },
-              child: const Text('Create'),
+              child: Text(creating ? 'Creating…' : 'Create'),
             ),
           ],
         );
