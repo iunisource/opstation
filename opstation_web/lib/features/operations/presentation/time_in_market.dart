@@ -24,13 +24,26 @@ class TimSettings {
   final int lateAfter;  // first stop after this = late start
   final int earlyBefore; // finished before this = early close
   final int gapMin;     // a gap longer than this is flagged
-  const TimSettings(this.dayStart, this.dayEnd, this.lateAfter, this.earlyBefore, this.gapMin);
-  static const defaults = TimSettings(9 * 60 + 30, 17 * 60 + 30, 10 * 60, 17 * 60, 45);
+  final int sameShopMin; // the same shop marked again within this many minutes counts as ONE stop (0 = off)
+  const TimSettings(this.dayStart, this.dayEnd, this.lateAfter, this.earlyBefore, this.gapMin, [this.sameShopMin = 10]);
+  static const defaults = TimSettings(9 * 60 + 30, 17 * 60 + 30, 10 * 60, 17 * 60, 45, 10);
 
   static const keys = {
     'start': 'org.tim_day_start', 'end': 'org.tim_day_end', 'late': 'org.tim_late_after',
-    'early': 'org.tim_early_before', 'gap': 'org.tim_gap_min',
+    'early': 'org.tim_early_before', 'gap': 'org.tim_gap_min', 'same': 'org.tim_same_shop_min',
   };
+
+  /// Just the same-shop window (the day loader needs it without the rest).
+  static Future<int> loadSameShop(String orgId) async {
+    try {
+      final r = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', orgId).eq('key', keys['same']!).limit(1);
+      final v = (r as List).isEmpty ? null : int.tryParse('${r.first['value']}'.trim());
+      return (v == null || v < 0) ? defaults.sameShopMin : v;
+    } catch (_) {
+      return defaults.sameShopMin;
+    }
+  }
 
   static int? _hm(String? s) {
     final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch((s ?? '').trim());
@@ -64,6 +77,7 @@ class TimSettings {
         _hm(m[keys['late']]) ?? d.lateAfter,
         _hm(m[keys['early']]) ?? d.earlyBefore,
         int.tryParse(m[keys['gap']] ?? '') ?? d.gapMin,
+        (() { final v = int.tryParse(m[keys['same']] ?? ''); return (v == null || v < 0) ? d.sameShopMin : v; })(),
       );
     } catch (_) {
       return defaults;
@@ -74,7 +88,7 @@ class TimSettings {
     final c = Supabase.instance.client;
     final vals = {
       keys['start']!: hm(dayStart), keys['end']!: hm(dayEnd), keys['late']!: hm(lateAfter),
-      keys['early']!: hm(earlyBefore), keys['gap']!: '$gapMin',
+      keys['early']!: hm(earlyBefore), keys['gap']!: '$gapMin', keys['same']!: '$sameShopMin',
     };
     for (final e in vals.entries) {
       // The setting row may have been saved with a branch — update whatever
@@ -99,7 +113,8 @@ class TimEvent {
   final double? distance; // metres from the shop when marked (outside geofence)
   final bool adhoc; // entered with "Ad-hoc collection"
   final double? accuracy; // GPS accuracy in metres
-  const TimEvent(this.at, this.place, this.kind, this.amount, [this.distance, this.adhoc = false, this.accuracy]);
+  final String? customerId; // lets repeat marks of the same shop be counted as one stop
+  const TimEvent(this.at, this.place, this.kind, this.amount, [this.distance, this.adhoc = false, this.accuracy, this.customerId]);
 
   /// "Outside geofence · 85 m away · Ad-hoc receipt · rough GPS (±90 m)"
   String get kindText {
@@ -143,16 +158,50 @@ class TimDay {
   /// Road distance of the day in km, same as the Trip Summary (abandoned trips
   /// left out). null until [timLoadDistances] has run, or for drivers.
   double? km;
+  /// The same shop marked again within this many minutes of its first mark is ONE stop
+  /// (0 = off). Every record still shows in the day's list and its money is still summed.
+  final int sameShopMin;
   TimDay(this.userId, this.name, this.role, this.date, this.routes, this.start, this.end, this.open,
       this.events, this.totalStops,
-      {this.startAt, this.endAt, this.trips = const [], this.visitsByTrip = const {}});
+      {this.startAt, this.endAt, this.trips = const [], this.visitsByTrip = const {}, this.sameShopMin = 0});
 
+  /// Every record, in time order (the day's list, the timeline dots, the money).
   late final List<TimEvent> sorted = [...events]..sort((a, b) => a.at.compareTo(b.at));
-  DateTime? get first => sorted.isEmpty ? null : sorted.first.at;
-  DateTime? get last => sorted.isEmpty ? null : sorted.last.at;
+
+  // Stops = records, except a repeat mark of the same shop within [sameShopMin] of its
+  // first mark. A later mark outside the window is a new stop (a new visit).
+  late final (List<TimEvent>, int) _grouped = () {
+    if (sameShopMin <= 0) return (sorted, 0);
+    final stops = <TimEvent>[];
+    final firstOf = <String, TimEvent>{};
+    final marks = <String, int>{};
+    var repeatShops = 0;
+    for (final e in sorted) {
+      final c = e.customerId;
+      if (c == null || c.isEmpty) { stops.add(e); continue; }
+      final f = firstOf[c];
+      if (f != null && e.at.difference(f.at) <= Duration(minutes: sameShopMin)) {
+        marks[c] = (marks[c] ?? 1) + 1;
+        if (marks[c] == 2) repeatShops++;
+      } else {
+        stops.add(e);
+        firstOf[c] = e;
+        marks[c] = 1;
+      }
+    }
+    return (stops, repeatShops);
+  }();
+  List<TimEvent> get stopList => _grouped.$1;
+  /// Shops marked more than once within the window (each counted as one stop).
+  int get repeatShops => _grouped.$2;
+  /// Extra marks that were folded into an earlier stop.
+  int get repeatMarks => sorted.length - stopList.length;
+
+  DateTime? get first => stopList.isEmpty ? null : stopList.first.at;
+  DateTime? get last => stopList.isEmpty ? null : stopList.last.at;
   Duration get inMarket => (first == null || last == null) ? Duration.zero : last!.difference(first!);
   Duration? get routeOpen => (start == null) ? null : ((end ?? (open ? null : last)) ?? DateTime.now()).difference(start!);
-  int get visits => sorted.length;
+  int get visits => stopList.length;
   double get perHour {
     final h = inMarket.inMinutes / 60.0;
     return h <= 0.25 ? visits.toDouble() : visits / h;
@@ -164,9 +213,10 @@ class TimDay {
     if (start != null && first != null && first!.difference(start!).inMinutes > s.gapMin) {
       out.add(TimGap(start!, first!, true));
     }
-    for (var i = 1; i < sorted.length; i++) {
-      if (sorted[i].at.difference(sorted[i - 1].at).inMinutes > s.gapMin) {
-        out.add(TimGap(sorted[i - 1].at, sorted[i].at, false));
+    final st = stopList;
+    for (var i = 1; i < st.length; i++) {
+      if (st[i].at.difference(st[i - 1].at).inMinutes > s.gapMin) {
+        out.add(TimGap(st[i - 1].at, st[i].at, false));
       }
     }
     return out;
@@ -177,8 +227,9 @@ class TimDay {
 
   Duration? longestGap(TimSettings s) {
     Duration? best;
-    for (var i = 1; i < sorted.length; i++) {
-      final d = sorted[i].at.difference(sorted[i - 1].at);
+    final st = stopList;
+    for (var i = 1; i < st.length; i++) {
+      final d = st[i].at.difference(st[i - 1].at);
       if (best == null || d > best) best = d;
     }
     return best;
@@ -198,9 +249,9 @@ class TimDay {
   /// Gaps between consecutive stops that are NOT long gaps — the usual time
   /// one stop takes (time at the shop + getting to the next one).
   List<Duration> stopIntervals(TimSettings s) => [
-        for (var i = 1; i < sorted.length; i++)
-          if (sorted[i].at.difference(sorted[i - 1].at).inMinutes <= s.gapMin)
-            sorted[i].at.difference(sorted[i - 1].at),
+        for (var i = 1; i < stopList.length; i++)
+          if (stopList[i].at.difference(stopList[i - 1].at).inMinutes <= s.gapMin)
+            stopList[i].at.difference(stopList[i - 1].at),
       ];
 
   Duration? avgPerStop(TimSettings s) => timAvg(stopIntervals(s));
@@ -258,6 +309,7 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
   DateTime local(Object? v) => DateTime.parse('$v').toLocal();
   DateTime dayOf(DateTime t) => DateTime(t.year, t.month, t.day);
 
+  final sameShopF = TimSettings.loadSameShop(orgId); // loads while the days load
   final users = await _paged((f, t) {
     var q = c.from('users').select('id, name, role').eq('org_id', orgId).inFilter('role', ['salesperson', 'driver']);
     if (userId != null) q = q.eq('id', userId);
@@ -358,7 +410,8 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
                   ? (v['captured_lat'] == null ? 'no_gps' : 'no_location')
                   : 'not_completed';
       acc(uid, dayOf(at)).events.add(TimEvent(at, '${(v['customers'] as Map?)?['shop_name'] ?? 'Shop'}', kind, amt,
-          (v['distance_meters'] as num?)?.toDouble(), visitIsAdhoc(v), (v['accuracy_meters'] as num?)?.toDouble()));
+          (v['distance_meters'] as num?)?.toDouble(), visitIsAdhoc(v), (v['accuracy_meters'] as num?)?.toDouble(),
+          v['customer_id']?.toString()));
     }
   }
 
@@ -414,12 +467,13 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
 
   await Future.wait([salesPart(), driversPart()]);
 
+  final sameShopMin = await sameShopF;
   final out = [
     for (final a in days.values)
       TimDay(a.uid, a.name, a.role, a.date, a.routes.toSet().toList(), a.start, a.end,
           a.open && DateUtils.isSameDay(a.date, DateTime.now()), a.events, a.stops,
           startAt: a.startAt, endAt: a.endAt,
-          trips: a.trips, visitsByTrip: visitsByTrip),
+          trips: a.trips, visitsByTrip: visitsByTrip, sameShopMin: sameShopMin),
   ]..sort((x, y) {
       final d = y.date.compareTo(x.date);
       return d != 0 ? d : x.name.toLowerCase().compareTo(y.name.toLowerCase());
@@ -471,6 +525,10 @@ List<(String, Color)> timFlags(TimDay d, TimSettings s) {
   if (d.earlyClose(s)) out.add(('Early close', AppTheme.danger));
   if (d.open) out.add(('Still out', AppTheme.primary));
   if (out.isEmpty) out.add(('On track', AppTheme.success));
+  // Information only: shops marked again soon after the first mark are one stop.
+  if (d.repeatShops > 0) {
+    out.add(('${d.repeatShops} shop${d.repeatShops == 1 ? '' : 's'} marked again within ${s.sameShopMin} min — counted as 1', const Color(0xFF64748B)));
+  }
   return out;
 }
 
@@ -617,6 +675,8 @@ class _TimDayDetailState extends State<TimDayDetail> {
       if (day.routeOpen != null) ('Route open (start → end)', timDur(day.routeOpen), null),
       ('Time in gaps over ${s.gapMin} min', timDur(day.lostToGaps(s)), gaps.isEmpty ? null : AppTheme.danger),
       ('Stops · per hour in market', '${day.visits} · ${day.perHour.toStringAsFixed(1)}', null),
+      if (day.repeatShops > 0)
+        ('Shops marked again within ${s.sameShopMin} min', '${day.repeatShops} shop${day.repeatShops == 1 ? '' : 's'} · ${day.repeatMarks} extra mark${day.repeatMarks == 1 ? '' : 's'} counted as 1', null),
       ('Average time per stop (incl. travel from last stop)', timDur(day.avgPerStop(s)), null),
       if (day.totalStops > 0) ('Planned stops not marked', '${(day.totalStops - day.visits).clamp(0, 100000)} of ${day.totalStops}', null),
       if (day.collected > 0) ('Collected', 'Rs ${money(day.collected)}', null),

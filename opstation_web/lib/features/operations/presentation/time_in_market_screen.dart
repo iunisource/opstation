@@ -93,6 +93,7 @@ class _State extends ConsumerState<TimeInMarketScreen> {
       'late': TextEditingController(text: TimSettings.hm(_s.lateAfter)),
       'early': TextEditingController(text: TimSettings.hm(_s.earlyBefore)),
       'gap': TextEditingController(text: '${_s.gapMin}'),
+      'same': TextEditingController(text: '${_s.sameShopMin}'),
     };
     String? err;
     int? hm(String v) {
@@ -121,6 +122,10 @@ class _State extends ConsumerState<TimeInMarketScreen> {
               f('late', 'Late start if first stop is after', '10:00'),
               f('early', 'Early close if finished before', '17:00'),
               f('gap', 'Flag a gap longer than (minutes)', '45'),
+              f('same', 'Same shop marked again within (minutes) = 1 stop', '10'),
+              const Align(alignment: Alignment.centerLeft, child: Padding(padding: EdgeInsets.only(bottom: 6),
+                  child: Text('0 = count every mark as its own stop. Money and the day list are never merged.',
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)))),
               if (err != null) Text(err!, style: const TextStyle(color: AppTheme.danger, fontSize: 12.5)),
             ]),
           ),
@@ -129,13 +134,15 @@ class _State extends ConsumerState<TimeInMarketScreen> {
             ElevatedButton(
               onPressed: () {
                 final a = hm(ctl['start']!.text), b = hm(ctl['end']!.text), l = hm(ctl['late']!.text),
-                    e = hm(ctl['early']!.text), g = int.tryParse(ctl['gap']!.text.trim());
+                    e = hm(ctl['early']!.text), g = int.tryParse(ctl['gap']!.text.trim()),
+                    m = int.tryParse(ctl['same']!.text.trim());
                 if (a == null || b == null || l == null || e == null) {
                   return setLocal(() => err = 'Enter times like 09:30.');
                 }
                 if (b <= a) return setLocal(() => err = 'The day must end after it starts.');
                 if (g == null || g < 5 || g > 600) return setLocal(() => err = 'Gap must be 5–600 minutes.');
-                Navigator.pop(ctx, TimSettings(a, b, l, e, g));
+                if (m == null || m < 0 || m > 120) return setLocal(() => err = 'Same-shop window must be 0–120 minutes.');
+                Navigator.pop(ctx, TimSettings(a, b, l, e, g, m));
               },
               child: const Text('Save'),
             ),

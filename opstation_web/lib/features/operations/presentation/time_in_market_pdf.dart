@@ -91,7 +91,8 @@ Future<void> printTimDays(
       pw.SizedBox(height: 3),
       pw.Text(
           'Working day ${TimSettings.clock(s.dayStart)}–${TimSettings.clock(s.dayEnd)}  ·  late if first stop after ${TimSettings.clock(s.lateAfter)}  ·  '
-          'early if finished before ${TimSettings.clock(s.earlyBefore)}  ·  gaps over ${s.gapMin} min flagged',
+          'early if finished before ${TimSettings.clock(s.earlyBefore)}  ·  gaps over ${s.gapMin} min flagged'
+          '${s.sameShopMin > 0 ? '  ·  same shop marked again within ${s.sameShopMin} min counts as one stop' : ''}',
           style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
       pw.SizedBox(height: 10),
       if (days.length > 1) ...[
@@ -344,6 +345,8 @@ List<pw.Widget> _detail(TimDay day, TimSettings s, (String?, String?)? at) {
     if (day.routeOpen != null) ('Route open (start to end)', timDur(day.routeOpen), false),
     ('Time in gaps over ${s.gapMin} min', timDur(day.lostToGaps(s)), gaps.isNotEmpty),
     ('Stops · per hour in market', '${day.visits} · ${day.perHour.toStringAsFixed(1)}', false),
+    if (day.repeatShops > 0)
+      ('Shops marked again within ${s.sameShopMin} min', '${day.repeatShops} shop${day.repeatShops == 1 ? '' : 's'} · ${day.repeatMarks} extra mark${day.repeatMarks == 1 ? '' : 's'} counted as 1', false),
     ('Average time per stop (incl. travel from last stop)', timDur(day.avgPerStop(s)), false),
     if (day.totalStops > 0) ('Planned stops not marked', '${(day.totalStops - day.visits).clamp(0, 100000)} of ${day.totalStops}', false),
     if (day.collected > 0) ('Collected', 'Rs ${money(day.collected)}', false),
