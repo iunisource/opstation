@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app.dart';
+import 'core/utils/focus_restorer.dart';
 import 'core/utils/place_name.dart';
 import 'features/reports/pdf/report_pdf_builder.dart';
 import 'package:opstation_web/core/relay_http_client.dart';
@@ -67,6 +68,7 @@ Future<void> main() async {
         ),
       );
       html.document.addEventListener('contextmenu', (e) => e.preventDefault());
+      FocusRestorer.install();
       runApp(const ProviderScope(child: OpstationWebApp()));
     },
   );
