@@ -448,16 +448,21 @@ class _SalespersonHomeScreenState extends ConsumerState<SalespersonHomeScreen>
         }
         break;
       case 'free':
+        if (_startingRouteId != null) break; // a start is already in progress
+        setState(() => _startingRouteId = 'free');
         try {
           await ref.read(tripControllerProvider.notifier).startFreeTrip();
           ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
           if (!mounted) return;
+          setState(() => _startingRouteId = null);
           context.push('/salesperson/route');
         } on StateError catch (e) {
           if (!mounted) return;
+          setState(() => _startingRouteId = null);
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
         } catch (_) {
           if (!mounted) return;
+          setState(() => _startingRouteId = null);
           ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Could not start a free route. Please try again.')));
         }

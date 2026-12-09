@@ -7,6 +7,7 @@ import '../../../core/utils/free_visits.dart';
 import '../../../core/supabase/supabase_sync_service.dart';
 import '../../reports/services/nominatim_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import '../../../core/services/sms_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/database/app_database_provider.dart';
@@ -224,7 +225,30 @@ class TripController extends AsyncNotifier<TripState> {
     return RouteHealResult(missing.length, stillMissing);
   }
 
+  // One start at a time: startTrip awaits (stops, GPS, database) before it
+  // records the active trip, so quick repeat taps each saw "no active trip" and
+  // each created one (three identical trips in the same second, seen live).
+  bool _startBusy = false;
+
+  /// A repeat start was refused. Logged (best effort) so we can see how often
+  /// and on which phones it happens — the cause of the burst is not known yet.
+  void _reportBlockedStart(String kind) {
+    try {
+      Sentry.captureMessage('Duplicate trip start blocked ($kind)', level: SentryLevel.warning);
+    } catch (_) {}
+  }
+
   Future<Trip> startTrip(SalesRoute route) async {
+    if (_startBusy) { _reportBlockedStart('route'); throw StateError('Starting your route — please wait.'); }
+    _startBusy = true;
+    try {
+      return await _startTripOnce(route);
+    } finally {
+      _startBusy = false;
+    }
+  }
+
+  Future<Trip> _startTripOnce(SalesRoute route) async {
     if (DeviceGuard.blocked) throw StateError(DeviceGuard.message ?? DeviceGuard.blockedMessage);
     final s = state.valueOrNull;
     if (s == null) throw StateError('Trip state not ready.');
@@ -349,6 +373,7 @@ class TripController extends AsyncNotifier<TripState> {
   /// salesperson adds customers on the fly (addFreeStop) and each add opens the
   /// normal visit modal. Closes and summarizes exactly like a regular route.
   Future<Trip> startFreeTrip() async {
+    if (_startBusy) { _reportBlockedStart('free'); throw StateError('Starting your route — please wait.'); }
     if (DeviceGuard.blocked) throw StateError(DeviceGuard.message ?? DeviceGuard.blockedMessage);
     final route = SalesRoute(
       id: _newId('freeroute'),
