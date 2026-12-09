@@ -776,6 +776,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     final userId = ref.read(currentUserProvider)?.id ?? '';
     final client = Supabase.instance.client;
     int success = 0; int failed = 0; int allocFailed = 0;
+    String? firstError; // the first real database error, so a failed import says WHY
     final totalRows = rows.length;
     onProgress?.call(0, totalRows);
 
@@ -817,7 +818,10 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
             await client.from('products').update(t['data'] as Map<String, dynamic>)
                 .eq('id', t['id'] as String);
             return true;
-          } catch (_) { return false; }
+          } catch (e) {
+            firstError ??= e is PostgrestException ? '${e.message}${e.code == null ? '' : ' (${e.code})'}' : e.toString().split('\n').first;
+            return false;
+          }
         }));
         success += results.where((ok) => ok).length;
         failed += results.where((ok) => !ok).length;
@@ -867,7 +871,10 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
           success += slice.length;
         } catch (_) {
           for (final p in slice) {
-            try { await client.from('products').insert(p); success++; } catch (_) { failed++; }
+            try { await client.from('products').insert(p); success++; } catch (e) {
+              failed++;
+              firstError ??= e is PostgrestException ? '${e.message}${e.code == null ? '' : ' (${e.code})'}' : e.toString().split('\n').first;
+            }
           }
         }
         onProgress?.call(end, totalRows);
@@ -926,11 +933,13 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
 
     if (updateMode) {
       _showSnack('Updated $success product${success == 1 ? "" : "s"}'
-          '${failed > 0 ? " — $failed failed" : ""}');
+          '${failed > 0 ? " — $failed failed" : ""}'
+          '${failed > 0 && firstError != null ? ' — first error: $firstError' : ''}');
     } else {
       _showSnack('Imported $success product${success == 1 ? "" : "s"}'
           '${branchIds.isNotEmpty ? " into ${branchIds.length} branch${branchIds.length == 1 ? "" : "es"}" : ""}'
           '${failed > 0 ? " — $failed failed" : ""}'
+          '${failed > 0 && firstError != null ? ' — first error: $firstError' : ''}'
           '${allocFailed > 0 ? " — $allocFailed stock rows failed" : ""}'
           '${openingMsg ?? ""}');
     }
