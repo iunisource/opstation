@@ -297,13 +297,23 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
     for (final r in await stopRowsFuture) {
       stopsByRoute['${r['route_id']}'] = (stopsByRoute['${r['route_id']}'] ?? 0) + 1;
     }
+    // A trip with no visits (a duplicate the phone started, auto-closed at day end)
+    // must not stretch the day's start / end — when the same person has a real trip that day.
+    final visitedTripIds = {for (final v in visits) '${v['trip_id']}'};
+    final dayHasVisited = <String>{};
+    for (final t in trips) {
+      if (t['started_at'] != null && visitedTripIds.contains('${t['id']}')) {
+        dayHasVisited.add('${t['user_id']}|${dayOf(local(t['started_at']))}');
+      }
+    }
     for (final t in trips) {
       final uid = '${t['user_id']}';
       if (!byUser.containsKey(uid) || t['started_at'] == null) continue;
       final st = local(t['started_at']);
       final a = acc(uid, dayOf(st));
       a.trips.add(t); // for the day's distance (worked out when printing)
-      final off = t['route_id'] == 'offroute';
+      final empty = !visitedTripIds.contains('${t['id']}') && dayHasVisited.contains('$uid|${dayOf(st)}');
+      final off = t['route_id'] == 'offroute' || empty;
       if (!off) {
         a.routes.add('${t['route_name'] ?? 'Route'}');
         (double, double)? pt(String la, String lo) {
