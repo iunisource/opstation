@@ -2445,6 +2445,8 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
     final seenSkus = <String>{};
     final valid = <Map<String, dynamic>>[];
     final errors = <String>[];
+    var sciBarcodes = 0; // barcodes Excel turned into scientific notation (e.g. 2E+12)
+    final sciRe = RegExp(r'^[0-9]+(\.[0-9]+)?[eE][+\-]?[0-9]+$');
 
     for (var r = 1; r < rows.length; r++) {
       final row = rows[r];
@@ -2497,7 +2499,12 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
       valid.add({
         'name': name,
         'sku': sku.isEmpty ? null : sku,
-        'barcode': iBarcode >= 0 && get(iBarcode).isNotEmpty ? get(iBarcode) : null,
+        'barcode': () {
+          if (iBarcode < 0 || get(iBarcode).isEmpty) return null;
+          final b = get(iBarcode);
+          if (sciRe.hasMatch(b)) { sciBarcodes++; return null; } // damaged by Excel: ignore, keep the existing barcode
+          return b;
+        }(),
         'base_uom_id': uomId,
         'product_type': iType >= 0 && get(iType).isNotEmpty ? get(iType) : null,
         'product_main_group': iMain >= 0 && get(iMain).isNotEmpty ? get(iMain) : null,
@@ -2511,6 +2518,9 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
         '_opening_qty': openQty,   // transient: stripped before products insert, used for opening stock
         '_match_id': matchId,      // transient: in update mode, the product id this row updates
       });
+    }
+    if (sciBarcodes > 0) {
+      errors.insert(0, '$sciBarcodes row${sciBarcodes == 1 ? '' : 's'}: barcode looks damaged by Excel (like "2E+12") — ignored, existing barcodes kept. Format the barcode column as Text in Excel to import barcodes.');
     }
     setState(() { _totalParsed = rows.length - 1; _validRows = valid; _rowErrors = errors; });
   }
