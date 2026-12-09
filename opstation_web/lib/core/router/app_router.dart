@@ -550,7 +550,7 @@ final webRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/financials/balance-sheet',   builder: (_, __) => _deferred('_s008', _s008.loadLibrary, () => _s008.ErpBalanceSheetScreen())),
       GoRoute(path: '/manufacturing/product-assembly', builder: (_, __) => _deferred('_s010', _s010.loadLibrary, () => _s010.ErpProductAssemblyScreen())),
       GoRoute(path: '/manufacturing/quick-costing', builder: (_, __) => _deferred('_s162', _s162.loadLibrary, () => _s162.ErpQuickCostingScreen())),
-      GoRoute(path: '/manufacturing/production-voucher', builder: (_, state) => _deferred('_s011', _s011.loadLibrary, () => _s011.ErpProductionVoucherScreen(focusId: state.uri.queryParameters['focus']))),
+      GoRoute(path: '/manufacturing/production-voucher', builder: (_, state) => _deferred('_s011', _s011.loadLibrary, () => _s011.ErpProductionVoucherScreen(focusId: state.uri.queryParameters['focus'], bomId: state.uri.queryParameters['bom']))),
       GoRoute(path: '/manufacturing/job-card', builder: (_, __) => _deferred('_s017', _s017.loadLibrary, () => _s017.ErpJobCardScreen())),
       GoRoute(path: '/manufacturing/qc-checkpoints', builder: (_, __) => _deferred('_s018', _s018.loadLibrary, () => _s018.ErpQcCheckpointsScreen())),
       GoRoute(path: '/manufacturing/qc-station', builder: (_, __) => _deferred('_s019', _s019.loadLibrary, () => _s019.ErpQcStationScreen())),

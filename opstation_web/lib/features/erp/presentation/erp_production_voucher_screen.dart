@@ -39,8 +39,10 @@ class _POh {
 }
 
 class ErpProductionVoucherScreen extends ConsumerStatefulWidget {
-  const ErpProductionVoucherScreen({super.key, this.focusId});
+  const ErpProductionVoucherScreen({super.key, this.focusId, this.bomId});
   final String? focusId;
+  /// Open a new voucher with this BOM (and its finished product) preselected.
+  final String? bomId;
   @override
   ConsumerState<ErpProductionVoucherScreen> createState() => _State();
 }
@@ -92,6 +94,17 @@ class _State extends ConsumerState<ErpProductionVoucherScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final preBom = widget.bomId;
+      if (preBom != null && widget.focusId == null) {
+        // Products and BOMs must be in before the BOM can be preselected.
+        await Future.wait([_loadProducts(), _loadBoms()]);
+        if (mounted) {
+          if (_boms.any((b) => b['id'] == preBom)) { _pickBom(preBom); }
+          else { _snack('That BOM is not active, so it cannot be produced.'); }
+        }
+        await _loadVouchers();
+        return;
+      }
       _loadProducts(); _loadBoms(); await _loadVouchers();
       final fid = widget.focusId;
       if (fid != null) {

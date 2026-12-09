@@ -1,5 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter
 import 'dart:html' as html;
+import 'dart:js_util' as js_util;
 import 'package:flutter/material.dart';
 
 /// Keyboard-only use: when the browser tab/window is left and then returned to,
@@ -16,6 +17,15 @@ class FocusRestorer {
     return c.widget is EditableText || c.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
+  /// The browser's own document.hasFocus(): false while the tab/window is in the background.
+  static bool _tabActive() {
+    try {
+      return js_util.callMethod(html.document, 'hasFocus', const []) == true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   static void install() {
     if (_installed) return;
     _installed = true;
@@ -24,7 +34,7 @@ class FocusRestorer {
       final p = FocusManager.instance.primaryFocus;
       if (_isEditable(p)) {
         _last = p;
-      } else if (html.document.hasFocus() == true) {
+      } else if (_tabActive()) {
         // Focus moved on while the tab was active (user clicked elsewhere or
         // the screen changed) — nothing to restore later.
         _last = null;

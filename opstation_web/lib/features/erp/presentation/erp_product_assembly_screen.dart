@@ -4,12 +4,14 @@ import 'package:opstation_web/core/utils/friendly_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../../core/format/money.dart';
 import '../../../core/search/text_search.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/auth_controller.dart';
+import '../../../core/permissions/access_control.dart';
 import '../../../core/layout/main_layout.dart' show bomSupervisePendingProvider;
 import 'product_lifecycle_view.dart';
 import '../widgets/voucher_docs_panel.dart';
@@ -1000,6 +1002,15 @@ class _State extends ConsumerState<ErpProductAssemblyScreen> {
                 ),
             ],
             if (_current != null) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20), onPressed: _delete, tooltip: 'Delete'),
+            if (_current != null && _isActive && (ref.watch(accessSyncProvider)?.isAdmin ?? false)) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.precision_manufacturing_outlined, size: 16),
+                label: const Text('Run Production Voucher'),
+                onPressed: () => context.go('/manufacturing/production-voucher?bom=${_current!['id']}'),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+              ),
+            ],
             if (_fgId != null) ...[
               const SizedBox(width: 8),
               OutlinedButton.icon(
