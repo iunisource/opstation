@@ -20,6 +20,7 @@ import '../../../core/widgets/adaptive_master_detail.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import '../widgets/price_check_dialog.dart';
+import '../widgets/ledger_voucher_print_button.dart';
 import '../../../core/format/time_format.dart';
 
 class ErpCustomerLedgerScreen extends ConsumerStatefulWidget {
@@ -885,6 +886,46 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
   String get _uptoLabel => _dateTo == null ? 'today' : DateFormat('d MMM yy').format(_dateTo!);
   String get _fromLabel => _dateFrom == null ? '' : DateFormat('d MMM yy').format(_dateFrom!);
 
+  /// The customer picker: one button that shows who is selected and opens the search window.
+  Widget _customerButton() {
+    final c = _selectedCustomer;
+    final label = c == null ? 'Select customer' : '${c['shop_name'] ?? ''}${c['code'] != null ? ' (${c['code']})' : ''}';
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(
+        child: OutlinedButton.icon(
+          onPressed: _loadingCustomers ? null : _pickCustomer,
+          icon: _loadingCustomers
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.person_search_outlined, size: 18),
+          label: Text(_loadingCustomers ? 'Loading customers…' : label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: c == null ? FontWeight.w500 : FontWeight.w700)),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 46),
+            backgroundColor: Colors.white,
+            alignment: Alignment.centerLeft,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+          ),
+        ),
+      ),
+      if (c != null)
+        IconButton(
+          tooltip: 'Clear customer',
+          icon: const Icon(Icons.close, size: 16),
+          onPressed: () {
+            setState(() { _selectedCustomer = null; _entries = []; _pendingCheques = []; _searchCtrl.clear(); _showDropdown = false; });
+            try { html.window.localStorage.remove('ledger_customer_id'); } catch (_) {}
+          },
+        ),
+    ]);
+  }
+
+  Future<void> _pickCustomer() async {
+    final picked = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _CustomerPickerDialog(customers: _customers, selectedId: _selectedCustomer?['id'] as String?),
+    );
+    if (picked != null && mounted) _selectCustomer(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final branch = ref.watch(selectedBranchProvider);
@@ -895,7 +936,6 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
     double totalDebit = 0, totalCredit = 0;
     for (final e in display) { totalDebit += e['debit'] as double; totalCredit += e['credit'] as double; }
     final netBal = totalDebit - totalCredit;
-    final maxDrop = _filteredCustomers.length.clamp(0, 50);
 
     return GestureDetector(
       onTap: () { if (_showDropdown) setState(() => _showDropdown = false); },
@@ -1054,68 +1094,29 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
               IconButton(icon: Icon(Icons.close, size: 14, color: Colors.orange.shade700), onPressed: () => setState(() => _errors = []), padding: EdgeInsets.zero, constraints: const BoxConstraints()),
             ]),
           ),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Flexible(fit: context.isMobile ? FlexFit.tight : FlexFit.loose, child: SizedBox(width: context.isMobile ? null : 340,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Focus(
-                onKeyEvent: (_, event) {
-                  if (!_showDropdown || event is! KeyDownEvent) return KeyEventResult.ignored;
-                  if (event.logicalKey == LogicalKeyboardKey.arrowDown) { setState(() => _highlightIndex = (_highlightIndex + 1).clamp(0, maxDrop - 1)); return KeyEventResult.handled; }
-                  if (event.logicalKey == LogicalKeyboardKey.arrowUp) { setState(() => _highlightIndex = (_highlightIndex - 1).clamp(0, maxDrop - 1)); return KeyEventResult.handled; }
-                  if (event.logicalKey == LogicalKeyboardKey.enter && _highlightIndex >= 0 && _highlightIndex < maxDrop) { _selectCustomer(_filteredCustomers[_highlightIndex]); return KeyEventResult.handled; }
-                  if (event.logicalKey == LogicalKeyboardKey.escape) { setState(() => _showDropdown = false); return KeyEventResult.handled; }
-                  return KeyEventResult.ignored;
-                },
-                child: TextField(
-                  controller: _searchCtrl, focusNode: _searchFocus,
-                  decoration: InputDecoration(
-                    labelText: 'Search Customer', hintText: 'Name or code...',
-                    prefixIcon: const Icon(Icons.search, size: 18), isDense: true,
-                    suffixIcon: _selectedCustomer != null ? IconButton(icon: const Icon(Icons.close, size: 16),
-                        onPressed: () { setState(() { _selectedCustomer = null; _entries = []; _pendingCheques = []; _searchCtrl.clear(); _showDropdown = false; }); try { html.window.localStorage.remove('ledger_customer_id'); } catch (_) {} }) : null,
-                  ),
-                  onTap: () => setState(() { _showDropdown = true; if (_searchCtrl.text.isEmpty) _filteredCustomers = _customers; }),
-                ),
+          Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            // The customer is chosen in a large search window (a button, not an inline field):
+            // it keeps the header short, and the three totals sit beside it.
+            Flexible(
+              fit: context.isMobile ? FlexFit.tight : FlexFit.loose,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: context.isMobile ? double.infinity : 340),
+                child: _customerButton(),
               ),
-              if (_showDropdown && _filteredCustomers.isNotEmpty)
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 260), width: 340,
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border),
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 8, offset: const Offset(0, 4))]),
-                  child: ListView.separated(
-                    shrinkWrap: true, itemCount: maxDrop, separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final c = _filteredCustomers[i]; final hi = i == _highlightIndex;
-                      return InkWell(
-                        onTap: () => _selectCustomer(c),
-                        child: Container(
-                          color: hi ? AppTheme.primary.withOpacity(0.08) : null,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          child: Row(children: [
-                            Expanded(child: Text(c['shop_name'] as String? ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                            if (c['source'] == 'pos') Container(
-                              margin: const EdgeInsets.only(right: 6),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: Colors.purple.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
-                              child: const Text('POS', style: TextStyle(fontSize: 10, color: Colors.purple, fontWeight: FontWeight.w700)),
-                            ),
-                            if (c['code'] != null) Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.08), borderRadius: BorderRadius.circular(4)),
-                              child: Text(c['code'] as String, style: TextStyle(fontSize: 10, color: AppTheme.primary, fontWeight: FontWeight.w700)),
-                            ),
-                          ]),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ]))),
-            if (_selectedCustomer != null) ...[
-              if (_dateFrom != null || _dateTo != null) ...[
-                const SizedBox(width: 6),
-                TextButton(onPressed: () => setState(() { _dateFrom = null; _dateTo = null; }), child: const Text('Clear', style: TextStyle(fontSize: 12))),
-              ],
+            ),
+            if (!context.isMobile && _selectedCustomer != null && _entries.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: Wrap(spacing: 10, runSpacing: 8, children: [
+                  _Stat(label: _dated ? 'Debit · selected period' : 'Debit', value: 'Rs. ${money(totalDebit)}', color: AppTheme.primary),
+                  _Stat(label: _dated ? 'Credit · selected period' : 'Credit', value: 'Rs. ${money(totalCredit)}', color: Colors.green.shade700),
+                  _Stat(label: _dated ? 'Net · selected period' : 'Net Balance', value: 'Rs. ${money(netBal)}', color: netBal > 0 ? AppTheme.danger : Colors.green.shade700),
+                ]),
+              ),
+            ],
+            if (_selectedCustomer != null && (_dateFrom != null || _dateTo != null)) ...[
+              const SizedBox(width: 6),
+              TextButton(onPressed: () => setState(() { _dateFrom = null; _dateTo = null; }), child: const Text('Clear', style: TextStyle(fontSize: 12))),
             ],
           ]),
           SizedBox(height: context.isMobile ? 8 : 12),
@@ -1125,14 +1126,15 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
           if (_selectedCustomer != null && _entries.isNotEmpty && (!context.isMobile || _mobileTools)) ...[
             // Three stats in a Row give ~70px each on a phone — enough to stack
             // "N-e-t" vertically. Wrap gives them a real width instead.
-            AdaptiveKpiRow(children: [
+            // On desktop these three sit beside the customer button, above.
+            if (context.isMobile) AdaptiveKpiRow(children: [
               _Stat(label: _dated ? 'Debit · selected period' : 'Total Debit', value: 'Rs. ${money(totalDebit)}', color: AppTheme.primary),
               _Stat(label: _dated ? 'Credit · selected period' : 'Total Credit', value: 'Rs. ${money(totalCredit)}', color: Colors.green.shade700),
               _Stat(label: _dated ? 'Net · selected period' : 'Net Balance', value: 'Rs. ${money(netBal)}', color: netBal > 0 ? AppTheme.danger : Colors.green.shade700),
             ]),
             // A date range also shows the ledger from its very beginning.
             if (_dated) ...[
-              const SizedBox(height: 8),
+              SizedBox(height: context.isMobile ? 8 : 0),
               AdaptiveKpiRow(children: [
                 if (_dateFrom != null)
                   _Stat(label: 'Opening · before $_fromLabel', value: 'Rs. ${money(opening)}', color: AppTheme.textSecondary),
@@ -1624,7 +1626,11 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
             children: [
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                 Text(type, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx, rootNavigator: true).pop()),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  LedgerVoucherPrintButton(type: type, id: v['id'] as String?, orgId: _orgId, orgName: ref.read(currentUserProvider)?.orgName ?? 'Opstation'),
+                  const SizedBox(width: 6),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx, rootNavigator: true).pop()),
+                ]),
               ]),
               const SizedBox(height: 4),
               Text(vNum, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.primary)),
@@ -1897,4 +1903,153 @@ class _AgeBucket extends StatelessWidget {
           maxLines: 1, overflow: TextOverflow.ellipsis),
     ]),
   );
+}
+
+/// Large customer search window: type a name or code, arrow keys + Enter or a click to choose.
+class _CustomerPickerDialog extends StatefulWidget {
+  final List<Map<String, dynamic>> customers;
+  final String? selectedId;
+  const _CustomerPickerDialog({required this.customers, required this.selectedId});
+  @override
+  State<_CustomerPickerDialog> createState() => _CustomerPickerDialogState();
+}
+
+class _CustomerPickerDialogState extends State<_CustomerPickerDialog> {
+  static const _rowH = 54.0;
+  static const _limit = 100;
+  final _ctl = TextEditingController();
+  final _scroll = ScrollController();
+  List<Map<String, dynamic>> _shown = [];
+  int _hi = 0;
+  int _matches = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _filter('');
+  }
+
+  @override
+  void dispose() { _ctl.dispose(); _scroll.dispose(); super.dispose(); }
+
+  void _filter(String q) {
+    final query = q.toLowerCase().trim();
+    final all = query.isEmpty
+        ? widget.customers
+        : widget.customers.where((c) => matchesQuery('${c['shop_name'] ?? ''} ${c['code'] ?? ''}', query)).toList();
+    setState(() {
+      _matches = all.length;
+      _shown = all.take(_limit).toList();
+      _hi = 0;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _move(int d) {
+    if (_shown.isEmpty) return;
+    setState(() => _hi = (_hi + d).clamp(0, _shown.length - 1));
+    final top = _hi * _rowH;
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (top < pos.pixels) {
+      _scroll.jumpTo(top);
+    } else if (top + _rowH > pos.pixels + pos.viewportDimension) {
+      _scroll.jumpTo(top + _rowH - pos.viewportDimension);
+    }
+  }
+
+  void _choose(Map<String, dynamic> c) => Navigator.pop(context, c);
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 720, maxHeight: size.height * 0.85),
+        child: SizedBox(
+          width: 720,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.person_search_outlined, size: 22, color: AppTheme.primary),
+                const SizedBox(width: 10),
+                const Expanded(child: Text('Select customer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+              ]),
+              const SizedBox(height: 8),
+              Focus(
+                onKeyEvent: (_, event) {
+                  if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+                  if (event.logicalKey == LogicalKeyboardKey.arrowDown) { _move(1); return KeyEventResult.handled; }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowUp) { _move(-1); return KeyEventResult.handled; }
+                  if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.enter && _shown.isNotEmpty) { _choose(_shown[_hi]); return KeyEventResult.handled; }
+                  return KeyEventResult.ignored;
+                },
+                child: TextField(
+                  controller: _ctl,
+                  autofocus: true,
+                  onChanged: _filter,
+                  decoration: InputDecoration(
+                    hintText: 'Type a name or code',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    suffixIcon: _ctl.text.isEmpty ? null : IconButton(icon: const Icon(Icons.close, size: 16), onPressed: () { _ctl.clear(); _filter(''); }),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _matches == 0 ? 'No customer found' : (_matches > _limit ? 'Showing the first $_limit of $_matches. Type more to narrow it.' : '$_matches customer${_matches == 1 ? '' : 's'}'),
+                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              Flexible(
+                child: Container(
+                  decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(8)),
+                  child: _shown.isEmpty
+                      ? const SizedBox(height: 120, child: Center(child: Text('No match', style: TextStyle(color: AppTheme.textSecondary))))
+                      : ListView.builder(
+                          controller: _scroll,
+                          shrinkWrap: true,
+                          itemExtent: _rowH,
+                          itemCount: _shown.length,
+                          itemBuilder: (_, i) {
+                            final c = _shown[i];
+                            final hi = i == _hi;
+                            final sel = c['id'] == widget.selectedId;
+                            return InkWell(
+                              onTap: () => _choose(c),
+                              child: Container(
+                                color: hi ? AppTheme.primary.withOpacity(0.08) : null,
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                child: Row(children: [
+                                  Expanded(child: Text(c['shop_name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: sel ? FontWeight.w800 : FontWeight.w500))),
+                                  if (sel) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.check, size: 16, color: AppTheme.primary)),
+                                  if (c['source'] == 'pos') Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(color: Colors.purple.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
+                                    child: const Text('POS', style: TextStyle(fontSize: 10, color: Colors.purple, fontWeight: FontWeight.w700)),
+                                  ),
+                                  if (c['code'] != null) Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.08), borderRadius: BorderRadius.circular(4)),
+                                    child: Text('${c['code']}', style: TextStyle(fontSize: 11, color: AppTheme.primary, fontWeight: FontWeight.w700)),
+                                  ),
+                                ]),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }

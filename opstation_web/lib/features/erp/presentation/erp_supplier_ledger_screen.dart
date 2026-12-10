@@ -15,6 +15,7 @@ import '../../../core/pdf/ledger_pdf.dart';
 import '../../../core/widgets/saving_overlay.dart';
 import '../services/ledger_particulars.dart';
 import '../widgets/price_check_dialog.dart';
+import '../widgets/ledger_voucher_print_button.dart';
 import '../../../core/widgets/adaptive_table.dart';
 import '../../../core/widgets/adaptive_master_detail.dart';
 import '../../auth/auth_controller.dart';
@@ -1318,7 +1319,11 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
             children: [
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                 Text(type, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx, rootNavigator: true).pop()),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  LedgerVoucherPrintButton(type: type, id: v['id'] as String?, orgId: _orgId, orgName: ref.read(currentUserProvider)?.orgName ?? 'Opstation'),
+                  const SizedBox(width: 6),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx, rootNavigator: true).pop()),
+                ]),
               ]),
               const SizedBox(height: 4),
               Text(vNum, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.primary)),
