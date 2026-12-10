@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -8,6 +11,11 @@ import 'pending_lookups.dart';
 Future<dynamic> Function(String orgId, List<List<double>> points)? roadLegsInvoker;
 
 final Map<String, List<double>> _legCache = {};
+
+/// Why the last server lookup gave no road distance ('daily_limit', 'google_failed', 'timeout', ...);
+/// null until one fails. Lets a screen skip pointless retries (a reached daily limit will not clear).
+String? roadLegsLastFailure;
+void resetRoadLegsFailure() => roadLegsLastFailure = null;
 final _legInflight = PendingLookups<List<double>?>();
 
 @visibleForTesting
@@ -29,7 +37,7 @@ Future<List<double>?> roadLegsKm(String? orgId, List<List<double>> points) {
   if (hit != null) return Future.value(List<double>.of(hit));
   final job = _legInflight.run(key, () => _fetch(orgId, points).then((r) {
         if (r != null) {
-          if (_legCache.length >= 200) _legCache.remove(_legCache.keys.first);
+          if (_legCache.length >= 3000) _legCache.remove(_legCache.keys.first);
           _legCache[key] = r;
         }
         return r;
@@ -52,7 +60,59 @@ Future<List<double>?> _fetch(String orgId, List<List<double>> points) async {
     if (data is Map && data['legs'] is List) {
       final legs = [for (final e in data['legs'] as List) (e as num).toDouble()];
       if (legs.length == points.length - 1) return legs;
+    } else if (data is Map) {
+      roadLegsLastFailure = '${data['reason'] ?? 'no_legs'}';
+    }
+  } catch (_) {
+    roadLegsLastFailure = 'error';
+  }
+  return null;
+}
+
+String _jsNum(double v) {
+  // Same text the server builds from a rounded coordinate (JavaScript number formatting).
+  final r = (v * 1e5).round() / 1e5;
+  var s = r.toString();
+  if (s.endsWith('.0')) s = s.substring(0, s.length - 2);
+  return s;
+}
+
+String _serverKey(List<List<double>> pts) =>
+    crypto.sha256.convert(utf8.encode(pts.map((p) => '${_jsNum(p[0])},${_jsNum(p[1])}').join(';'))).toString();
+
+/// Reads the already-saved road distances of MANY trips in one request (SQL 496) and puts them in
+/// the session memory, so the per-trip [roadLegsKm] calls that follow answer at once instead of
+/// each one calling the server function. Anything missing (or if SQL 496 is not run yet) is simply
+/// asked the normal way afterwards.
+Future<void> prefetchRoadLegs(String? orgId, List<List<List<double>>> pointSets) async {
+  if (orgId == null || orgId.isEmpty) return;
+  final want = <String, List<List<double>>>{};
+  for (final pts in pointSets) {
+    if (pts.length < 2) continue;
+    final local = '$orgId|${[for (final p in pts) '${p[0].toStringAsFixed(5)},${p[1].toStringAsFixed(5)}'].join(';')}';
+    if (_legCache.containsKey(local)) continue;
+    want[_serverKey(pts)] = pts;
+  }
+  if (want.isEmpty) return;
+  try {
+    final keys = want.keys.toList();
+    final parts = await Future.wait([
+      for (var i = 0; i < keys.length; i += 200)
+        (() async => await Supabase.instance.client.rpc('route_distance_cached_many', params: {
+              'p_org': orgId,
+              'p_keys': keys.sublist(i, i + 200 > keys.length ? keys.length : i + 200),
+            }))(),
+    ]);
+    for (final part in parts) {
+      for (final row in (part as List)) {
+        final pts = want['${row['points_key']}'];
+        final raw = row['legs'];
+        if (pts == null || raw is! List) continue;
+        final legs = [for (final e in raw) (e as num).toDouble()];
+        if (legs.length != pts.length - 1) continue;
+        final local = '$orgId|${[for (final p in pts) '${p[0].toStringAsFixed(5)},${p[1].toStringAsFixed(5)}'].join(';')}';
+        _legCache[local] = legs;
+      }
     }
   } catch (_) {}
-  return null;
 }

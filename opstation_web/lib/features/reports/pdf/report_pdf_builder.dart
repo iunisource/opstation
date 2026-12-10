@@ -220,6 +220,27 @@ class TripReportContext {
     );
   }
 
+  /// The points (start, verified visits in time order, end) a trip's road distance is asked for;
+  /// empty when there is nothing to join. Same points as [buildRoadDistanceOnly] uses.
+  static List<List<double>> roadPoints({
+    required Map<String, dynamic> trip,
+    required List<Map<String, dynamic>> visits,
+    required Map<String, Map<String, dynamic>> customersById,
+  }) {
+    final base = TripReportContext.build(trip: trip, visits: visits, customersById: customersById);
+    final ordered = base.orderedVerifiedVisits;
+    if (ordered.isEmpty) return const [];
+    final sLat = (trip['start_lat'] as num?)?.toDouble();
+    final sLng = (trip['start_lng'] as num?)?.toDouble();
+    final eLat = (trip['end_lat'] as num?)?.toDouble();
+    final eLng = (trip['end_lng'] as num?)?.toDouble();
+    return [
+      if (sLat != null && sLng != null) [sLat, sLng],
+      for (final v in ordered) [(v['captured_lat'] as num).toDouble(), (v['captured_lng'] as num).toDouble()],
+      if (eLat != null && eLng != null) [eLat, eLng],
+    ];
+  }
+
   /// Distance only: the road distances without the free-visit names, the receipt check or the
   /// planned stops (those are separate reads per trip). For screens that only add up kilometres.
   static Future<TripReportContext> buildRoadDistanceOnly({

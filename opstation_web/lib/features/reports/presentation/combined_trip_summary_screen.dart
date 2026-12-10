@@ -1,5 +1,6 @@
 import '../../../core/utils/report_trail.dart';
 import '../../../core/utils/reimb.dart';
+import '../../../core/utils/route_distances.dart';
 import 'package:flutter/material.dart';
 import '../../team/services/trip_sessions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -64,6 +65,7 @@ class _CombinedTripSummaryScreenState
   int _abandonedCount = 0;
   /// Days (in the range) with a trip measured in a straight line, e.g. 'Thu 3 Dec'.
   List<String> _straightDays = [];
+  String? _straightWhy;
   double _abandonedLeftKm = 0;
 
   @override
@@ -88,6 +90,8 @@ class _CombinedTripSummaryScreenState
       Map<String, Map<String, dynamic>> customers) async {
     var c = await TripReportContext.buildRoadDistanceOnly(trip: trip, visits: visits, customersById: customers);
     for (var a = 0; a < 2 && !c.usedGoogle && _needsRoad(trip, c); a++) {
+      // A reached daily limit (or a missing key) will not clear in a few seconds — do not wait for it.
+      if (const {'daily_limit', 'no_key', 'access', 'too_many_points'}.contains(roadLegsLastFailure)) break;
       await Future.delayed(Duration(milliseconds: 1200 * (a + 1)));
       c = await TripReportContext.buildRoadDistanceOnly(trip: trip, visits: visits, customersById: customers);
     }
@@ -203,6 +207,14 @@ class _CombinedTripSummaryScreenState
       // Road distance per trip (Google via the server, saved per trip; straight
       // lines if unavailable), a few trips at a time.
       final ctxs = List<TripReportContext?>.filled(sessions.length, null);
+      // Saved road distances of every trip in ONE request, so only trips never measured before
+      // go to the server function one by one.
+      resetRoadLegsFailure();
+      await prefetchRoadLegs(orgId, [
+        for (final t in sessions)
+          TripReportContext.roadPoints(
+              trip: t, visits: visitsByTrip[t['id']] ?? const <Map<String, dynamic>>[], customersById: customersById),
+      ]);
       for (var i = 0; i < sessions.length; i += 6) {
         final end = i + 6 > sessions.length ? sessions.length : i + 6;
         final part = await Future.wait([
@@ -282,6 +294,7 @@ class _CombinedTripSummaryScreenState
         _grandAbandonedKm = grandAb;
         _abandonedCount = abCount;
         _straightDays = straightDays;
+        _straightWhy = roadLegsLastFailure;
         _abandonedLeftKm = abKm;
         _loading = false;
       });
@@ -505,7 +518,8 @@ class _CombinedTripSummaryScreenState
               Expanded(
                   child: Text(
                       'Straight-line distance used for ${_straightDays.length} day${_straightDays.length == 1 ? '' : 's'} '
-                      '(road lookup unavailable): ${_straightDays.join(', ')}. These totals may be short — reload before generating.',
+                      '(road lookup unavailable${_straightWhy == 'daily_limit' ? ' — the daily Google road-distance limit was reached' : ''}): '
+                      '${_straightDays.join(', ')}. These totals may be short — reload${_straightWhy == 'daily_limit' ? ' tomorrow or raise the limit' : ''} before generating.',
                       style: const TextStyle(fontSize: 12.5, color: Color(0xFF9A3412)))),
               const SizedBox(width: 8),
               OutlinedButton.icon(
