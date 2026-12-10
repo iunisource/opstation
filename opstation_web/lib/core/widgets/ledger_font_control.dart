@@ -26,6 +26,27 @@ class LedgerFont {
     } catch (_) {}
   }
 
+  static String _scrollKey(String? userId) => 'ledger_full_scroll_${userId ?? 'anon'}';
+
+  /// true = the whole ledger page scrolls; false = only the table scrolls (the default).
+  static bool loadFullScroll(String? userId) {
+    try {
+      return html.window.localStorage[_scrollKey(userId)] == '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void saveFullScroll(String? userId, bool full) {
+    try {
+      if (full) {
+        html.window.localStorage[_scrollKey(userId)] = '1';
+      } else {
+        html.window.localStorage.remove(_scrollKey(userId));
+      }
+    } catch (_) {}
+  }
+
   /// Draws [child] with its text scaled, so every figure in a ledger grows together.
   static Widget scaled(double scale, Widget child) {
     if (scale == 1.0) return child;
@@ -77,6 +98,38 @@ class LedgerFontControl extends StatelessWidget {
         ),
         btn('A+', 16, i < LedgerFont.steps.length - 1, () => onChanged(LedgerFont.steps[i + 1]), 'Larger text'),
       ]),
+    );
+  }
+}
+
+/// "Scroll: Partial | Full". Partial = the table scrolls inside the page (header and filters stay
+/// in view). Full = the whole page scrolls, filters and table together.
+class LedgerScrollToggle extends StatelessWidget {
+  final bool full;
+  final ValueChanged<bool> onChanged;
+  const LedgerScrollToggle({super.key, required this.full, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget seg(String t, bool on, bool value) => InkWell(
+          onTap: on ? null : () => onChanged(value),
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: on ? AppTheme.primary.withOpacity(0.12) : null, borderRadius: BorderRadius.circular(6)),
+            child: Text(t, style: TextStyle(fontSize: 12, fontWeight: on ? FontWeight.w800 : FontWeight.w500, color: on ? AppTheme.primary : AppTheme.textSecondary)),
+          ),
+        );
+    return Tooltip(
+      message: 'Partial: the table scrolls inside the page.\nFull: the whole page scrolls, filters and table together.\nOnly for you.',
+      child: Container(
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: AppTheme.border)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.only(left: 8, right: 2), child: Text('Scroll', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))),
+          seg('Partial', !full, false),
+          seg('Full', full, true),
+        ]),
+      ),
     );
   }
 }

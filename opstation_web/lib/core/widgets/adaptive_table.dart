@@ -56,6 +56,10 @@ class AdaptiveTable<T> extends StatelessWidget {
   /// Desktop row alignment. Top-align when a cell can grow to several lines.
   final CrossAxisAlignment rowAlignment;
 
+  /// true = the table is as tall as its rows and does not scroll by itself, so the page
+  /// around it does the scrolling. false (default) = it fills the space and scrolls inside.
+  final bool fullScroll;
+
   const AdaptiveTable({
     super.key,
     required this.columns,
@@ -65,6 +69,7 @@ class AdaptiveTable<T> extends StatelessWidget {
     this.footer,
     this.striped = true,
     this.rowAlignment = CrossAxisAlignment.center,
+    this.fullScroll = false,
   });
 
   @override
@@ -87,7 +92,7 @@ class AdaptiveTable<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppTheme.border),
       ),
-      child: Column(children: [
+      child: Column(mainAxisSize: fullScroll ? MainAxisSize.min : MainAxisSize.max, children: [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: const BoxDecoration(
@@ -102,8 +107,10 @@ class AdaptiveTable<T> extends StatelessWidget {
           ]),
         ),
         const Divider(height: 1),
-        Expanded(
+        _fit(
           child: ListView.separated(
+            shrinkWrap: fullScroll,
+            physics: fullScroll ? const NeverScrollableScrollPhysics() : null,
             itemCount: rows.length,
             separatorBuilder: (_, __) =>
                 const Divider(height: 1, color: AppTheme.border),
@@ -131,6 +138,8 @@ class AdaptiveTable<T> extends StatelessWidget {
     );
   }
 
+  Widget _fit({required Widget child}) => fullScroll ? child : Expanded(child: child);
+
   Widget _header(AdaptiveColumn<T> c) => Text(
         c.label,
         textAlign: c.align,
@@ -150,9 +159,11 @@ class AdaptiveTable<T> extends StatelessWidget {
         .where((c) => !c.isTitle && !c.isTrailing)
         .toList();
 
-    return Column(children: [
-      Expanded(
+    return Column(mainAxisSize: fullScroll ? MainAxisSize.min : MainAxisSize.max, children: [
+      _fit(
         child: ListView.separated(
+          shrinkWrap: fullScroll,
+          physics: fullScroll ? const NeverScrollableScrollPhysics() : null,
           padding: const EdgeInsets.symmetric(vertical: 4),
           itemCount: rows.length,
           separatorBuilder: (_, __) => const SizedBox(height: 8),

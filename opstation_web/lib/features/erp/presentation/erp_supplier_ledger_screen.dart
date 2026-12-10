@@ -69,11 +69,13 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
   static const _types = ['All', 'Purchase Invoice', 'Purchase Return', 'Receipt (CRV)', 'Payment (CPV)', 'Journal (JV)'];
 
   double _fs = 1.0; // ledger text size, this user only
+  bool _fullScroll = false; // true = the whole page scrolls (this user only)
 
   @override
   void initState() {
     super.initState();
     _fs = LedgerFont.load(ref.read(currentUserProvider)?.id);
+    _fullScroll = LedgerFont.loadFullScroll(ref.read(currentUserProvider)?.id);
     try { _detailed = html.window.localStorage['supp_ledger_view'] == 'detailed'; } catch (_) {}
     try { _groupVen = html.window.localStorage['supp_ledger_group'] == '1'; } catch (_) {}
     _earlyRestore();
@@ -726,6 +728,20 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
   String get _uptoLabel => _dateTo == null ? 'today' : DateFormat('d MMM yy').format(_dateTo!);
   String get _fromLabel => _dateFrom == null ? '' : DateFormat('d MMM yy').format(_dateFrom!);
 
+  Widget _scrollToggle() => LedgerScrollToggle(full: _fullScroll, onChanged: (v) {
+        setState(() => _fullScroll = v);
+        LedgerFont.saveFullScroll(ref.read(currentUserProvider)?.id, v);
+      });
+
+  /// Partial: fills the space left. Full: a fixed block, because the page scrolls.
+  Widget _grow(Widget w) => _fullScroll ? SizedBox(height: 320, child: w) : Expanded(child: w);
+  Widget _growTable(Widget w) => _fullScroll ? SizedBox(width: double.infinity, child: w) : Expanded(child: w);
+
+  /// The screen body. Full: one scrolling page. Partial: fixed header, the table scrolls inside.
+  Widget _page(List<Widget> kids) => _fullScroll
+      ? SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: kids))
+      : Column(crossAxisAlignment: CrossAxisAlignment.start, children: kids);
+
   Widget _fontControl() => LedgerFontControl(scale: _fs, onChanged: (v) {
         setState(() => _fs = v);
         LedgerFont.save(ref.read(currentUserProvider)?.id, v);
@@ -746,7 +762,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
       onTap: () { if (_showDropdown) setState(() => _showDropdown = false); },
       child: Container(
         color: AppTheme.background, padding: context.pagePadding,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: _page([
           // Desktop: title left, actions hard right (a Wrap with spaceBetween
           // collapses to "buttons hugging the title" once the title is narrow).
           // Mobile: title on its own line, actions wrapping beneath.
@@ -982,18 +998,19 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                   onChanged: (v) { setState(() => _typeFilter = v ?? 'All'); _persist(); },
                 )),
               ),
-              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle(), const SizedBox(width: 10), _groupToggle(), const SizedBox(width: 10), _fontControl()],
+              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle(), const SizedBox(width: 10), _groupToggle(), const SizedBox(width: 10), _fontControl(), const SizedBox(width: 10), _scrollToggle()],
             ]),
-            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 10, runSpacing: 8, children: [_viewToggle(), _groupToggle(), _fontControl()])),
+            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 10, runSpacing: 8, children: [_viewToggle(), _groupToggle(), _fontControl(), _scrollToggle()])),
             const SizedBox(height: 12),
           ],
-          if (_loading) const Expanded(child: Center(child: CircularProgressIndicator()))
-          else if (_selectedSupplier == null) Expanded(child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_loading) _grow(const Center(child: CircularProgressIndicator()))
+          else if (_selectedSupplier == null) _grow(Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.person_search_outlined, size: 52, color: AppTheme.textSecondary.withOpacity(0.3)),
             const SizedBox(height: 12),
             const Text('Search and select a supplier to view their ledger', style: TextStyle(color: AppTheme.textSecondary, fontSize: 14)),
           ])))
-          else Expanded(child: LedgerFont.scaled(_fs, AdaptiveTable<Map<String, dynamic>>(
+          else _growTable(LedgerFont.scaled(_fs, AdaptiveTable<Map<String, dynamic>>(
+            fullScroll: _fullScroll,
             rows: _grouped(display, withHeader: true),
             rowAlignment: _detailed ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             empty: const Center(child: Text('No transactions found.', style: TextStyle(color: AppTheme.textSecondary))),
