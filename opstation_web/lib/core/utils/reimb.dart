@@ -33,7 +33,7 @@ Future<ReimbInfo?> reimbSubmit({
       'p_key': key,
       'p_claimant': claimantId,
       'p_lines': [
-        for (final l in lines) {'trip': '${l['trip']}', 'day': ymd(l['day'] as DateTime), 'km': ((l['km'] as num?) ?? 0).toDouble()},
+        for (final l in lines) {'trip': '${l['trip']}', 'day': ymd(l['day'] as DateTime), 'km': ((l['km'] as num?) ?? 0).toDouble(), if (l['straight'] == true) 'straight': true},
       ],
       'p_record': record,
     });

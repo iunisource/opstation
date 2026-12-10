@@ -258,7 +258,7 @@ class _CombinedTripSummaryScreenState
         final ctx = ctxs[si]!;
         if (!ctx.usedGoogle && _needsRoad(t, ctx)) row.straight = true;
         row.km += ctx.totalDistanceKm;
-        tripLines.add({'trip': t['id'], 'day': d, 'km': ctx.totalDistanceKm, 'user': uid});
+        tripLines.add({'trip': t['id'], 'day': d, 'km': ctx.totalDistanceKm, 'user': uid, 'straight': !ctx.usedGoogle && _needsRoad(t, ctx)});
         if (abandoned) {
           row.abandonedKm += ctx.totalDistanceKm;
         } else {

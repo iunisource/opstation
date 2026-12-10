@@ -73,13 +73,32 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
 
   void _snack(String m) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
 
+  /// The claims' trip lines, with the straight-line flag (SQL 497); without it if that is not run yet.
+  Future<List<dynamic>> _linesQuery(String org) async {
+    try {
+      return await _db.from('reimb_lines').select('claim_id, trip_id, day, km, straight').eq('org_id', org).limit(20000);
+    } catch (_) {
+      return await _db.from('reimb_lines').select('claim_id, trip_id, day, km').eq('org_id', org).limit(20000);
+    }
+  }
+
+  /// Days of this claim measured in a straight line (road distance was unavailable when generated).
+  List<String> _straightDaysOf(Map c) {
+    final days = <String>{
+      for (final l in _lines[c['id']] ?? const <Map<String, dynamic>>[])
+        if (l['straight'] == true) '${l['day']}'.substring(0, 10)
+    }.toList()
+      ..sort();
+    return [for (final d in days) _fd(d, 'EEE d MMM')];
+  }
+
   Future<void> _load() async {
     final org = _org;
     if (org == null) return;
     try {
       final r = await Future.wait<dynamic>([
         _db.from('reimb_claims').select().eq('org_id', org).order('last_generated_at', ascending: false).limit(1000),
-        _db.from('reimb_lines').select('claim_id, trip_id, day, km').eq('org_id', org).limit(20000),
+        _linesQuery(org),
         _db.from('reimb_trip_paid').select('trip_id, claim_id, paid_on').eq('org_id', org).limit(20000),
         _db.rpc('reimb_can_approve', params: {'p_org': org}),
         _db.rpc('reimb_can_pay', params: {'p_org': org}),
@@ -414,6 +433,15 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
       Text(c['doc_type'] == 'combined_summary' ? 'Combined Trip Summary' : 'Trip Summary', style: const TextStyle(fontSize: 12.5)),
       Text('${c['trips']} trip${c['trips'] == 1 ? '' : 's'}',
           style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+      if (_straightDaysOf(c).isNotEmpty)
+        Tooltip(
+          message: 'Straight-line distance used on: ${_straightDaysOf(c).join(', ')}',
+          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.warning_amber_rounded, size: 13, color: Color(0xFFC2410C)),
+            SizedBox(width: 3),
+            Text('Straight-line km', style: TextStyle(fontSize: 11, color: Color(0xFFC2410C), fontWeight: FontWeight.w600)),
+          ]),
+        ),
     ]);
     final money = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(amt == null ? '—' : _rs(amt), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
@@ -602,6 +630,26 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(8)),
                   child: Text('${c['note']}', style: const TextStyle(fontSize: 12.5, color: Color(0xFFB91C1C))),
+                ),
+              ],
+              if (c['status'] != 'rejected' && _straightDaysOf(c).isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7ED),
+                      border: Border.all(color: const Color(0xFFFB923C)),
+                      borderRadius: BorderRadius.circular(8)),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Icon(Icons.warning_amber_rounded, size: 18, color: Color(0xFFC2410C)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(
+                            'Straight-line distance was used for ${_straightDaysOf(c).join(', ')}: the road distance was unavailable when this sheet was generated, so these days may be short. '
+                            '${c['status'] == 'pending' ? 'Generate the Combined Trip Summary again before approving.' : c['status'] == 'approved' ? 'Cancel the approval and generate the sheet again.' : 'It is already paid.'}',
+                            style: const TextStyle(fontSize: 12.5, color: Color(0xFF9A3412)))),
+                  ]),
                 ),
               ],
               if (c['status'] == 'approved' && c['advice_id'] != null) ...[
