@@ -38,6 +38,8 @@ class _DayRow {
   /// restarted). Counted, but flagged so a manager can approve or strike it.
   double abandonedKm = 0;
   int trips = 0;
+  /// A trip of this day was measured in a straight line (road distance was unavailable).
+  bool straight = false;
   _DayRow({required this.date, required this.userId, required this.salesperson});
 }
 
@@ -60,6 +62,8 @@ class _CombinedTripSummaryScreenState
   // Abandoned trips (ended with no visits) are left out unless switched on.
   bool _includeAbandoned = false;
   int _abandonedCount = 0;
+  /// Days (in the range) with a trip measured in a straight line, e.g. 'Thu 3 Dec'.
+  List<String> _straightDays = [];
   double _abandonedLeftKm = 0;
 
   @override
@@ -68,6 +72,26 @@ class _CombinedTripSummaryScreenState
     final now = DateTime.now();
     _range = DateTimeRange(start: DateTime(now.year, now.month, 1), end: now);
     _load();
+  }
+
+  /// A trip needs a road lookup only when it has two or more points to join.
+  static bool _needsRoad(Map<String, dynamic> trip, TripReportContext c) {
+    final n = (trip['start_lat'] != null && trip['start_lng'] != null ? 1 : 0) +
+        c.orderedVerifiedVisits.length +
+        (trip['end_lat'] != null && trip['end_lng'] != null ? 1 : 0);
+    return n >= 2;
+  }
+
+  /// Road distance of one trip. If the server does not answer (the report would quietly fall back
+  /// to a shorter straight line), ask again twice before giving up.
+  static Future<TripReportContext> _measure(Map<String, dynamic> trip, List<Map<String, dynamic>> visits,
+      Map<String, Map<String, dynamic>> customers) async {
+    var c = await TripReportContext.buildRoadDistanceOnly(trip: trip, visits: visits, customersById: customers);
+    for (var a = 0; a < 2 && !c.usedGoogle && _needsRoad(trip, c); a++) {
+      await Future.delayed(Duration(milliseconds: 1200 * (a + 1)));
+      c = await TripReportContext.buildRoadDistanceOnly(trip: trip, visits: visits, customersById: customers);
+    }
+    return c;
   }
 
   Future<void> _load() async {
@@ -179,14 +203,14 @@ class _CombinedTripSummaryScreenState
       // Road distance per trip (Google via the server, saved per trip; straight
       // lines if unavailable), a few trips at a time.
       final ctxs = List<TripReportContext?>.filled(sessions.length, null);
-      for (var i = 0; i < sessions.length; i += 12) {
-        final end = i + 12 > sessions.length ? sessions.length : i + 12;
+      for (var i = 0; i < sessions.length; i += 6) {
+        final end = i + 6 > sessions.length ? sessions.length : i + 6;
         final part = await Future.wait([
           for (var k = i; k < end; k++)
-            TripReportContext.buildRoadDistanceOnly(
-              trip: sessions[k],
-              visits: visitsByTrip[sessions[k]['id']] ?? const <Map<String, dynamic>>[],
-              customersById: customersById,
+            _measure(
+              sessions[k],
+              visitsByTrip[sessions[k]['id']] ?? const <Map<String, dynamic>>[],
+              customersById,
             ),
         ]);
         for (var k = i; k < end; k++) {
@@ -217,6 +241,7 @@ class _CombinedTripSummaryScreenState
           () => _DayRow(date: d, userId: uid, salesperson: t['user_name'] as String? ?? '-'),
         );
         final ctx = ctxs[si]!;
+        if (!ctx.usedGoogle && _needsRoad(t, ctx)) row.straight = true;
         row.km += ctx.totalDistanceKm;
         tripLines.add({'trip': t['id'], 'day': d, 'km': ctx.totalDistanceKm, 'user': uid});
         if (abandoned) {
@@ -237,6 +262,11 @@ class _CombinedTripSummaryScreenState
           final s = a.salesperson.compareTo(b.salesperson);
           return s != 0 ? s : a.date.compareTo(b.date);
         });
+      final straightDays = [
+        for (final r in rows)
+          if (r.straight)
+            '${DateFormat('EEE d MMM').format(r.date)}${_selectedUserId == null ? ' (${r.salesperson})' : ''}'
+      ];
       final grand = rows.fold<double>(0, (s, r) => s + r.km);
       final grandAb = rows.fold<double>(0, (s, r) => s + r.abandonedKm);
       final grandLw = rows.fold<double>(0, (s, r) => s + (r.lastWeekKm ?? 0));
@@ -251,6 +281,7 @@ class _CombinedTripSummaryScreenState
         _grandLastWeekKm = grandLw;
         _grandAbandonedKm = grandAb;
         _abandonedCount = abCount;
+        _straightDays = straightDays;
         _abandonedLeftKm = abKm;
         _loading = false;
       });
@@ -262,7 +293,28 @@ class _CombinedTripSummaryScreenState
     }
   }
 
-  Future<void> _generatePdf() => withGenerating(context, () => _generatePdfRun());
+  Future<void> _generatePdf() async {
+    if (_straightDays.isNotEmpty) {
+      // false = reload first, true = generate anyway, null = closed.
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Some distances are straight-line'),
+          content: Text('Road distance could not be fetched for: ${_straightDays.join(', ')}.\n\n'
+              'Those days are measured in a straight line, so the total can be lower than the road distance, '
+              'and the claim would be recorded with that lower number. Reload to try again, or generate anyway.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Generate anyway')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Reload')),
+          ],
+        ),
+      );
+      if (go == null || !mounted) return;
+      if (go == false) { await _load(); return; }
+    }
+    if (!mounted) return;
+    await withGenerating(context, () => _generatePdfRun());
+  }
 
   Future<void> _generatePdfRun() async {
     try {
@@ -304,6 +356,7 @@ class _CombinedTripSummaryScreenState
                 date: r.date,
                 salesperson: r.salesperson,
                 routes: r.routes.join(', ') +
+                    (r.straight ? '  [STRAIGHT-LINE distance - road lookup unavailable, may be short]' : '') +
                     (r.abandonedKm > 0.005
                         ? '  [REVIEW: incl. ${r.abandonedKm.toStringAsFixed(2)} km from an abandoned trip — no visits]'
                         : ''),
@@ -438,6 +491,28 @@ class _CombinedTripSummaryScreenState
             style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
           )),
         ]),
+        if (!_loading && _error == null && _straightDays.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+                color: const Color(0xFFFFF7ED),
+                border: Border.all(color: const Color(0xFFFB923C)),
+                borderRadius: BorderRadius.circular(8)),
+            child: Row(children: [
+              const Icon(Icons.warning_amber_rounded, size: 18, color: Color(0xFFC2410C)),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(
+                      'Straight-line distance used for ${_straightDays.length} day${_straightDays.length == 1 ? '' : 's'} '
+                      '(road lookup unavailable): ${_straightDays.join(', ')}. These totals may be short — reload before generating.',
+                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF9A3412)))),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                  onPressed: _load, icon: const Icon(Icons.refresh, size: 16), label: const Text('Reload')),
+            ]),
+          ),
+        ],
         const SizedBox(height: 8),
         if (_loading)
           const Expanded(child: Center(child: CircularProgressIndicator()))
