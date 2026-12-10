@@ -15,7 +15,13 @@ final Map<String, List<double>> _legCache = {};
 /// Why the last server lookup gave no road distance ('daily_limit', 'google_failed', 'timeout', ...);
 /// null until one fails. Lets a screen skip pointless retries (a reached daily limit will not clear).
 String? roadLegsLastFailure;
-void resetRoadLegsFailure() => roadLegsLastFailure = null;
+
+/// Every distinct reason a lookup failed since [resetRoadLegsFailure] (shown to help find the cause).
+final Set<String> roadLegsFailureReasons = {};
+void resetRoadLegsFailure() {
+  roadLegsLastFailure = null;
+  roadLegsFailureReasons.clear();
+}
 final _legInflight = PendingLookups<List<double>?>();
 
 @visibleForTesting
@@ -62,9 +68,11 @@ Future<List<double>?> _fetch(String orgId, List<List<double>> points) async {
       if (legs.length == points.length - 1) return legs;
     } else if (data is Map) {
       roadLegsLastFailure = '${data['reason'] ?? 'no_legs'}';
+      roadLegsFailureReasons.add(roadLegsLastFailure!);
     }
   } catch (_) {
     roadLegsLastFailure = 'error';
+    roadLegsFailureReasons.add('error');
   }
   return null;
 }

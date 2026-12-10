@@ -66,6 +66,7 @@ class _CombinedTripSummaryScreenState
   /// Days (in the range) with a trip measured in a straight line, e.g. 'Thu 3 Dec'.
   List<String> _straightDays = [];
   String? _straightWhy;
+  List<String> _failReasons = [];
   double _abandonedLeftKm = 0;
 
   @override
@@ -78,6 +79,8 @@ class _CombinedTripSummaryScreenState
 
   /// A trip needs a road lookup only when it has two or more points to join.
   static bool _needsRoad(Map<String, dynamic> trip, TripReportContext c) {
+    // No verified visit = nothing to measure (the report skips the road lookup), so it is not a fallback.
+    if (c.orderedVerifiedVisits.isEmpty) return false;
     final n = (trip['start_lat'] != null && trip['start_lng'] != null ? 1 : 0) +
         c.orderedVerifiedVisits.length +
         (trip['end_lat'] != null && trip['end_lng'] != null ? 1 : 0);
@@ -295,6 +298,7 @@ class _CombinedTripSummaryScreenState
         _abandonedCount = abCount;
         _straightDays = straightDays;
         _straightWhy = roadLegsLastFailure;
+        _failReasons = roadLegsFailureReasons.toList()..sort();
         _abandonedLeftKm = abKm;
         _loading = false;
       });
@@ -518,7 +522,7 @@ class _CombinedTripSummaryScreenState
               Expanded(
                   child: Text(
                       'Straight-line distance used for ${_straightDays.length} day${_straightDays.length == 1 ? '' : 's'} '
-                      '(road lookup unavailable${_straightWhy == 'daily_limit' ? ' — the daily Google road-distance limit was reached' : ''}): '
+                      '(road lookup unavailable${_straightWhy == 'daily_limit' ? ' — the daily Google road-distance limit was reached' : ''}${_failReasons.isEmpty ? '' : ' [${_failReasons.join(', ')}]'}): '
                       '${_straightDays.join(', ')}. These totals may be short — reload${_straightWhy == 'daily_limit' ? ' tomorrow or raise the limit' : ''} before generating.',
                       style: const TextStyle(fontSize: 12.5, color: Color(0xFF9A3412)))),
               const SizedBox(width: 8),
