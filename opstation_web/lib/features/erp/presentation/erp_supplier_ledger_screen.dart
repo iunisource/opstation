@@ -16,6 +16,7 @@ import '../../../core/widgets/saving_overlay.dart';
 import '../services/ledger_particulars.dart';
 import '../widgets/price_check_dialog.dart';
 import '../widgets/ledger_voucher_print_button.dart';
+import '../../../core/widgets/ledger_font_control.dart';
 import '../../../core/widgets/adaptive_table.dart';
 import '../../../core/widgets/adaptive_master_detail.dart';
 import '../../auth/auth_controller.dart';
@@ -67,9 +68,12 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
 
   static const _types = ['All', 'Purchase Invoice', 'Purchase Return', 'Receipt (CRV)', 'Payment (CPV)', 'Journal (JV)'];
 
+  double _fs = 1.0; // ledger text size, this user only
+
   @override
   void initState() {
     super.initState();
+    _fs = LedgerFont.load(ref.read(currentUserProvider)?.id);
     try { _detailed = html.window.localStorage['supp_ledger_view'] == 'detailed'; } catch (_) {}
     try { _groupVen = html.window.localStorage['supp_ledger_group'] == '1'; } catch (_) {}
     _earlyRestore();
@@ -722,6 +726,11 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
   String get _uptoLabel => _dateTo == null ? 'today' : DateFormat('d MMM yy').format(_dateTo!);
   String get _fromLabel => _dateFrom == null ? '' : DateFormat('d MMM yy').format(_dateFrom!);
 
+  Widget _fontControl() => LedgerFontControl(scale: _fs, onChanged: (v) {
+        setState(() => _fs = v);
+        LedgerFont.save(ref.read(currentUserProvider)?.id, v);
+      });
+
   @override
   Widget build(BuildContext context) {
     final display = _displayEntries;
@@ -973,9 +982,9 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                   onChanged: (v) { setState(() => _typeFilter = v ?? 'All'); _persist(); },
                 )),
               ),
-              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle(), const SizedBox(width: 10), _groupToggle()],
+              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle(), const SizedBox(width: 10), _groupToggle(), const SizedBox(width: 10), _fontControl()],
             ]),
-            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 10, runSpacing: 8, children: [_viewToggle(), _groupToggle()])),
+            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 10, runSpacing: 8, children: [_viewToggle(), _groupToggle(), _fontControl()])),
             const SizedBox(height: 12),
           ],
           if (_loading) const Expanded(child: Center(child: CircularProgressIndicator()))
@@ -984,13 +993,13 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
             const SizedBox(height: 12),
             const Text('Search and select a supplier to view their ledger', style: TextStyle(color: AppTheme.textSecondary, fontSize: 14)),
           ])))
-          else Expanded(child: AdaptiveTable<Map<String, dynamic>>(
+          else Expanded(child: LedgerFont.scaled(_fs, AdaptiveTable<Map<String, dynamic>>(
             rows: _grouped(display, withHeader: true),
             rowAlignment: _detailed ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             empty: const Center(child: Text('No transactions found.', style: TextStyle(color: AppTheme.textSecondary))),
             columns: [
               AdaptiveColumn(
-                label: 'Date', width: 90,
+                label: 'Date', width: 90 * _fs,
                 cell: (e) {
                   final syn = _synthCell(e, 'date'); if (syn != null) return syn;
                   final dt = DateTime.tryParse(e['date'] as String? ?? '');
@@ -998,7 +1007,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 },
               ),
               AdaptiveColumn(
-                label: 'Voucher', width: 100, isTitle: true,
+                label: 'Voucher', width: 100 * _fs, isTitle: true,
                 cell: (e) => _synthCell(e, 'voucher') ?? MouseRegion(
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
@@ -1014,7 +1023,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 cell: (e) => _synthCell(e, 'desc') ?? (e['_child'] == true ? Padding(padding: const EdgeInsets.only(left: 14), child: _descCell(e)) : _descCell(e)),
               ),
               AdaptiveColumn(
-                label: 'Type', width: 80,
+                label: 'Type', width: 80 * _fs,
                 cell: (e) {
                   final syn = _synthCell(e, 'type'); if (syn != null) return syn;
                   final type = e['type'] as String;
@@ -1026,7 +1035,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 },
               ),
               AdaptiveColumn(
-                label: 'Debit', width: 110, align: TextAlign.right,
+                label: 'Debit', width: 110 * _fs, align: TextAlign.right,
                 cell: (e) {
                   final syn = _synthCell(e, 'debit'); if (syn != null) return syn;
                   final d = e['debit'] as double;
@@ -1035,7 +1044,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 },
               ),
               AdaptiveColumn(
-                label: 'Credit', width: 110, align: TextAlign.right,
+                label: 'Credit', width: 110 * _fs, align: TextAlign.right,
                 cell: (e) {
                   final syn = _synthCell(e, 'credit'); if (syn != null) return syn;
                   final c = e['credit'] as double;
@@ -1044,7 +1053,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 },
               ),
               AdaptiveColumn(
-                label: 'Balance', width: 110, align: TextAlign.right, isTrailing: true,
+                label: 'Balance', width: 110 * _fs, align: TextAlign.right, isTrailing: true,
                 cell: (e) {
                   final syn = _synthCell(e, 'balance'); if (syn != null) return syn;
                   final b = e['display_balance'] as double;
@@ -1085,7 +1094,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                 ],
               ]),
             ),
-          )),
+          ))),
         ]),
       ),
     );

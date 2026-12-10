@@ -21,6 +21,7 @@ import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import '../widgets/price_check_dialog.dart';
 import '../widgets/ledger_voucher_print_button.dart';
+import '../../../core/widgets/ledger_font_control.dart';
 import '../../../core/format/time_format.dart';
 
 class ErpCustomerLedgerScreen extends ConsumerStatefulWidget {
@@ -70,9 +71,12 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
   // Opened from the Customer Balance Report (?from=cbr): show a way back to it.
   bool _fromCbr = false;
 
+  double _fs = 1.0; // ledger text size, this user only
+
   @override
   void initState() {
     super.initState();
+    _fs = LedgerFont.load(ref.read(currentUserProvider)?.id);
     try { _detailed = html.window.localStorage['cust_ledger_view'] == 'detailed'; } catch (_) {}
     try {
       final href = html.window.location.href;
@@ -886,6 +890,11 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
   String get _uptoLabel => _dateTo == null ? 'today' : DateFormat('d MMM yy').format(_dateTo!);
   String get _fromLabel => _dateFrom == null ? '' : DateFormat('d MMM yy').format(_dateFrom!);
 
+  Widget _fontControl() => LedgerFontControl(scale: _fs, onChanged: (v) {
+        setState(() => _fs = v);
+        LedgerFont.save(ref.read(currentUserProvider)?.id, v);
+      });
+
   /// The customer picker: one button that shows who is selected and opens the search window.
   Widget _customerButton() {
     final c = _selectedCustomer;
@@ -1156,9 +1165,9 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                   onChanged: (v) { setState(() => _typeFilter = v ?? 'All'); _persist(); },
                 )),
               ),
-              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle()],
+              if (!context.isMobile) ...[const SizedBox(width: 10), _viewToggle(), const SizedBox(width: 10), _fontControl()],
             ]),
-            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: _viewToggle()),
+            if (context.isMobile) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 10, runSpacing: 8, children: [_viewToggle(), _fontControl()])),
             const SizedBox(height: 12),
           ],
           if (!_loading && _selectedCustomer != null && _pendingCheques.isNotEmpty) _buildPdcCard(),
@@ -1168,13 +1177,13 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
             const SizedBox(height: 12),
             const Text('Search and select a customer to view their ledger', style: TextStyle(color: AppTheme.textSecondary, fontSize: 14)),
           ])))
-          else Expanded(child: AdaptiveTable<Map<String, dynamic>>(
+          else Expanded(child: LedgerFont.scaled(_fs, AdaptiveTable<Map<String, dynamic>>(
             rows: display,
             rowAlignment: _detailed ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             empty: const Center(child: Text('No transactions found.', style: TextStyle(color: AppTheme.textSecondary))),
             columns: [
               AdaptiveColumn(
-                label: 'Date', width: 90,
+                label: 'Date', width: 90 * _fs,
                 cell: (e) {
                   final dt = DateTime.tryParse(e['date'] as String? ?? '');
                   return Text(dt != null ? DateFormat('d MMM yy').format(dt) : '-', style: const TextStyle(fontSize: 12));
@@ -1182,7 +1191,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
               ),
               // Voucher is the card title on mobile: it is the thing you scan for.
               AdaptiveColumn(
-                label: 'Voucher', width: 100, isTitle: true,
+                label: 'Voucher', width: 100 * _fs, isTitle: true,
                 cell: (e) => MouseRegion(
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
@@ -1198,7 +1207,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                 cell: (e) => _descCell(e),
               ),
               AdaptiveColumn(
-                label: 'Type', width: 80,
+                label: 'Type', width: 80 * _fs,
                 cell: (e) {
                   final type = e['type'] as String;
                   return Align(alignment: Alignment.centerLeft, child: Container(
@@ -1209,7 +1218,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                 },
               ),
               AdaptiveColumn(
-                label: 'Debit', width: 110, align: TextAlign.right,
+                label: 'Debit', width: 110 * _fs, align: TextAlign.right,
                 cell: (e) {
                   final d = e['debit'] as double;
                   return Text(d > 0 ? 'Rs. ${money(d)}' : '-',
@@ -1218,7 +1227,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                 },
               ),
               AdaptiveColumn(
-                label: 'Credit', width: 110, align: TextAlign.right,
+                label: 'Credit', width: 110 * _fs, align: TextAlign.right,
                 cell: (e) {
                   final c = e['credit'] as double;
                   return Text(c > 0 ? 'Rs. ${money(c)}' : '-',
@@ -1229,7 +1238,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
               // Balance is the trailing figure on the mobile card — the number
               // a shopkeeper or an owner actually opens the ledger to see.
               AdaptiveColumn(
-                label: 'Balance', width: 110, align: TextAlign.right, isTrailing: true,
+                label: 'Balance', width: 110 * _fs, align: TextAlign.right, isTrailing: true,
                 cell: (e) {
                   final b = e['display_balance'] as double;
                   return Text('Rs. ${money(b)}',
@@ -1270,7 +1279,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                 ],
               ]),
             ),
-          )),
+          ))),
         ]),
       ),
     );
