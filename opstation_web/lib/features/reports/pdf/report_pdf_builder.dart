@@ -220,6 +220,15 @@ class TripReportContext {
     );
   }
 
+  /// Distance only: the road distances without the free-visit names, the receipt check or the
+  /// planned stops (those are separate reads per trip). For screens that only add up kilometres.
+  static Future<TripReportContext> buildRoadDistanceOnly({
+    required Map<String, dynamic> trip,
+    required List<Map<String, dynamic>> visits,
+    required Map<String, Map<String, dynamic>> customersById,
+  }) =>
+      _buildRoadDistances(trip: trip, visits: visits, customersById: customersById);
+
   /// The same context with the start and end place names set (a name that is null leaves the address as it was).
   TripReportContext withAddresses(String? start, String? end) => TripReportContext(
         trip: trip,

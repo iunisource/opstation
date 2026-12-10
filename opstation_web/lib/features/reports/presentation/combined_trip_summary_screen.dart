@@ -85,36 +85,46 @@ class _CombinedTripSummaryScreenState
     });
     try {
       final client = Supabase.instance.client;
-      final users = await client
-          .from('users')
-          .select('id, name')
-          .eq('org_id', orgId)
-          .eq('role', 'salesperson');
-
-      // Load one extra week before the range so each day can show the
-      // distance of the same weekday last week.
+      // Everything that does not depend on anything else is read at the same time.
       final rangeStart = DateTime(_range!.start.year, _range!.start.month, _range!.start.day);
+      // One extra week before the range so each day can show last week's distance.
       final start = rangeStart.subtract(const Duration(days: 7));
       final end = _range!.end.add(const Duration(days: 1));
-      final List<Map<String, dynamic>> trips;
-      if (_selectedUserId != null) {
-        trips = await client
+      Future<List<Map<String, dynamic>>> loadTrips() async {
+        if (_selectedUserId != null) {
+          final r = await client
+              .from('trips')
+              .select()
+              .eq('org_id', orgId)
+              .eq('user_id', _selectedUserId!)
+              .gte('started_at', start.toUtc().toIso8601String())
+              .lte('started_at', end.toUtc().toIso8601String())
+              .order('started_at', ascending: true);
+          return List<Map<String, dynamic>>.from(r);
+        }
+        final r = await client
             .from('trips')
             .select()
             .eq('org_id', orgId)
-            .eq('user_id', _selectedUserId!)
             .gte('started_at', start.toUtc().toIso8601String())
             .lte('started_at', end.toUtc().toIso8601String())
             .order('started_at', ascending: true);
-      } else {
-        trips = await client
-            .from('trips')
-            .select()
-            .eq('org_id', orgId)
-            .gte('started_at', start.toUtc().toIso8601String())
-            .lte('started_at', end.toUtc().toIso8601String())
-            .order('started_at', ascending: true);
+        return List<Map<String, dynamic>>.from(r);
       }
+      Future<List<Map<String, dynamic>>> loadUsers() async {
+        final r = await client.from('users').select('id, name').eq('org_id', orgId).eq('role', 'salesperson');
+        return List<Map<String, dynamic>>.from(r);
+      }
+      final first = await Future.wait<dynamic>([
+        loadUsers(),
+        loadTrips(),
+        reimbRateForScreen(orgId),
+        reimbAllowanceForScreen(orgId),
+      ]);
+      final users = first[0] as List<Map<String, dynamic>>;
+      final trips = first[1] as List<Map<String, dynamic>>;
+      final rate = first[2] as double?;
+      final allow = first[3] as double?;
 
       final tripList = List<Map<String, dynamic>>.from(trips);
       final tripIds = tripList.map((t) => t['id'] as String).toList();
@@ -123,12 +133,16 @@ class _CombinedTripSummaryScreenState
       final customersById = <String, Map<String, dynamic>>{};
       if (tripIds.isNotEmpty) {
         final v = <Map<String, dynamic>>[];
-        for (var i = 0; i < tripIds.length; i += 40) {
-          final batch = tripIds.sublist(
-              i, i + 40 > tripIds.length ? tripIds.length : i + 40);
-          final rows =
-              await client.from('visits').select().inFilter('trip_id', batch);
-          v.addAll(List<Map<String, dynamic>>.from(rows));
+        // All the batches at once (they used to be one after another).
+        final vParts = await Future.wait([
+          for (var i = 0; i < tripIds.length; i += 40)
+            (() async => List<Map<String, dynamic>>.from(await client
+                .from('visits')
+                .select()
+                .inFilter('trip_id', tripIds.sublist(i, i + 40 > tripIds.length ? tripIds.length : i + 40))))(),
+        ]);
+        for (final part in vParts) {
+          v.addAll(part);
         }
         for (final row in v) {
           final m = Map<String, dynamic>.from(row);
@@ -139,14 +153,15 @@ class _CombinedTripSummaryScreenState
             .whereType<String>()
             .toSet()
             .toList();
-        for (var i = 0; i < custIds.length; i += 40) {
-          final batch = custIds.sublist(
-              i, i + 40 > custIds.length ? custIds.length : i + 40);
-          final c = await client
-              .from('customers')
-              .select('id, shop_name, code')
-              .inFilter('id', batch);
-          for (final row in c) {
+        final cParts = await Future.wait([
+          for (var i = 0; i < custIds.length; i += 40)
+            (() async => List<Map<String, dynamic>>.from(await client
+                .from('customers')
+                .select('id, shop_name, code')
+                .inFilter('id', custIds.sublist(i, i + 40 > custIds.length ? custIds.length : i + 40))))(),
+        ]);
+        for (final part in cParts) {
+          for (final row in part) {
             final m = Map<String, dynamic>.from(row);
             customersById[m['id'] as String] = m;
           }
@@ -164,11 +179,11 @@ class _CombinedTripSummaryScreenState
       // Road distance per trip (Google via the server, saved per trip; straight
       // lines if unavailable), a few trips at a time.
       final ctxs = List<TripReportContext?>.filled(sessions.length, null);
-      for (var i = 0; i < sessions.length; i += 6) {
-        final end = i + 6 > sessions.length ? sessions.length : i + 6;
+      for (var i = 0; i < sessions.length; i += 12) {
+        final end = i + 12 > sessions.length ? sessions.length : i + 12;
         final part = await Future.wait([
           for (var k = i; k < end; k++)
-            TripReportContext.buildRoad(
+            TripReportContext.buildRoadDistanceOnly(
               trip: sessions[k],
               visits: visitsByTrip[sessions[k]['id']] ?? const <Map<String, dynamic>>[],
               customersById: customersById,
@@ -223,13 +238,11 @@ class _CombinedTripSummaryScreenState
           return s != 0 ? s : a.date.compareTo(b.date);
         });
       final grand = rows.fold<double>(0, (s, r) => s + r.km);
-      final rate = await reimbRateForScreen(ref.read(currentUserProvider)?.orgId);
-      final allow = await reimbAllowanceForScreen(ref.read(currentUserProvider)?.orgId);
       final grandAb = rows.fold<double>(0, (s, r) => s + r.abandonedKm);
       final grandLw = rows.fold<double>(0, (s, r) => s + (r.lastWeekKm ?? 0));
 
       setState(() {
-        _users = List<Map<String, dynamic>>.from(users);
+        _users = users;
         _rows = rows;
         _rate = rate;
         _allow = allow;
