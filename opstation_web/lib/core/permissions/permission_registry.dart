@@ -89,6 +89,7 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('customers', 'Customers', PermKind.doc, '/customers'),
     PermItem('quotation', 'Quotation', PermKind.doc, '/erp/quotation'),
     PermItem('so', 'Sales Orders', PermKind.doc, '/erp/sales'),
+    PermItem('pdf_import', 'Import from PDF', PermKind.doc, '/erp/pdf-import'),
     PermItem('field_orders', 'Field Orders', PermKind.doc, '/erp/field-orders'),
     PermItem('field_returns', 'Field Returns', PermKind.doc, '/erp/field-returns'),
     PermItem('retailer_orders', 'Retailer Orders', PermKind.doc, '/erp/retailer-orders'),
