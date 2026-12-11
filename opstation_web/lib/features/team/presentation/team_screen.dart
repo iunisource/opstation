@@ -95,7 +95,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
       if (r.isEmpty) continue;
       counts[r] = (counts[r] ?? 0) + 1;
     }
-    const order = ['masterAdmin', 'admin', 'erpUser', 'accountant', 'dispatchManager', 'salesperson', 'surveyor', 'auditor', 'driver'];
+    const order = ['masterAdmin', 'admin', 'erpUser', 'accountant', 'dispatchManager', 'salesperson', 'surveyor', 'auditor', 'storekeeper', 'driver'];
     final roles = counts.keys.toList()
       ..sort((a, b) {
         final ia = order.indexOf(a), ib = order.indexOf(b);
@@ -133,6 +133,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
       case 'dispatchManager': return const Color(0xFF06B6D4);
       case 'surveyor': return const Color(0xFFEC4899);
       case 'auditor': return const Color(0xFFDB2777);
+      case 'storekeeper': return const Color(0xFF0D9488);
       case 'accountant': return const Color(0xFF4F46E5);
       default: return AppTheme.textSecondary;
     }
@@ -147,6 +148,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
       case 'dispatchManager': return 'Dispatch Manager';
       case 'surveyor': return 'Surveyor';
       case 'auditor': return 'Auditor';
+      case 'storekeeper': return 'Storekeeper';
       case 'accountant': return 'Accountant';
       case 'erpUser': return 'ERP User';
       case 'superAdmin': return 'Super Admin';
@@ -167,7 +169,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
   /// check in `create-team-user`: admins may only manage field roles;
   /// masterAdmins may also make admins; superAdmins may also make masters.
   List<String> _assignableRoles(String? viewerRole) {
-    const field = ['salesperson', 'driver', 'surveyor', 'auditor', 'dispatchManager', 'accountant'];
+    const field = ['salesperson', 'driver', 'surveyor', 'auditor', 'storekeeper', 'dispatchManager', 'accountant'];
     switch (viewerRole) {
       case 'superAdmin':
         return ['masterAdmin', 'admin', ...field];
