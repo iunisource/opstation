@@ -1295,6 +1295,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     } catch (_) {/* discount tables not set up yet */}
     if (!mounted) return;
 
+    bool saving = false; // true while the save is running: button shows progress, double taps ignored
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -1503,14 +1504,15 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(), child: const Text('Cancel')),
+            TextButton(onPressed: saving ? null : () => Navigator.of(ctx, rootNavigator: true).pop(), child: const Text('Cancel')),
             ElevatedButton(
-              onPressed: () async {
+              onPressed: saving ? null : () async {
                 if (shopCtrl.text.trim().isEmpty || codeCtrl.text.trim().isEmpty) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
                     const SnackBar(content: Text('Customer name and code are required')));
                   return;
                 }
+                setS(() => saving = true);
                 final orgId = ref.read(currentUserProvider)?.orgId;
                 final lat = double.tryParse(latCtrl.text.trim());
                 final lng = double.tryParse(lngCtrl.text.trim());
@@ -1526,7 +1528,10 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                         orgId: orgId, lat: lat, lng: lng,
                         excludeCustomerId: customer?['id'] as String?,
                         customerLabel: '${codeCtrl.text.trim()} ${shopCtrl.text.trim()}'.trim());
-                    if (!go) return;
+                    if (!go) {
+                      if (ctx.mounted) setS(() => saving = false);
+                      return;
+                    }
                     locWarned = true;
                   }
                 }
@@ -1591,13 +1596,20 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   _load();
                 } catch (e) {
                   if (ctx.mounted) {
+                    setS(() => saving = false);
                     ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
                       content: Text('Failed: ${e.toString().split('\n').first}'),
                     ));
                   }
                 }
               },
-              child: Text(customer == null ? 'Add' : 'Save'),
+              child: saving
+                  ? Row(mainAxisSize: MainAxisSize.min, children: [
+                      const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 8),
+                      Text(customer == null ? 'Adding…' : 'Saving…'),
+                    ])
+                  : Text(customer == null ? 'Add' : 'Save'),
             ),
           ],
         ),
