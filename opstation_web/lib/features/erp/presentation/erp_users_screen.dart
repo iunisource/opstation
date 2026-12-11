@@ -40,7 +40,7 @@ class _ErpUsersScreenState extends ConsumerState<ErpUsersScreen> {
           .from('users')
           .select()
           .eq('org_id', orgId)
-          .eq('role', 'erpUser')
+          .inFilter('role', ['erpUser', 'storekeeper'])
           .order('name');
       final userIds = (users as List).map((u) => u['id'] as String).toList();
       Map<String, List<String>> branchMap = {};

@@ -408,7 +408,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                                     onPressed: () => _openDriverHistory(context, u),
                                     tooltip: 'Delivery History',
                                   ),
-                                if (role == 'erpUser' && (viewerRole == 'admin' || viewerRole == 'masterAdmin'))
+                                if ((role == 'erpUser' || role == 'storekeeper') && (viewerRole == 'admin' || viewerRole == 'masterAdmin'))
                                   IconButton(
                                     icon: const Icon(Icons.admin_panel_settings_outlined, size: 18, color: AppTheme.primary),
                                     onPressed: () => context.go('/erp/users?edit=${Uri.encodeComponent('${u['id']}')}'),
