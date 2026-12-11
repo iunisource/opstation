@@ -248,8 +248,10 @@ class _KeeperViewState extends ConsumerState<_KeeperView> {
         Row(children: [
           const Expanded(child: Text('Stock counts', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
           OutlinedButton.icon(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh, size: 16), label: const Text('Refresh')),
-          const SizedBox(width: 8),
-          ElevatedButton.icon(onPressed: _busy ? null : _startQuick, icon: const Icon(Icons.playlist_add_check, size: 18), label: const Text("Start today's quick count")),
+          if (groups.isEmpty) ...[
+            const SizedBox(width: 8),
+            ElevatedButton.icon(onPressed: _busy ? null : _startQuick, icon: const Icon(Icons.playlist_add_check, size: 18), label: const Text("Start today's quick count")),
+          ],
         ]),
         const SizedBox(height: 4),
         const Text('Count what is on the shelf. You will not see the book quantity.', style: TextStyle(color: AppTheme.textSecondary)),
@@ -815,7 +817,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
                 const SizedBox(width: 6),
                 OutlinedButton(onPressed: _busy ? null : () => _decide(p, 'rejected'), child: const Text('Reject')),
               ])
-            : const Text('Not ready');
+            : Text(countStatus == 'counting' ? 'Still being counted' : 'Waiting for recount', style: const TextStyle(color: Color(0xFFB45309)));
     }
     Color? dc;
     if (diff != null && diff.abs() >= 0.01) dc = diff < 0 ? const Color(0xFFB91C1C) : const Color(0xFF166534);
