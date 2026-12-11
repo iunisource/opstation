@@ -1994,7 +1994,7 @@ class _CustomerPickerDialogState extends State<_CustomerPickerDialog> {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 720, maxHeight: size.height * 0.85),
         child: SizedBox(
-          width: 720,
+          width: size.width < 760 ? double.infinity : 720,
           child: Padding(
             padding: const EdgeInsets.all(18),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

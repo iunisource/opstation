@@ -747,6 +747,46 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
         LedgerFont.save(ref.read(currentUserProvider)?.id, v);
       });
 
+  /// The supplier picker: one button that shows who is selected and opens a large search window.
+  Widget _supplierButton() {
+    final c = _selectedSupplier;
+    final label = c == null ? 'Select supplier' : '${c['name'] ?? ''}${c['code'] != null ? ' (${c['code']})' : ''}';
+    return Row(children: [
+      Expanded(
+        child: OutlinedButton.icon(
+          onPressed: _loadingCustomers ? null : _pickSupplier,
+          icon: _loadingCustomers
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.local_shipping_outlined, size: 18),
+          label: Text(_loadingCustomers ? 'Loading suppliers…' : label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: c == null ? FontWeight.w500 : FontWeight.w700)),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 46),
+            backgroundColor: Colors.white,
+            alignment: Alignment.centerLeft,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+          ),
+        ),
+      ),
+      if (c != null)
+        IconButton(
+          tooltip: 'Clear supplier',
+          icon: const Icon(Icons.close, size: 16),
+          onPressed: () {
+            setState(() { _selectedSupplier = null; _entries = []; _searchCtrl.clear(); _showDropdown = false; });
+            try { html.window.localStorage.remove('ledger_supplier_id'); } catch (_) {}
+          },
+        ),
+    ]);
+  }
+
+  Future<void> _pickSupplier() async {
+    final picked = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _SupplierPickerDialog(suppliers: _suppliers, selectedId: _selectedSupplier?['id'] as String?),
+    );
+    if (picked != null && mounted) _selectSupplier(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final display = _displayEntries;
@@ -756,7 +796,6 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
     double totalDebit = 0, totalCredit = 0;
     for (final e in display) { totalDebit += e['debit'] as double; totalCredit += e['credit'] as double; }
     final netBal = totalDebit - totalCredit; // payable negative, advance positive
-    final maxDrop = _filteredSuppliers.length.clamp(0, 10);
 
     return GestureDetector(
       onTap: () { if (_showDropdown) setState(() => _showDropdown = false); },
@@ -872,55 +911,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
           // Supplier search, date range and the three totals share ONE row on a
           // wide screen (more room for the entries below); phones keep the stacked layout.
           Builder(builder: (context) {
-            final searchCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Focus(
-                onKeyEvent: (_, event) {
-                  if (!_showDropdown || event is! KeyDownEvent) return KeyEventResult.ignored;
-                  if (event.logicalKey == LogicalKeyboardKey.arrowDown) { setState(() => _highlightIndex = (_highlightIndex + 1).clamp(0, maxDrop - 1)); return KeyEventResult.handled; }
-                  if (event.logicalKey == LogicalKeyboardKey.arrowUp) { setState(() => _highlightIndex = (_highlightIndex - 1).clamp(0, maxDrop - 1)); return KeyEventResult.handled; }
-                  if (event.logicalKey == LogicalKeyboardKey.enter && _highlightIndex >= 0 && _highlightIndex < maxDrop) { _selectSupplier(_filteredSuppliers[_highlightIndex]); return KeyEventResult.handled; }
-                  if (event.logicalKey == LogicalKeyboardKey.escape) { setState(() => _showDropdown = false); return KeyEventResult.handled; }
-                  return KeyEventResult.ignored;
-                },
-                child: TextField(
-                  controller: _searchCtrl, focusNode: _searchFocus,
-                  decoration: InputDecoration(
-                    labelText: 'Search Supplier', hintText: 'Name or code...',
-                    prefixIcon: const Icon(Icons.search, size: 18), isDense: true,
-                    suffixIcon: _selectedSupplier != null ? IconButton(icon: const Icon(Icons.close, size: 16),
-                        onPressed: () { setState(() { _selectedSupplier = null; _entries = []; _searchCtrl.clear(); _showDropdown = false; }); try { html.window.localStorage.remove('ledger_supplier_id'); } catch (_) {} }) : null,
-                  ),
-                  onTap: () => setState(() { _showDropdown = true; if (_searchCtrl.text.isEmpty) _filteredSuppliers = _suppliers; }),
-                ),
-              ),
-              if (_showDropdown && _filteredSuppliers.isNotEmpty)
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 260), width: context.isMobile ? double.infinity : 340,
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border),
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 8, offset: const Offset(0, 4))]),
-                  child: ListView.separated(
-                    shrinkWrap: true, itemCount: maxDrop, separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final c = _filteredSuppliers[i]; final hi = i == _highlightIndex;
-                      return InkWell(
-                        onTap: () => _selectSupplier(c),
-                        child: Container(
-                          color: hi ? AppTheme.primary.withOpacity(0.08) : null,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          child: Row(children: [
-                            Expanded(child: Text(c['name'] as String? ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                            if (c['code'] != null) Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.08), borderRadius: BorderRadius.circular(4)),
-                              child: Text(c['code'] as String, style: TextStyle(fontSize: 10, color: AppTheme.primary, fontWeight: FontWeight.w700)),
-                            ),
-                          ]),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ]);
+            final searchCol = _supplierButton();
             final trailingWidgets = <Widget>[
             if (_selectedSupplier != null) ...[
               OutlinedButton.icon(
@@ -1586,4 +1577,153 @@ class _Stat extends StatelessWidget {
       Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color)),
     ]),
   );
+}
+
+/// Large supplier search window: type a name or code, arrow keys + Enter or a click to choose.
+class _SupplierPickerDialog extends StatefulWidget {
+  final List<Map<String, dynamic>> suppliers;
+  final String? selectedId;
+  const _SupplierPickerDialog({required this.suppliers, required this.selectedId});
+  @override
+  State<_SupplierPickerDialog> createState() => _SupplierPickerDialogState();
+}
+
+class _SupplierPickerDialogState extends State<_SupplierPickerDialog> {
+  static const _rowH = 54.0;
+  static const _limit = 100;
+  final _ctl = TextEditingController();
+  final _scroll = ScrollController();
+  List<Map<String, dynamic>> _shown = [];
+  int _hi = 0;
+  int _matches = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _filter('');
+  }
+
+  @override
+  void dispose() { _ctl.dispose(); _scroll.dispose(); super.dispose(); }
+
+  void _filter(String q) {
+    final query = q.toLowerCase().trim();
+    final all = query.isEmpty
+        ? widget.suppliers
+        : widget.suppliers.where((c) => matchesQuery('${c['name'] ?? ''} ${c['code'] ?? ''}', query)).toList();
+    setState(() {
+      _matches = all.length;
+      _shown = all.take(_limit).toList();
+      _hi = 0;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _move(int d) {
+    if (_shown.isEmpty) return;
+    setState(() => _hi = (_hi + d).clamp(0, _shown.length - 1));
+    final top = _hi * _rowH;
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (top < pos.pixels) {
+      _scroll.jumpTo(top);
+    } else if (top + _rowH > pos.pixels + pos.viewportDimension) {
+      _scroll.jumpTo(top + _rowH - pos.viewportDimension);
+    }
+  }
+
+  void _choose(Map<String, dynamic> c) => Navigator.pop(context, c);
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 720, maxHeight: size.height * 0.85),
+        child: SizedBox(
+          width: size.width < 760 ? double.infinity : 720,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.local_shipping_outlined, size: 22, color: AppTheme.primary),
+                const SizedBox(width: 10),
+                const Expanded(child: Text('Select supplier', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+              ]),
+              const SizedBox(height: 8),
+              Focus(
+                onKeyEvent: (_, event) {
+                  if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+                  if (event.logicalKey == LogicalKeyboardKey.arrowDown) { _move(1); return KeyEventResult.handled; }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowUp) { _move(-1); return KeyEventResult.handled; }
+                  if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.enter && _shown.isNotEmpty) { _choose(_shown[_hi]); return KeyEventResult.handled; }
+                  return KeyEventResult.ignored;
+                },
+                child: TextField(
+                  controller: _ctl,
+                  autofocus: true,
+                  onChanged: _filter,
+                  decoration: InputDecoration(
+                    hintText: 'Type a name or code',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    suffixIcon: _ctl.text.isEmpty ? null : IconButton(icon: const Icon(Icons.close, size: 16), onPressed: () { _ctl.clear(); _filter(''); }),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _matches == 0 ? 'No supplier found' : (_matches > _limit ? 'Showing the first $_limit of $_matches. Type more to narrow it.' : '$_matches supplier${_matches == 1 ? '' : 's'}'),
+                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              Flexible(
+                child: Container(
+                  decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(8)),
+                  child: _shown.isEmpty
+                      ? const SizedBox(height: 120, child: Center(child: Text('No match', style: TextStyle(color: AppTheme.textSecondary))))
+                      : ListView.builder(
+                          controller: _scroll,
+                          shrinkWrap: true,
+                          itemExtent: _rowH,
+                          itemCount: _shown.length,
+                          itemBuilder: (_, i) {
+                            final c = _shown[i];
+                            final hi = i == _hi;
+                            final sel = c['id'] == widget.selectedId;
+                            return InkWell(
+                              onTap: () => _choose(c),
+                              child: Container(
+                                color: hi ? AppTheme.primary.withOpacity(0.08) : null,
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                child: Row(children: [
+                                  Expanded(child: Text(c['name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: sel ? FontWeight.w800 : FontWeight.w500))),
+                                  if (sel) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.check, size: 16, color: AppTheme.primary)),
+                                  if (c['source'] == 'pos') Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(color: Colors.purple.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
+                                    child: const Text('POS', style: TextStyle(fontSize: 10, color: Colors.purple, fontWeight: FontWeight.w700)),
+                                  ),
+                                  if (c['code'] != null) Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.08), borderRadius: BorderRadius.circular(4)),
+                                    child: Text('${c['code']}', style: TextStyle(fontSize: 11, color: AppTheme.primary, fontWeight: FontWeight.w700)),
+                                  ),
+                                ]),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }
