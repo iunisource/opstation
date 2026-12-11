@@ -347,7 +347,7 @@ class AuthController extends AsyncNotifier<WebUser?> {
     // Role gate.
     final roleStr = (m['role'] as String?) ?? '';
     const allowedWebRoles = [
-      'superAdmin', 'masterAdmin', 'admin', 'dispatchManager', 'accountant', 'erpUser'
+      'superAdmin', 'masterAdmin', 'admin', 'dispatchManager', 'accountant', 'erpUser', 'storekeeper'
     ];
     if (!allowedWebRoles.contains(roleStr)) {
       await client.auth.signOut();
@@ -373,7 +373,8 @@ class AuthController extends AsyncNotifier<WebUser?> {
       id: (m['user_id'] as String?) ?? '',
       name: (m['user_name'] as String?) ?? '',
       email: loginEmail,
-      role: WebUserRole.values.firstWhere((r) => r.name == roleStr),
+      // A Storekeeper uses the web panel like a limited ERP user (only what an admin grants).
+      role: WebUserRole.values.firstWhere((r) => r.name == (roleStr == 'storekeeper' ? 'erpUser' : roleStr)),
       orgId: orgId,
       orgName: m['org_name'] as String?,
       mustChangePassword: mustChange,
@@ -418,7 +419,7 @@ class AuthController extends AsyncNotifier<WebUser?> {
     }
     final roleStr = row['role'] as String;
     const allowedWebRoles = [
-      'superAdmin', 'masterAdmin', 'admin', 'dispatchManager', 'accountant', 'erpUser'
+      'superAdmin', 'masterAdmin', 'admin', 'dispatchManager', 'accountant', 'erpUser', 'storekeeper'
     ];
     if (!allowedWebRoles.contains(roleStr)) {
       await client.auth.signOut();
@@ -428,7 +429,8 @@ class AuthController extends AsyncNotifier<WebUser?> {
       id: row['id'] as String,
       name: row['name'] as String,
       email: loginEmail,
-      role: WebUserRole.values.firstWhere((r) => r.name == roleStr),
+      // A Storekeeper uses the web panel like a limited ERP user (only what an admin grants).
+      role: WebUserRole.values.firstWhere((r) => r.name == (roleStr == 'storekeeper' ? 'erpUser' : roleStr)),
       orgId: orgId,
       orgName: orgName,
       mustChangePassword: mustChange,

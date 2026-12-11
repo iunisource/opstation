@@ -838,6 +838,66 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.count_approvers_on',
+    'Stock counts: who can approve',
+    'Stock > Stock counts. Admins can always review and post a count. Pick other people here to let them accept or '
+        'reject differences and post the count too. Nobody can approve an item they counted themselves.',
+    users: _UsersField('org.count_approvers', 'Approvers', emptyText: 'Nobody picked — admins only'),
+    defaultOn: true,
+    companionWhenOff: true,
+  ),
+
+  _AdminToggle(
+    'org.count_supervisors_on',
+    'Stock counts: supervisors (third count)',
+    'When a recount disagrees with both the book and the first count, a supervisor counts it a third time. '
+        'Pick Storekeepers who may do that. Without one, a disagreement waits.',
+    users: _UsersField('org.count_supervisors', 'Supervisors', roles: ['storekeeper'], emptyText: 'Nobody picked — third counts wait'),
+    defaultOn: true,
+    companionWhenOff: true,
+  ),
+
+  _AdminToggle(
+    'org.count_recount_required',
+    'Stock counts: recount every difference',
+    'ON (recommended): any item that does not match the book is recounted blind by a different Storekeeper before an '
+        'approver can accept it. OFF: differences go straight to the approver.',
+    defaultOn: true,
+  ),
+
+  _AdminToggle(
+    'org.count_reason_required',
+    'Stock counts: reason required to accept',
+    'ON (recommended): accepting a difference needs a reason (Damaged, Missing, Found extra, Wrong entry earlier, '
+        'Pack size mix-up, Other with a note).',
+    defaultOn: true,
+  ),
+
+  _AdminToggle(
+    'org.count_schedule_on',
+    'Stock counts: daily quick count',
+    'Items per branch in the daily quick count, how many random extras it adds, and how often each class is counted. '
+        'A = top 80% of the last 90 days\' outgoing value, B = the next 15%, C = the rest. Updated every night.',
+    number: _NumberField('org.count_quick_size', 'Items in a quick count', 15, suffix: 'items'),
+    choice: _ChoiceField('org.count_days_a', 'Class A counted every', [
+      ('7', '7 days'), ('14', '14 days'), ('21', '21 days'), ('30', '30 days'),
+    ], '14'),
+    moreChoices: [
+      _ChoiceField('org.count_days_b', 'Class B counted every', [
+        ('28', '28 days'), ('42', '42 days'), ('60', '60 days'), ('90', '90 days'),
+      ], '42'),
+      _ChoiceField('org.count_days_c', 'Class C counted every', [
+        ('90', '90 days'), ('120', '120 days'), ('180', '180 days'), ('365', '1 year'),
+      ], '120'),
+      _ChoiceField('org.count_random_extra', 'Random extra items', [
+        ('0', 'None'), ('1', '1'), ('2', '2'), ('3', '3'), ('5', '5'),
+      ], '2'),
+    ],
+    defaultOn: true,
+    companionWhenOff: true,
+  ),
+
+  _AdminToggle(
     'org.compliance_reminders',
     'Licences & Compliance reminders',
     'When a licence, certificate or filing comes due (its "remind before" days) or expires, the item\'s '
@@ -1136,6 +1196,11 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.processor_overdue_reminder',
     'org.consignment_enabled',
     'org.batch_tracking',
+    'org.count_approvers_on',
+    'org.count_supervisors_on',
+    'org.count_recount_required',
+    'org.count_reason_required',
+    'org.count_schedule_on',
     'org.hide_main_groups_by_branch',
     'org.product_supervise_flow',
   ]),

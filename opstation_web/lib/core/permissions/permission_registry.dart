@@ -67,6 +67,7 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('processor_tracker', 'Out for Processing', PermKind.report, '/erp/processor-tracker', module: 'production'),
     PermItem('processor_jobwork', 'Processor Job-work', PermKind.doc, '/erp/processor-jobwork', module: 'production'),
     PermItem('stock_adjustment', 'Stock Adjustment', PermKind.doc, '/erp/stock-adjustment'),
+    PermItem('stock_counts', 'Stock Counts', PermKind.doc, '/erp/stock-counts'),
     PermItem('demand_plan', 'Demand Planner', PermKind.report, '/erp/demand-plan'),
     PermItem('price_list', 'Price List Generator', PermKind.report, '/erp/price-list'),
     PermItem('discount_policies', 'Discount Policies', PermKind.doc, '/erp/discounts'),
