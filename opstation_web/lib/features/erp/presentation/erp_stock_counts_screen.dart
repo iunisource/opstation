@@ -29,7 +29,7 @@ String _qty(num? v) => v == null ? '' : _qtyFmt.format(v);
 
 class _ErpStockCountsScreenState extends ConsumerState<ErpStockCountsScreen> {
   bool _loading = true;
-  bool _keeper = false, _reviewer = false, _admin = false;
+  bool _keeper = false, _reviewer = false, _admin = false, _live = false;
   String? _error;
 
   String? get _org => ref.read(currentUserProvider)?.orgId;
@@ -51,6 +51,7 @@ class _ErpStockCountsScreenState extends ConsumerState<ErpStockCountsScreen> {
         _keeper = m['storekeeper'] == true;
         _reviewer = m['reviewer'] == true;
         _admin = m['admin'] == true;
+        _live = m['live'] == true;
         _loading = false;
       });
     } catch (e) {
@@ -62,13 +63,25 @@ class _ErpStockCountsScreenState extends ConsumerState<ErpStockCountsScreen> {
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)));
-    if (_keeper) return _KeeperView(orgId: _org!);
-    if (_reviewer) return _ReviewerView(orgId: _org!, isAdmin: _admin);
+    if (_keeper) return Column(children: [if (!_live) const _PracticeBanner(), Expanded(child: _KeeperView(orgId: _org!))]);
+    if (_reviewer) return Column(children: [if (!_live) const _PracticeBanner(), Expanded(child: _ReviewerView(orgId: _org!, isAdmin: _admin))]);
     return const Center(child: Padding(
       padding: EdgeInsets.all(24),
       child: Text('Stock counts are for Storekeepers and approvers. Ask an admin to give you access.'),
     ));
   }
+}
+
+class _PracticeBanner extends StatelessWidget {
+  const _PracticeBanner();
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        color: const Color(0xFFFEF3C7),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: const Text('PRACTICE MODE — counts work normally, but posting never changes stock. An admin switches on "Stock counts are LIVE" in Settings when ready.',
+            style: TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w700, fontSize: 13)),
+      );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -559,10 +572,12 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Post this count?'),
+        title: Text(_open!['is_practice'] == true ? 'Finish this practice count?' : 'Post this count?'),
         content: Text(n == 0
             ? 'No stock will change. The count will be closed.'
-            : '$n item(s) will change stock, net value Rs. ${_moneyFmt.format(net)}. This is posted as one stock adjustment.'),
+            : (_open!['is_practice'] == true
+                ? 'PRACTICE: $n item(s) would change stock (net Rs. ${_moneyFmt.format(net)}). Nothing will be posted.'
+                : '$n item(s) will change stock, net value Rs. ${_moneyFmt.format(net)}. This is posted as one stock adjustment.')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Post')),
@@ -577,6 +592,31 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
       await _refreshOpen();
     } catch (e) {
       _snack(friendlyError('Could not post the count', e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _clearPractice() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear practice counts?'),
+        content: const Text('All practice counts and what was typed into them are deleted. Real counts are not touched. Stock is not affected.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Clear')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      final n = await _c.rpc('clear_practice_counts', params: {'p_org': widget.orgId});
+      _snack('Cleared $n practice count(s).');
+      await _loadCounts();
+    } catch (e) {
+      _snack(friendlyError('Could not clear practice counts', e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -638,6 +678,10 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
         Row(children: [
           const Expanded(child: Text('Stock counts', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
           OutlinedButton.icon(onPressed: _busy ? null : _loadCounts, icon: const Icon(Icons.refresh, size: 16), label: const Text('Refresh')),
+          if (widget.isAdmin && _counts.any((c) => c['is_practice'] == true)) ...[
+            const SizedBox(width: 8),
+            OutlinedButton.icon(onPressed: _busy ? null : _clearPractice, icon: const Icon(Icons.cleaning_services_outlined, size: 16), label: const Text('Clear practice counts')),
+          ],
           const SizedBox(width: 8),
           OutlinedButton.icon(onPressed: _busy ? null : _newFull, icon: const Icon(Icons.inventory_2_outlined, size: 16), label: const Text('Full count')),
           const SizedBox(width: 8),
@@ -658,7 +702,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
                     final at = DateTime.tryParse('${c['created_at']}')?.toLocal();
                     return ListTile(
                       onTap: () => _openCount(c),
-                      title: Text('${c['count_no']}  ·  ${_kind['${c['kind']}'] ?? ''}  ·  ${_branchNames['${c['branch_id']}'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text('${c['is_practice'] == true ? 'PRACTICE  ·  ' : ''}${c['count_no']}  ·  ${_kind['${c['kind']}'] ?? ''}  ·  ${_branchNames['${c['branch_id']}'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(at == null ? '' : DateFormat('d MMM yyyy, h:mm a').format(at)),
                       trailing: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

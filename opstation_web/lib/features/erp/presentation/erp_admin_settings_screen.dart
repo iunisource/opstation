@@ -838,6 +838,14 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.count_live',
+    'Stock counts are LIVE',
+    'OFF (practice mode): counting, recounts and approvals all work, but Post never changes stock. '
+        'Use it to train staff and test. ON: Post creates a real stock adjustment. '
+        'A count keeps the mode it was started in. Clear practice counts on the Stock Counts screen before going live.',
+  ),
+
+  _AdminToggle(
     'org.count_approvers_on',
     'Stock counts: who can approve',
     'Stock > Stock counts. Admins can always review and post a count. Pick other people here to let them accept or '
@@ -1196,6 +1204,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.processor_overdue_reminder',
     'org.consignment_enabled',
     'org.batch_tracking',
+    'org.count_live',
     'org.count_approvers_on',
     'org.count_supervisors_on',
     'org.count_recount_required',
