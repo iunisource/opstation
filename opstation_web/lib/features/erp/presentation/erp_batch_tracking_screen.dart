@@ -42,6 +42,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
   List<Map<String, dynamic>> _cartons = [];
   String _search = '';
   bool _withStock = true;
+  String? _wb; // warranty bucket filter on the Cartons tab
   bool _busy = false;
 
   @override
@@ -108,6 +109,15 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       final cartons = List<Map<String, dynamic>>.from(res[2] as List);
       await BatchTracking.attachSuppliers(batches);
       await _names([...batches.map((e) => e['product_id']), ...serials.map((e) => e['product_id']), ...cartons.map((e) => e['product_id'])]);
+      // Made-on and warranty-until per carton (needs SQL 507; without it the columns just stay empty).
+      try {
+        final w = await _db.rpc('carton_warranty', params: {'p_org': org});
+        final byId = {for (final e in (w as List)) '${(e as Map)['id']}': Map<String, dynamic>.from(e)};
+        for (final c in cartons) {
+          final x = byId['${c['id']}'];
+          if (x != null) { c['made_on'] = x['made_on']; c['warranty_until'] = x['warranty_until']; }
+        }
+      } catch (_) {}
       final cartonNo = {for (final c in cartons) c['id']: c['carton_no']};
       for (final s in serials) { s['carton_no'] = cartonNo[s['carton_id']]; }
       if (!mounted) return;
@@ -273,7 +283,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     );
   }
 
-  String _status(String? s) => switch (s) { 'in_stock' => 'In stock', 'dispatched' => 'Sold', 'void' => 'Cancelled', 'broken' => 'Taken apart', _ => s ?? '-' };
+  String _status(String? s) => switch (s) { 'in_stock' => 'In stock', 'dispatched' => 'Sold', 'opened' => 'Opened', 'void' => 'Cancelled', 'broken' => 'Taken apart', _ => s ?? '-' };
 
   Future<Widget> _serialCard(Map<String, dynamic> s) async {
     await _names([s['product_id']]);
@@ -448,7 +458,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
         _traceTab(narrow),
         _listTab(_batchesTable(), stockFilter: true),
         _listTab(_serialsTable()),
-        _listTab(_cartonsTable()),
+        _listTab(_cartonsTable(), extra: _warrantyStrip()),
       ])),
     ]);
   }
@@ -472,7 +482,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     ..._traceOut,
   ]);
 
-  Widget _listTab(Widget table, {bool stockFilter = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget _listTab(Widget table, {bool stockFilter = false, Widget? extra}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 6), child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
       SizedBox(width: 320, child: TextField(
         controller: _searchCtrl,
@@ -483,6 +493,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       if (stockFilter) FilterChip(label: const Text('With stock left'), selected: _withStock,
           onSelected: (v) => setState(() => _withStock = v)),
     ])),
+    if (extra != null) extra,
     Expanded(child: _loading ? const Center(child: CircularProgressIndicator()) : table),
   ]);
 
@@ -557,15 +568,88 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     );
   }
 
+  // ── Carton warranty ──────────────────────────────────────────────────────
+  static const _wbLabels = ['Expired', 'Under 1 month', '1 to 3 months', '3 to 6 months', '6 to 12 months', 'Over 12 months', 'No warranty'];
+
+  /// Days left on the warranty (null = the product has none).
+  int? _daysLeft(Map c) {
+    final d = DateTime.tryParse('${c['warranty_until'] ?? ''}');
+    if (d == null) return null;
+    final now = DateTime.now();
+    return DateTime(d.year, d.month, d.day).difference(DateTime(now.year, now.month, now.day)).inDays;
+  }
+
+  String _bucket(Map c) {
+    final n = _daysLeft(c);
+    if (n == null) return _wbLabels[6];
+    if (n < 0) return _wbLabels[0];
+    if (n <= 30) return _wbLabels[1];
+    if (n <= 90) return _wbLabels[2];
+    if (n <= 180) return _wbLabels[3];
+    if (n <= 365) return _wbLabels[4];
+    return _wbLabels[5];
+  }
+
+  String _leftText(Map c) {
+    final n = _daysLeft(c);
+    if (n == null) return '-';
+    if (n < 0) return 'Expired ${-n} d ago';
+    if (n < 31) return '$n days';
+    final m = n ~/ 30;
+    return m >= 12 ? '${m ~/ 12} y ${m % 12} m' : '$m m ${n - m * 30} d';
+  }
+
+  Color _bucketColor(String b) => b == _wbLabels[0] ? AppTheme.danger
+      : (b == _wbLabels[1] || b == _wbLabels[2]) ? AppTheme.warning
+      : b == _wbLabels[6] ? AppTheme.textSecondary : AppTheme.success;
+
+  /// Counts of cartons still in stock by how much warranty is left. Tap a box to filter the list.
+  Widget _warrantyStrip() {
+    final inStock = _cartons.where((c) => c['status'] == 'in_stock').toList();
+    final counts = {for (final l in _wbLabels) l: (0, 0)};
+    for (final c in inStock) {
+      final b = _bucket(c);
+      final o = counts[b]!;
+      counts[b] = (o.$1 + 1, o.$2 + ((c['qty'] as num?)?.toInt() ?? 0));
+    }
+    if (inStock.isEmpty) return const SizedBox.shrink();
+    return Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 8), child: Wrap(spacing: 8, runSpacing: 8, children: [
+      for (final l in _wbLabels)
+        if (counts[l]!.$1 > 0 || l == _wbLabels[0])
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _wb = _wb == l ? null : l),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _wb == l ? _bucketColor(l).withOpacity(0.12) : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _wb == l ? _bucketColor(l) : AppTheme.border),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l, style: TextStyle(fontSize: 11.5, color: _bucketColor(l), fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text('${counts[l]!.$1} cartons', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                Text('${counts[l]!.$2} pcs', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              ]),
+            ),
+          ),
+    ]));
+  }
+
   Widget _cartonsTable() {
-    final list = _cartons.where((c) => _match([c['carton_no'], c['source_number'], _p(c['product_id'])])).toList();
+    final list = _cartons.where((c) => _match([c['carton_no'], c['source_number'], _p(c['product_id'])]) &&
+        (_wb == null || (c['status'] == 'in_stock' && _bucket(c) == _wb))).toList();
     return _table(
-      const [('Carton', 2, false), ('Product', 4, false), ('Units', 1, true), ('Made in', 3, false), ('Branch', 2, false), ('Status', 2, false)],
+      const [('Carton', 2, false), ('Product', 4, false), ('Units', 1, true), ('Made on', 2, false), ('Warranty until', 2, false),
+        ('Warranty left', 2, false), ('Branch', 2, false), ('Status', 2, false)],
       [for (final c in list) [
         _t('${c['carton_no']}', bold: true),
         _t(_p(c['product_id'])),
         _t('${c['qty']}'),
-        _t('${c['source_number'] ?? ''}'),
+        _t(BatchTracking.date(c['made_on'] ?? c['created_at'])),
+        _t(c['warranty_until'] == null ? '-' : BatchTracking.date(c['warranty_until'])),
+        _t(c['status'] == 'in_stock' ? _leftText(c) : '-', bold: true, color: c['status'] == 'in_stock' ? _bucketColor(_bucket(c)) : null),
         _t(_branchName[c['branch_id']] ?? '-'),
         _t(_status(c['status'] as String?), color: c['status'] == 'void' ? AppTheme.danger : null),
       ]],

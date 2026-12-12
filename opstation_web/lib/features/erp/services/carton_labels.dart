@@ -26,9 +26,10 @@ class CartonLabels {
     if (branchId == null) { _snack(context, 'Choose a branch at the top first. Carton labels belong to the branch that holds the stock.'); return; }
     final cartonsCtl = TextEditingController(text: '1');
     final qtyCtl = TextEditingController(text: packSize > 0 ? '$packSize' : '');
+    var madeOn = DateTime.now();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
         title: Text('Carton labels · $productName'),
         content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Each label gets its own number. Stick it on the carton; counting then scans it instead of counting pieces.',
@@ -46,12 +47,25 @@ class CartonLabels {
           const SizedBox(height: 8),
           const Text('Only label cartons that really hold that many pieces. A part-filled carton should get its own label with its own quantity.',
               style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+          const SizedBox(height: 12),
+          InkWell(
+            onTap: () async {
+              final d = await showDatePicker(context: ctx, initialDate: madeOn, firstDate: DateTime(2020), lastDate: DateTime.now());
+              if (d != null) setD(() => madeOn = d);
+            },
+            child: InputDecorator(
+              decoration: const InputDecoration(labelText: 'Made / received on', isDense: true, border: OutlineInputBorder(),
+                  suffixIcon: Icon(Icons.calendar_today, size: 16),
+                  helperText: 'Warranty (if the product has one) counts from this date.'),
+              child: Text(DateFormat('dd/MM/yyyy').format(madeOn)),
+            ),
+          ),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create & print')),
         ],
-      ),
+      )),
     );
     if (ok != true) return;
     final n = int.tryParse(cartonsCtl.text.trim()) ?? 0;
@@ -61,11 +75,12 @@ class CartonLabels {
     try {
       final r = await Supabase.instance.client.rpc('create_carton_labels', params: {
         'p_org': orgId, 'p_branch': branchId, 'p_product': productId, 'p_cartons': n, 'p_qty': q,
+        'p_made_on': DateFormat('yyyy-MM-dd').format(madeOn),
       });
       final m = Map<String, dynamic>.from(r as Map);
       final cartons = ((m['cartons'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       if (!context.mounted) return;
-      await _print(context, '${m['product'] ?? productName}', cartons);
+      await _print(context, '${m['product'] ?? productName}', [for (final c in cartons) {...c, 'made_on': m['made_on'], 'warranty_until': m['warranty_until']}]);
     } catch (e) {
       _snack(context, friendlyError('Could not make the carton labels', e));
     }
@@ -115,13 +130,20 @@ class CartonLabels {
   }
 
   static Future<void> _print(BuildContext context, String product, List<Map<String, dynamic>> cartons) {
-    final d = DateFormat('dd/MM/yyyy').format(DateTime.now());
+    // Date line of the label: the warranty end (short, so it fits the small labels) when the product has a
+    // warranty, otherwise the day the carton was made.
+    String dateLine(Map<String, dynamic> c) {
+      final w = DateTime.tryParse('${c['warranty_until'] ?? ''}');
+      if (w != null) return 'Wty ${DateFormat('MM/yyyy').format(w)}';
+      final m = DateTime.tryParse('${c['made_on'] ?? ''}') ?? DateTime.now();
+      return DateFormat('dd/MM/yyyy').format(m);
+    }
     return showLabelPrintDialog(context,
       title: '${cartons.length} carton label${cartons.length == 1 ? '' : 's'} · $product',
       allowQtyEdit: false,
       defaultCopies: 1,
       items: [for (final c in cartons)
-        LabelData(name: product, code: '${c['carton']}', codeText: '${c['carton']}', qty: '${c['qty']} pcs', date: d)],
+        LabelData(name: product, code: '${c['carton']}', codeText: '${c['carton']}', qty: '${c['qty']} pcs', date: dateLine(c))],
     );
   }
 }
