@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:pdf/pdf.dart';
@@ -8,6 +9,7 @@ import 'package:excel/excel.dart' as xls;
 
 import '../../../core/theme/app_theme.dart';
 import '../../auth/auth_controller.dart';
+import '../../../core/layout/main_layout.dart' show selectedBranchProvider;
 import 'package:opstation_web/core/pdf/pdf_output.dart';
 import '../../../core/format/time_format.dart';
 
@@ -66,6 +68,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
   final Set<String> _groups = {};
   final Set<String> _subs = {};
   final _searchCtrl = TextEditingController();     // brand / keyword filter (name or SKU)
+  final Set<String> _excluded = {};                 // lines taken off the live list with the delete button
   final Set<String> _pickedIds = {};               // explicit product picks (overrides the filtered set)
   final _marginCtrl = TextEditingController(); // user-entered; 15 shown only as a hint
   // Remarks / terms printed at the end of the PDF & Excel — only when filled.
@@ -239,8 +242,10 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
 
   // The final list: an explicit pick if the user made one, else all candidates.
   List<_P> get _rows {
-    if (_pickedIds.isEmpty) return _candidates;
-    return (_products.where((p) => _pickedIds.contains(p.id)).toList()..sort(_cmp));
+    final all = _pickedIds.isEmpty
+        ? _candidates
+        : (_products.where((p) => _pickedIds.contains(p.id)).toList()..sort(_cmp));
+    return _excluded.isEmpty ? all : all.where((p) => !_excluded.contains(p.id)).toList();
   }
 
   double get _margin => (double.tryParse(_marginCtrl.text.trim()) ?? 0);
@@ -510,6 +515,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
   // bifurcate at brand level, e.g. "Alfa" + "Honda" air filters.
   Future<void> _pickProducts() async {
     final temp = Set<String>.from(_pickedIds);
+    final expanded = <String>{}; // products whose full name is showing
     final searchCtrl = TextEditingController(text: _searchCtrl.text.trim());
     final res = await showDialog<bool>(
       context: context,
@@ -550,18 +556,33 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                         shrinkWrap: true, itemCount: shown.length,
                         itemBuilder: (_, i) {
                           final p = shown[i];
-                          return CheckboxListTile(
-                            dense: true, controlAffinity: ListTileControlAffinity.leading,
-                            title: Text(p.name, style: const TextStyle(fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text([p.sku, p.main, p.group].where((s) => s.isNotEmpty).join('  ·  '),
-                                style: const TextStyle(fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
-                            value: temp.contains(p.id),
-                            onChanged: (v) => setD(() { if (v == true) {
-                              temp.add(p.id);
-                            } else {
-                              temp.remove(p.id);
-                            } }),
-                          );
+                          final open = expanded.contains(p.id);
+                          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Checkbox(
+                              value: temp.contains(p.id),
+                              visualDensity: VisualDensity.compact,
+                              onChanged: (v) => setD(() { if (v == true) {
+                                temp.add(p.id);
+                              } else {
+                                temp.remove(p.id);
+                              } }),
+                            ),
+                            // Tap the name to read all of it (or fold it back up).
+                            Expanded(child: InkWell(
+                              onTap: () => setD(() { if (open) { expanded.remove(p.id); } else { expanded.add(p.id); } }),
+                              child: Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Expanded(child: Text(p.name, style: const TextStyle(fontSize: 13),
+                                      maxLines: open ? null : 1, overflow: open ? TextOverflow.visible : TextOverflow.ellipsis)),
+                                  if (p.name.length > 40)
+                                    Icon(open ? Icons.expand_less : Icons.expand_more, size: 16, color: AppTheme.textSecondary),
+                                ]),
+                                Text([p.sku, p.main, p.group].where((s) => s.isNotEmpty).join('  ·  '),
+                                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                                    maxLines: open ? null : 1, overflow: open ? TextOverflow.visible : TextOverflow.ellipsis),
+                              ])),
+                            )),
+                          ]);
                         }),
               )),
               if (matches.length > shown.length)
@@ -577,7 +598,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         );
       }),
     );
-    if (res == true) setState(() { _pickedIds..clear()..addAll(temp); });
+    if (res == true) setState(() { _pickedIds..clear()..addAll(temp); _excluded.removeAll(temp); });
   }
 
   Widget _filterChip(String label, Set<String> sel, List<String> options, {IconData icon = Icons.category_outlined}) {
@@ -732,6 +753,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       _pickedIds..clear()..addAll(lines.map((l) => '${l['product_id']}').where(known.contains));
       _override.clear();
       _pf.clear();
+      _excluded.clear();
       for (final l in lines) {
         final pid = '${l['product_id']}';
         if (l['edited'] == true && known.contains(pid)) _override[pid] = (l['rate'] as num?)?.toDouble() ?? 0;
@@ -806,6 +828,154 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       _toast(e.toString().contains('price_list_snapshots')
           ? 'This feature isn\'t set up yet — please contact Opstation support.'
           : 'Could not save: $e');
+    }
+  }
+
+  // ── Delete a line ─────────────────────────────────────────────────────────
+  /// Live list: takes the product off this list only (Restore brings them back).
+  /// A saved list that is open: removes the line from the saved copy itself.
+  Future<void> _removeLine(int index, _Line line) async {
+    final snap = _snap;
+    if (snap == null) {
+      setState(() => _excluded.add(line.productId));
+      return;
+    }
+    final canChange = _canUpdateSaved(snap);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove this line?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        content: Text(canChange
+            ? '"${line.name}" will be removed from the saved list "${snap['name']}". This changes the saved copy.'
+            : '"${line.name}" will be removed from what you see and print now. You cannot change the saved list "${snap['name']}", so it stays there.',
+            style: const TextStyle(fontSize: 13, height: 1.4)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: AppTheme.danger), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final all = List<Map<String, dynamic>>.from((snap['lines'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
+    if (index < 0 || index >= all.length) return;
+    all.removeAt(index);
+    final next = Map<String, dynamic>.from(snap)
+      ..['lines'] = all
+      ..['item_count'] = all.length
+      ..['edited_count'] = all.where((l) => l['edited'] == true).length;
+    if (!canChange) { setState(() => _snap = next); return; }
+    try {
+      final user = ref.read(currentUserProvider);
+      await Supabase.instance.client.from('price_list_snapshots').update({
+        'lines': all,
+        'item_count': all.length,
+        'edited_count': next['edited_count'],
+        'updated_by': user?.id,
+        'updated_by_name': user?.name,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', snap['id'] as String);
+      if (mounted) setState(() => _snap = next);
+      _toast('Removed from "${snap['name']}"');
+    } catch (e) {
+      _toast('Could not update the saved list: $e');
+    }
+  }
+
+  // ── Move to Quotations (as a draft) ───────────────────────────────────────
+  /// Turns the list on screen (live or opened from Saved) into a draft quotation:
+  /// every line at its rate, quantity 1, no discount. The draft is edited in Quotations.
+  Future<void> _toQuotation() async {
+    await _prepare();
+    final lines = _outLines.where((l) => l.productId.isNotEmpty).toList();
+    if (lines.isEmpty || !mounted) return;
+    final user = ref.read(currentUserProvider);
+    final orgId = user?.orgId;
+    final branchId = ref.read(selectedBranchProvider)?['id'] as String?;
+    if (orgId == null) return;
+    if (branchId == null) { _toast('Choose a branch at the top first.'); return; }
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Move to Quotations', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Makes a draft quotation with these ${lines.length} products at the rates shown, quantity 1 each. '
+              'Open it in Quotations to set quantities, discounts and the customer.',
+              style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4)),
+          const SizedBox(height: 14),
+          TextField(controller: nameCtrl, autofocus: true,
+              decoration: const InputDecoration(labelText: 'Customer / prospect name (optional)', isDense: true, border: OutlineInputBorder())),
+          const SizedBox(height: 10),
+          TextField(controller: phoneCtrl, keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone (optional)', isDense: true, border: OutlineInputBorder())),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton.icon(onPressed: () => Navigator.pop(ctx, true), icon: const Icon(Icons.request_quote_outlined, size: 16), label: const Text('Create draft')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final db = Supabase.instance.client;
+    try {
+      // The unit of each product (the list only keeps its name).
+      final ids = lines.map((l) => l.productId).toSet().toList();
+      final uom = <String, dynamic>{};
+      for (var i = 0; i < ids.length; i += 200) {
+        final r = await db.from('products').select('id, base_uom_id').inFilter('id', ids.sublist(i, (i + 200).clamp(0, ids.length)));
+        for (final p in r as List) { uom['${p['id']}'] = p['base_uom_id']; }
+      }
+      String? vnum;
+      try {
+        final n = await db.rpc('next_quotation_number', params: {'p_org': orgId, 'p_brand': null});
+        if (n is String && n.isNotEmpty) vnum = n;
+      } catch (_) {}
+      if (vnum == null) {
+        final y = DateTime.now().year;
+        final existing = await db.from('quotations').select('voucher_number').eq('org_id', orgId).like('voucher_number', 'QT-$y-%');
+        var mx = 0;
+        for (final r in (existing as List)) {
+          final n = int.tryParse('${r['voucher_number'] ?? ''}'.split('-').last) ?? 0;
+          if (n > mx) mx = n;
+        }
+        vnum = 'QT-$y-${(mx + 1).toString().padLeft(4, '0')}';
+      }
+      final qid = 'qt_${DateTime.now().microsecondsSinceEpoch}';
+      final name = nameCtrl.text.trim();
+      final phone = phoneCtrl.text.trim();
+      final total = lines.fold<double>(0, (a, l) => a + l.rate);
+      await db.from('quotations').insert({
+        'id': qid, 'org_id': orgId, 'branch_id': branchId,
+        'customer_id': null,
+        'customer_name_text': name.isEmpty ? null : name,
+        'customer_phone_text': phone.isEmpty ? null : phone,
+        'voucher_number': vnum,
+        'voucher_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        'status': 'draft',
+        'notes': 'From ${_snap != null ? 'saved ' : ''}$_outTitle',
+        'global_discount': 0, 'global_discount_type': 'fixed',
+        'created_by': user?.id,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      var sr = 1;
+      await db.from('quotation_items').insert([
+        for (final l in lines) {
+          'id': 'qti_${stamp}_${sr.toString().padLeft(4, '0')}',
+          'quotation_id': qid, 'org_id': orgId, 'sr_no': sr++,
+          'product_id': l.productId, 'item_name': l.name, 'uom_id': uom[l.productId],
+          'quantity': 1, 'unit_price': l.rate, 'discount': 0, 'discount_type': 'fixed', 'line_total': l.rate,
+        }
+      ]);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Draft quotation $vnum created (${lines.length} lines, total ${NumberFormat('#,##0.##').format(total)} for one of each)'),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(label: 'Open Quotations', onPressed: () { if (mounted) context.go('/erp/quotation'); }),
+      ));
+    } catch (e) {
+      _toast('Could not create the quotation: $e');
     }
   }
 
@@ -1283,6 +1453,13 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                       label: const Text('Save'),
                       style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF3730A3)),
                     ),
+                  if (_outTitle != 'Cost Sheet')
+                    OutlinedButton.icon(
+                      onPressed: (rows.isEmpty && _snap == null) ? null : _toQuotation,
+                      icon: const Icon(Icons.request_quote_outlined, size: 18),
+                      label: const Text('To Quotation'),
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF0F766E)),
+                    ),
                   TextButton.icon(
                     onPressed: _openSaved,
                     icon: const Icon(Icons.bookmarks_outlined, size: 18),
@@ -1311,6 +1488,13 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
               Text('${rows.length} product(s)  ·  Rate = $_sourceLabel, ${_qty.format(_margin)}% ($_methodLabel)'
                   '  ·  tap a rate to edit it',
                   style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              if (_excluded.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => setState(_excluded.clear),
+                  icon: const Icon(Icons.undo, size: 15),
+                  label: Text('Restore ${_excluded.length} removed', style: const TextStyle(fontSize: 12)),
+                  style: TextButton.styleFrom(foregroundColor: const Color(0xFF3730A3), visualDensity: VisualDensity.compact),
+                ),
               if (_override.isNotEmpty || _pf.isNotEmpty)
                 TextButton.icon(
                   onPressed: () => setState(() { _override.clear(); _pf.clear(); }),
@@ -1345,6 +1529,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                   Expanded(child: Text('Product Name', style: _hs)),
                   SizedBox(width: 60, child: Text('UOM', style: _hs, textAlign: TextAlign.center)),
                   SizedBox(width: 110, child: Text('Rate', style: _hs, textAlign: TextAlign.right)),
+                  SizedBox(width: 36),
                 ]),
               ),
               const Divider(height: 1),
@@ -1417,6 +1602,12 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                           ),
                         );
                       })),
+                      SizedBox(width: 36, child: IconButton(
+                        tooltip: 'Remove this line',
+                        padding: EdgeInsets.zero, iconSize: 17, visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.close, color: AppTheme.textSecondary),
+                        onPressed: () => _removeLine(i, p),
+                      )),
                     ]),
                   );
                 },
