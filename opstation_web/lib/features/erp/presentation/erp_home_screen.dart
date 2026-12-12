@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/layout/main_layout.dart' show selectedBranchProvider;
 import '../../../core/navigation/recent_screens.dart';
@@ -291,6 +292,7 @@ class _ErpHomeScreenState extends ConsumerState<ErpHomeScreen> {
               constraints: const BoxConstraints(maxWidth: 1240),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 header,
+                const _CountHomeCard(),
                 SizedBox(height: gap),
                 hero,
                 const SizedBox(height: 36),
@@ -342,6 +344,79 @@ class _ErpHomeScreenState extends ConsumerState<ErpHomeScreen> {
           ),
         ]),
       ),
+    );
+  }
+}
+
+
+/// Stock counts at a glance: counts waiting for a decision, counts being counted, and recent accuracy.
+/// Shown only to people who count or approve; hidden when there is nothing to say.
+class _CountHomeCard extends ConsumerStatefulWidget {
+  const _CountHomeCard();
+  @override
+  ConsumerState<_CountHomeCard> createState() => _CountHomeCardState();
+}
+
+class _CountHomeCardState extends ConsumerState<_CountHomeCard> {
+  Map<String, dynamic>? _s;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final org = ref.read(currentUserProvider)?.orgId;
+    if (org == null) return;
+    try {
+      final r = await Supabase.instance.client.rpc('count_home_summary', params: {'p_org': org});
+      if (r is Map && mounted) setState(() => _s = Map<String, dynamic>.from(r));
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _s;
+    if (s == null) return const SizedBox.shrink();
+    final reviewer = s['reviewer'] == true;
+    final decide = (s['to_decide'] as num?)?.toInt() ?? 0;
+    final open = (s['open'] as num?)?.toInt() ?? 0;
+    final acc = (s['accuracy_pct'] as num?)?.toDouble();
+    final items = (s['accuracy_items'] as num?)?.toInt() ?? 0;
+    final practice = s['live'] != true;
+    if (decide == 0 && open == 0 && acc == null) return const SizedBox.shrink();
+    Widget stat(String big, String small, {Color? color, VoidCallback? onTap}) => InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(big, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color ?? const Color(0xFF0F172A))),
+              Text(small, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+            ]),
+          ),
+        );
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppTheme.border)),
+      child: Wrap(spacing: 34, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.fact_check_outlined, size: 20, color: AppTheme.primary),
+          const SizedBox(width: 8),
+          Text(practice ? 'Stock counts (practice)' : 'Stock counts', style: const TextStyle(fontWeight: FontWeight.w800)),
+        ]),
+        if (reviewer && decide > 0)
+          stat('$decide', decide == 1 ? 'count to approve' : 'counts to approve', color: Colors.orange.shade800, onTap: () => context.go('/erp/stock-counts')),
+        if (open > 0)
+          stat('$open', reviewer ? (open == 1 ? 'being counted' : 'being counted') : (open == 1 ? 'count to do' : 'counts to do'),
+              onTap: () => context.go('/erp/stock-counts')),
+        if (reviewer && acc != null)
+          stat('${acc.toStringAsFixed(1)}%', 'first-count accuracy · last 30 days · $items items',
+              color: acc >= 95 ? Colors.green.shade700 : (acc >= 85 ? Colors.orange.shade800 : Colors.red.shade700)),
+      ]),
     );
   }
 }

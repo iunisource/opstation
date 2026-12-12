@@ -9,6 +9,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/permissions/access_control.dart';
 import '../../../core/printing/label_printer.dart';
 import '../../auth/auth_controller.dart';
+import '../../../core/layout/main_layout.dart' show selectedBranchProvider;
+import '../services/carton_labels.dart';
 
 /// Manufacturing → Label Printing.
 /// Design label layouts (drag items on the preview, or type exact positions in
@@ -41,6 +43,7 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
   final _copies = TextEditingController(text: '1');
   final Map<String, TextEditingController> _ask = {};
   List<Map<String, dynamic>> _products = [];
+  Map<String, dynamic>? _cartonProduct;
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
 
@@ -74,7 +77,7 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
     List<Map<String, dynamic>> prods = [];
     try {
       prods = List<Map<String, dynamic>>.from(await Supabase.instance.client.from('products')
-          .select('id, name, sku, barcode').eq('org_id', org).eq('is_active', true).order('name').limit(10000));
+          .select('id, name, sku, barcode, units_per_carton').eq('org_id', org).eq('is_active', true).order('name').limit(10000));
     } catch (_) {}
     if (!mounted) return;
     setState(() {
@@ -249,6 +252,8 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
                 const SizedBox(height: 12),
                 if (canEdit && _el != null) ...[_elementPanel(_el!), const SizedBox(height: 12)],
                 _printPanel(),
+                const SizedBox(height: 12),
+                _cartonPanel(),
               ])
             : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(width: 240, child: _templateList(canEdit)),
@@ -258,6 +263,8 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
                 SizedBox(width: 320, child: SingleChildScrollView(child: Column(children: [
                   if (canEdit && _el != null) ...[_elementPanel(_el!), const SizedBox(height: 12)],
                   _printPanel(),
+                  const SizedBox(height: 12),
+                  _cartonPanel(),
                 ]))),
               ]);
     return Container(
@@ -668,6 +675,48 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
       const SizedBox(height: 6),
       const Text('Tip: 1 mm = 8 printer dots. Small steps (0.25 mm) help line things up exactly.',
           style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+    ]));
+  }
+
+  /// Carton labels (serial numbers) for stock on the shelf. Needs the product's pack size.
+  Widget _cartonPanel() {
+    final p = _cartonProduct;
+    final pack = (p?['units_per_carton'] as num?)?.toInt() ?? 0;
+    return _card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Carton labels', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      const Text('Numbered labels for cartons on the shelf. Counting scans one label instead of counting pieces.',
+          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+      const SizedBox(height: 10),
+      Autocomplete<Map<String, dynamic>>(
+        displayStringForOption: (o) => '${o['name'] ?? ''}',
+        optionsBuilder: (v) {
+          final q = v.text.trim().toLowerCase();
+          if (q.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
+          return _products.where((x) => '${x['name']} ${x['sku'] ?? ''}'.toLowerCase().contains(q)).take(30);
+        },
+        onSelected: (o) => setState(() => _cartonProduct = o),
+        fieldViewBuilder: (ctx, ctl, fn, _) => TextField(controller: ctl, focusNode: fn,
+          decoration: const InputDecoration(labelText: 'Product', isDense: true, border: OutlineInputBorder(), prefixIcon: Icon(Icons.search, size: 18))),
+      ),
+      const SizedBox(height: 8),
+      if (p != null) Text(pack > 0 ? 'Pack size: $pack pieces per carton' : 'No pack size set on this product. Set it in Products, or type the pieces in the next step.',
+          style: TextStyle(fontSize: 12, color: pack > 0 ? AppTheme.textSecondary : Colors.orange.shade800)),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        ElevatedButton.icon(
+          icon: const Icon(Icons.qr_code_2, size: 16),
+          label: const Text('Make & print'),
+          onPressed: p == null ? null : () => CartonLabels.createAndPrint(context,
+              orgId: _orgId ?? '', branchId: ref.read(selectedBranchProvider)?['id'] as String?,
+              productId: '${p['id']}', productName: '${p['name']}', packSize: pack),
+        ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.print_outlined, size: 16),
+          label: const Text('Reprint'),
+          onPressed: () => CartonLabels.reprint(context, orgId: _orgId ?? ''),
+        ),
+      ]),
     ]));
   }
 

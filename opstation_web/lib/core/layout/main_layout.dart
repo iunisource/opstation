@@ -892,6 +892,18 @@ final claimSupervisePendingProvider = FutureProvider<int>((ref) async {
   } catch (_) { return 0; }
 });
 
+// Stock counts needing the viewer: counts waiting for the approver's decision, or (Storekeeper) counts to do.
+final stockCountPendingProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null) return 0;
+  try {
+    final r = await Supabase.instance.client.rpc('count_home_summary', params: {'p_org': user.orgId});
+    if (r is! Map) return 0;
+    return ((r['reviewer'] == true ? r['to_decide'] : r['open']) as num?)?.toInt() ?? 0;
+  } catch (_) { return 0; }
+});
+
 // Damage Stock Vouchers needing the current user: awaiting approval (org.damage_approve_flow, for approvers)
 // plus posted ones awaiting supervision (org.damage_supervise_flow, for supervisors). Whole org, like the list.
 final damagePendingProvider = FutureProvider<int>((ref) async {
@@ -1554,6 +1566,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final bomSupervisePending = gate('/manufacturing/product-assembly', ref.watch(bomSupervisePendingProvider).valueOrNull ?? 0);
   final claimSupervisePending = gate('/manufacturing/claim-processing-voucher', ref.watch(claimSupervisePendingProvider).valueOrNull ?? 0);
   final damagePending = gate('/manufacturing/damage-stock-voucher', ref.watch(damagePendingProvider).valueOrNull ?? 0);
+  final stockCountPending = gate('/erp/stock-counts', ref.watch(stockCountPendingProvider).valueOrNull ?? 0);
   final transferPending = gate('/erp/stock-transfers', ref.watch(transferPendingCountProvider).valueOrNull ?? 0);
   final processorOverduePending = gate('/erp/processor-tracker', ref.watch(processorOverdueCountProvider).valueOrNull ?? 0);
   final integrityCount = gate('/erp/inventory-integrity', ref.watch(inventoryIntegrityCountProvider).valueOrNull ?? 0);
@@ -1582,7 +1595,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/erp/processor-tracker')) _menuItem(context, 'Out for Processing', Icons.factory_outlined, '/erp/processor-tracker', location, badge: processorOverduePending),
       if (show('/erp/processor-jobwork')) _menuItem(context, 'Processor Job-work', Icons.precision_manufacturing_outlined, '/erp/processor-jobwork', location),
       if (show('/erp/stock-adjustment')) _menuItem(context, 'Stock Adjustment', Icons.tune_outlined, '/erp/stock-adjustment', location),
-      if (show('/erp/stock-counts')) _menuItem(context, 'Stock Counts', Icons.fact_check_outlined, '/erp/stock-counts', location),
+      if (show('/erp/stock-counts')) _menuItem(context, 'Stock Counts', Icons.fact_check_outlined, '/erp/stock-counts', location, badge: stockCountPending),
     ];
     final invReports = <Widget>[
       if (show('/erp/low-stock-report')) _menuItem(context, 'Low Stock Report', Icons.warning_amber_outlined, '/erp/low-stock-report', location),
@@ -1827,7 +1840,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
           ['/erp/products', '/erp/stock', '/erp/low-stock-report', '/erp/stock-value-report',
            '/erp/stock-balance-report', '/erp/stock-aging-report', '/erp/inventory-integrity', '/erp/batch-tracking', '/erp/purchase-variance',
            '/erp/product-classifications', '/erp/opening-stock', '/erp/stock-transfers', '/erp/stock-adjustment', '/erp/stock-counts', '/erp/inventory-ledger', '/erp/demand-plan', '/erp/price-list', '/erp/discounts'],
-          _trimDividers(inventoryItems), badge: transferPending + integrityCount + productSupervisePending + discountPending + processorOverduePending),
+          _trimDividers(inventoryItems), badge: transferPending + integrityCount + productSupervisePending + discountPending + processorOverduePending + stockCountPending),
       if (_hasItems(purchaseItems))
         _navMenu(context, 'Purchase', Icons.shopping_cart_outlined, location,
           ['/erp/suppliers', '/erp/purchase', '/erp/grn', '/erp/purchase-invoices',

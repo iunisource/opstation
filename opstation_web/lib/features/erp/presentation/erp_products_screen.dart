@@ -5,6 +5,7 @@ import 'package:barcode/barcode.dart' as bc;
 import '../../../core/printing/label_printer.dart';
 import '../../../core/widgets/camera_scanner.dart' show scanOneCode;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import '../../../core/widgets/camera_capture.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -16,6 +17,7 @@ import '../../../core/storage/catalog_image_uploader.dart';
 import '../../auth/auth_controller.dart';
 import 'product_timeline_view.dart';
 import 'product_dashboard_view.dart';
+import '../services/carton_labels.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../../core/utils/friendly_error.dart';
 
@@ -553,6 +555,16 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     _load();
   }
 
+  // ── Carton labels (needs a pack size on the product) ──────────────────────
+  Future<void> _printCartonLabels(Map<String, dynamic> p) async {
+    final orgId = ref.read(currentUserProvider)?.orgId;
+    if (orgId == null) return;
+    await CartonLabels.createAndPrint(context,
+        orgId: orgId, branchId: ref.read(selectedBranchProvider)?['id'] as String?,
+        productId: '${p['id']}', productName: '${p['name'] ?? ''}',
+        packSize: (p['units_per_carton'] as num?)?.toInt() ?? 0);
+  }
+
   // ── Barcode labels ───────────────────────────────────────────────────────
   /// Print barcode labels for one or many products. Asks copies-per-product,
   /// then opens a print page: a grid of self-contained labels (name, SKU,
@@ -1039,6 +1051,14 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       } catch (_) {}
     }
     final Set<String> selectedBranches = {...existingStock.keys};
+    // The supplier's outer-carton (master pack) barcode, if one is set.
+    var packBarcode0 = '';
+    if (product != null && orgIdPre != null) {
+      try {
+        final r = await Supabase.instance.client.rpc('get_pack_barcode', params: {'p_org': orgIdPre, 'p_product': product['id']});
+        if (r is Map) packBarcode0 = '${r['barcode'] ?? ''}';
+      } catch (_) {}
+    }
     if (!context.mounted) return;
     final nameCtrl = TextEditingController(text: product?['name'] ?? '');
     final skuCtrl = TextEditingController(text: product?['sku'] ?? suggestedSku);
@@ -1063,6 +1083,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     if (!const ['none', 'batch', 'serial'].contains(tracking)) tracking = 'none';
     final warrantyCtrl = TextEditingController(text: product?['warranty_months']?.toString() ?? '');
     final perCartonCtrl = TextEditingController(text: product?['units_per_carton']?.toString() ?? '');
+    final packBarcodeCtrl = TextEditingController(text: packBarcode0);
     // Optional. Nullable by design — thousands of products exist with no image,
     // and every surface must render cleanly without one.
     String? imageUrl = product?['image_url'] as String?;
@@ -1435,11 +1456,39 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                             helperText: tracking == 'batch' ? 'From the supplier, counted from GRN date' : 'Given to the customer'))),
                         const SizedBox(width: 12),
                         Expanded(child: tracking == 'serial'
-                          ? TextField(controller: perCartonCtrl, keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Units per carton', isDense: true,
-                                helperText: 'Blank = no carton labels'))
+                          ? const Text('Cartons are made from the pack size set in "Pack size & master barcode" below.',
+                              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))
                           : const SizedBox()),
                       ]),
+                    ],
+                  ]),
+                if (!isService)
+                  sectionCard(Icons.inventory_2_outlined, 'Pack size & master barcode', [
+                    const SizedBox(height: 4),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(child: TextField(controller: perCartonCtrl, keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        onChanged: (_) => setS(() {}),
+                        decoration: const InputDecoration(labelText: 'Pieces per carton (pack size)', isDense: true,
+                          helperText: 'Blank = sold and counted as single pieces'))),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextField(controller: packBarcodeCtrl,
+                        decoration: const InputDecoration(labelText: 'Master pack barcode', isDense: true,
+                          helperText: 'On the supplier\'s outer carton. One scan counts the whole pack.'))),
+                    ]),
+                    if (product != null && (int.tryParse(perCartonCtrl.text.trim()) ?? 0) > 0) ...[
+                      const SizedBox(height: 10),
+                      Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                        icon: const Icon(Icons.qr_code_2, size: 16),
+                        label: const Text('Print carton labels'),
+                        onPressed: () => CartonLabels.createAndPrint(ctx,
+                            orgId: orgIdPre ?? '', branchId: ref.read(selectedBranchProvider)?['id'] as String?,
+                            productId: '${product['id']}', productName: nameCtrl.text.trim().isEmpty ? '${product['name']}' : nameCtrl.text.trim(),
+                            packSize: int.tryParse(perCartonCtrl.text.trim()) ?? 0),
+                      )),
+                      const SizedBox(height: 2),
+                      const Text('Numbered labels for cartons on the shelf. Counting scans a label to add the whole carton.',
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
                     ],
                   ]),
                 sectionCard(Icons.store_mall_directory_outlined, 'Branch Allocation', [
@@ -1534,8 +1583,8 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                   if (_batchTrackingEnabled) ...{
                     'batch_tracking': isService ? 'none' : tracking,
                     'warranty_months': tracking == 'none' ? null : int.tryParse(warrantyCtrl.text.trim()),
-                    'units_per_carton': tracking == 'serial' ? int.tryParse(perCartonCtrl.text.trim()) : null,
                   },
+                  'units_per_carton': isService ? null : (() { final n = int.tryParse(perCartonCtrl.text.trim()) ?? 0; return n > 0 ? n : null; })(),
                   'image_url': imageUrl,
                   'updated_at': DateTime.now().toUtc().toIso8601String(),
                 };
@@ -1552,6 +1601,17 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                         .from('products')
                         .update(data)
                         .eq('id', pid);
+                  }
+                  // Master pack barcode (the outer carton's barcode), saved with the pack size.
+                  if (!isService && (packBarcodeCtrl.text.trim().isNotEmpty || packBarcode0.isNotEmpty)) {
+                    try {
+                      await Supabase.instance.client.rpc('set_pack_barcode', params: {
+                        'p_org': orgId, 'p_product': pid, 'p_barcode': packBarcodeCtrl.text.trim(),
+                        'p_pack_qty': int.tryParse(perCartonCtrl.text.trim()) ?? 0,
+                      });
+                    } catch (e) {
+                      _showSnack(friendlyError('Product saved, but the master pack barcode was not', e));
+                    }
                   }
                   // Reconcile branch allocation (inventory_stock). Add zero-stock rows for
                   // newly ticked branches; remove rows only where stock is zero. Never touch
@@ -2062,6 +2122,14 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                                       onPressed: () =>
                                           _printBarcodeLabels([p]),
                                     ),
+                                    if (((p['units_per_carton'] as num?)?.toInt() ?? 0) > 0)
+                                      IconButton(
+                                          visualDensity: VisualDensity.compact, padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                        icon: const Icon(Icons.inventory_2_outlined, size: 18, color: AppTheme.primary),
+                                        tooltip: 'Carton labels (pack of ${(p['units_per_carton'] as num).toInt()})',
+                                        onPressed: () => _printCartonLabels(Map<String, dynamic>.from(p as Map)),
+                                      ),
                                     IconButton(
                                         visualDensity: VisualDensity.compact, padding: EdgeInsets.zero,
                                         constraints: const BoxConstraints.tightFor(width: 34, height: 34),
@@ -2295,6 +2363,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                             if (orgId != null) showProductTimeline(context, orgId: orgId, product: Map<String, dynamic>.from(p as Map));
                             break;
                           case 'label': _printBarcodeLabels([p]); break;
+                          case 'carton': _printCartonLabels(Map<String, dynamic>.from(p as Map)); break;
                           case 'supervise': _superviseProduct(p); break;
                           case 'active': _toggleActive(p); break;
                           case 'delete': _delete(p['id'] as String); break;
@@ -2307,6 +2376,8 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                         PopupMenuItem(value: 'pos', child: ListTile(dense: true, leading: const Icon(Icons.point_of_sale), title: Text(inPos ? 'Add to another POS branch' : 'Push to POS'))),
                         const PopupMenuItem(value: 'timeline', child: ListTile(dense: true, leading: Icon(Icons.timeline), title: Text('Timeline'))),
                         const PopupMenuItem(value: 'label', child: ListTile(dense: true, leading: Icon(Icons.qr_code_2), title: Text('Barcode label'))),
+                        if (((p['units_per_carton'] as num?)?.toInt() ?? 0) > 0)
+                          const PopupMenuItem(value: 'carton', child: ListTile(dense: true, leading: Icon(Icons.inventory_2_outlined), title: Text('Carton labels'))),
                         PopupMenuItem(value: 'active', child: ListTile(dense: true, leading: Icon(isActive ? Icons.block : Icons.check_circle_outline), title: Text(isActive ? 'Deactivate' : 'Activate'))),
                         if (_canDelete)
                           const PopupMenuItem(value: 'delete', child: ListTile(dense: true, leading: Icon(Icons.delete_outline, color: AppTheme.danger), title: Text('Delete'))),
