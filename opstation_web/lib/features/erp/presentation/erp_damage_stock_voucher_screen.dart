@@ -11,6 +11,7 @@ import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
+import '../widgets/voucher_docs_panel.dart';
 
 class _DLine {
   static int _seq = 0;
@@ -48,14 +49,25 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
   bool _saving = false;
   bool _posting = false;
 
+  // ----- review flows (Admin Settings / the gear on this screen) -----
+  // org.damage_approve_flow: BLOCKING — only approvers post; others submit for approval.
+  // org.damage_supervise_flow: NON-BLOCKING — posted vouchers get a supervisor's check.
+  bool _approveFlow = false, _superviseFlow = false;
+  bool _canApprove = false, _canSupervise = false;
+  bool _flowBusy = false;
+  String _listFilter = 'all'; // all | pending
+
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
   String? get _branchId => ref.read(selectedBranchProvider)?['id'] as String?;
   bool get _isDraft => _status != 'posted';
+  bool get _isPending => _isDraft && _current?['approval_status'] == 'pending';
+  /// With approval ON and this user not an approver, posting is replaced by "Submit for approval".
+  bool get _mustSubmit => _approveFlow && !_canApprove;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) { _loadProducts(); _loadVouchers(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) { _loadProducts(); _loadVouchers(); _loadFlows(); });
   }
 
   @override
@@ -70,6 +82,113 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
   void _snack(String m) { if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating)); }
   static String _trim(double v) { if (v == v.roundToDouble()) return v.toStringAsFixed(0); return v.toString(); }
   static String _money(num v) => money(v);
+
+  Future<void> _loadFlows() async {
+    final orgId = _orgId; if (orgId == null) return;
+    try {
+      final cfg = await Supabase.instance.client.from('app_config').select('key,value').eq('org_id', orgId)
+          .inFilter('key', ['org.damage_approve_flow', 'org.damage_approvers', 'org.damage_supervise_flow', 'org.damage_supervisors']);
+      final m = {for (final r in cfg as List) r['key'] as String: (r['value'] as String? ?? '')};
+      final user = ref.read(currentUserProvider);
+      final admin = user?.role == WebUserRole.masterAdmin || user?.role == WebUserRole.admin || user?.role == WebUserRole.superAdmin;
+      Set<String> ids(String k) => (m[k] ?? '').split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+      if (mounted) setState(() {
+        _approveFlow = m['org.damage_approve_flow'] == 'true';
+        _superviseFlow = m['org.damage_supervise_flow'] == 'true';
+        _canApprove = admin || (user?.id != null && ids('org.damage_approvers').contains(user!.id));
+        _canSupervise = admin || (user?.id != null && ids('org.damage_supervisors').contains(user!.id));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _audit(String action, String details) async {
+    final id = _current?['id'] as String?; if (id == null) return;
+    try {
+      await Supabase.instance.client.from('voucher_audit_log').insert({
+        'org_id': _orgId, 'voucher_type': 'DMG', 'voucher_id': id, 'action': action,
+        'details': details, 'performed_by': ref.read(currentUserProvider)?.id,
+      });
+    } catch (_) { /* audit is best-effort */ }
+  }
+
+  void _patchCurrent(Map<String, dynamic> patch) {
+    final id = _current?['id'];
+    setState(() {
+      _current = {...?_current, ...patch};
+      final i = _vouchers.indexWhere((r) => r['id'] == id);
+      if (i >= 0) _vouchers[i] = {..._vouchers[i], ...patch};
+    });
+    ref.invalidate(damagePendingProvider);
+  }
+
+  /// Non-approvers: save and send for approval. Nothing posts until an approver acts.
+  Future<void> _submitForApproval() async {
+    final id = await _save(silent: true);
+    if (id == null) return;
+    final user = ref.read(currentUserProvider);
+    final now = DateTime.now().toUtc().toIso8601String();
+    setState(() => _flowBusy = true);
+    try {
+      final patch = {'approval_status': 'pending', 'submitted_by': user?.id, 'submitted_at': now,
+        'rejected_reason': null, 'rejected_by_name': null, 'rejected_at': null};
+      await Supabase.instance.client.from('damage_vouchers').update(patch).eq('id', id);
+      _patchCurrent(patch);
+      await _audit('submitted', 'Submitted for approval by ${user?.name ?? user?.id ?? ''}');
+      _snack('Submitted for approval');
+    } catch (e) { _snack(friendlyError('Could not submit', e)); }
+    if (mounted) setState(() => _flowBusy = false);
+  }
+
+  /// Approver: send a pending voucher back to its creator with a reason.
+  Future<void> _sendBack() async {
+    final id = _current?['id'] as String?; if (id == null || !_canApprove) return;
+    final ctl = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Send back for correction?'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('The voucher returns to a draft. Nothing is posted.'),
+        const SizedBox(height: 10),
+        TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(labelText: 'Reason', isDense: true, border: OutlineInputBorder())),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Send back')),
+      ],
+    ));
+    final reason = ctl.text.trim();
+    if (ok != true) return;
+    if (reason.isEmpty) { _snack('Write the reason'); return; }
+    final user = ref.read(currentUserProvider);
+    final now = DateTime.now().toUtc().toIso8601String();
+    setState(() => _flowBusy = true);
+    try {
+      final patch = {'approval_status': null, 'rejected_reason': reason, 'rejected_by_name': user?.name, 'rejected_at': now};
+      await Supabase.instance.client.from('damage_vouchers').update(patch).eq('id', id);
+      _patchCurrent(patch);
+      await _audit('rejected', 'Sent back by ${user?.name ?? user?.id ?? ''}: $reason');
+      _snack('Sent back');
+    } catch (e) { _snack(friendlyError('Could not send back', e)); }
+    if (mounted) setState(() => _flowBusy = false);
+  }
+
+  Future<void> _supervise() async {
+    final id = _current?['id'] as String?; if (id == null) return;
+    if (!_canSupervise) { _snack('You are not allowed to supervise'); return; }
+    final user = ref.read(currentUserProvider);
+    final now = DateTime.now().toUtc().toIso8601String();
+    setState(() => _flowBusy = true);
+    try {
+      final patch = {'supervised_by': user?.id, 'supervised_at': now, 'supervised_by_name': user?.name};
+      await Supabase.instance.client.from('damage_vouchers').update(patch).eq('id', id);
+      _patchCurrent(patch);
+      await _audit('supervised', 'Supervised by ${user?.name ?? user?.id ?? 'admin'}');
+      _snack('Marked as supervised');
+    } catch (e) { _snack(friendlyError('That did not save', e)); }
+    if (mounted) setState(() => _flowBusy = false);
+  }
+
+  bool _needsSupervision(Map<String, dynamic> v) => _superviseFlow && v['status'] == 'posted' && v['supervised_at'] == null;
+  bool _awaitingApproval(Map<String, dynamic> v) => _approveFlow && v['status'] != 'posted' && v['approval_status'] == 'pending';
 
   Future<void> _loadProducts() async {
     final orgId = _orgId;
@@ -214,27 +333,36 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
 
   Future<void> _post() async {
     if (!_isDraft) return;
+    if (_mustSubmit) { _snack('This write-off must be approved before it posts. Use Submit for approval.'); return; }
     final id = await _save(silent: true);
     if (id == null) return;
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Post damage write-off?'),
+      title: Text(_isPending ? 'Approve and post this write-off?' : 'Post damage write-off?'),
       content: const Text('The damaged stock will be removed from inventory (FIFO) and its cost written off to Inventory Adjustment. This posts to the General Ledger and cannot be edited afterward.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        ElevatedButton(onPressed: () => Navigator.pop(ctx, true), style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary), child: const Text('Post')),
+        ElevatedButton(onPressed: () => Navigator.pop(ctx, true), style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary), child: Text(_isPending ? 'Approve & Post' : 'Post')),
       ],
     ));
     if (ok != true) return;
     setState(() => _posting = true);
     try {
       final client = Supabase.instance.client;
-      await client.from('damage_vouchers').update({'is_locked': true}).eq('id', id);
+      final u = ref.read(currentUserProvider);
+      await client.from('damage_vouchers').update({
+        'is_locked': true,
+        if (_approveFlow) ...{
+          'approval_status': 'approved', 'approved_by': u?.id, 'approved_by_name': u?.name,
+          'approved_at': DateTime.now().toUtc().toIso8601String(),
+        },
+      }).eq('id', id);
       final res = await client.rpc('post_damage_voucher', params: {'p_id': id});
       _snack(res?.toString() ?? 'Posted');
       final updated = await client.from('damage_vouchers').select().eq('id', id).single();
       if (mounted) setState(() { _current = updated; _status = updated['status'] as String? ?? 'posted'; });
       await _loadVouchers();
       await _loadVoucher(updated);
+      ref.invalidate(damagePendingProvider);
     } catch (e) { _snack('Post failed: ' + e.toString()); }
     if (mounted) setState(() => _posting = false);
   }
@@ -254,6 +382,7 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
     try {
       await Supabase.instance.client.from('damage_vouchers').delete().eq('id', _current!['id'] as String);
       _snack('Draft deleted');
+      ref.invalidate(damagePendingProvider);
       _newVoucher();
       await _loadVouchers();
     } catch (e) { _snack(friendlyError('Delete failed', e)); }
@@ -265,7 +394,9 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
   @override
   Widget build(BuildContext context) {
     final filtered = _vouchers.where((v) =>
-      matchesQuery('${v['voucher_number'] ?? ''} ${v['reason'] ?? ''}', _listSearch)).toList();
+      matchesQuery('${v['voucher_number'] ?? ''} ${v['reason'] ?? ''}', _listSearch) &&
+      (_listFilter != 'pending' || _awaitingApproval(v) || _needsSupervision(v))).toList();
+    final pendingCount = _vouchers.where((v) => _awaitingApproval(v) || _needsSupervision(v)).length;
 
     return Container(color: AppTheme.background, child: Row(children: [
       if (_drawerOpen) Container(width: 300,
@@ -283,21 +414,33 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
               const SizedBox(height: 8),
               TextField(decoration: const InputDecoration(hintText: 'Search...', prefixIcon: Icon(Icons.search, size: 15), isDense: true),
                 onChanged: (v) => setState(() => _listSearch = v)),
+              if (_approveFlow || _superviseFlow) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+                ChoiceChip(label: const Text('All', style: TextStyle(fontSize: 11)), selected: _listFilter == 'all', visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _listFilter = 'all')),
+                const SizedBox(width: 6),
+                ChoiceChip(label: Text(_approveFlow ? 'Needs action ($pendingCount)' : 'Pending supervision ($pendingCount)', style: const TextStyle(fontSize: 11)),
+                  selected: _listFilter == 'pending', visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _listFilter = 'pending')),
+              ])),
             ])),
           Expanded(child: _loadingList ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
             : filtered.isEmpty ? const Center(child: BranchEmptyHint('No damage vouchers yet', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)))
             : VoucherSortedList(items: filtered, builder: (vsRows) => ListView.builder(itemCount: vsRows.length, itemBuilder: (_, i) {
                 final v = vsRows[i]; final sel = _current?['id'] == v['id'];
                 final posted = (v['status'] as String? ?? 'draft') == 'posted';
+                final awaiting = _awaitingApproval(v);
                 return InkWell(onTap: () => _loadVoucher(v), child: Container(
                   color: sel ? AppTheme.primary.withOpacity(0.07) : null,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Expanded(child: Text(v['voucher_number'] as String? ?? '', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? AppTheme.primary : AppTheme.textPrimary))),
+                      if (_needsSupervision(v)) Padding(padding: const EdgeInsets.only(right: 4), child: Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(color: Colors.blue.withOpacity(0.12), borderRadius: BorderRadius.circular(3)),
+                        child: Text('To supervise', style: TextStyle(fontSize: 9, color: Colors.blue.shade700, fontWeight: FontWeight.w700)))),
                       Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(color: (posted ? Colors.green : Colors.orange).withOpacity(0.13), borderRadius: BorderRadius.circular(3)),
-                        child: Text(posted ? 'Posted' : 'Draft', style: TextStyle(fontSize: 9, color: posted ? Colors.green.shade700 : Colors.orange.shade800, fontWeight: FontWeight.w700))),
+                        decoration: BoxDecoration(color: (posted ? Colors.green : (awaiting ? Colors.blue : Colors.orange)).withOpacity(0.13), borderRadius: BorderRadius.circular(3)),
+                        child: Text(posted ? 'Posted' : (awaiting ? 'Pending approval' : 'Draft'), style: TextStyle(fontSize: 9, color: posted ? Colors.green.shade700 : (awaiting ? Colors.blue.shade700 : Colors.orange.shade800), fontWeight: FontWeight.w700))),
                     ]),
                     const SizedBox(height: 2),
                     Text(v['reason'] as String? ?? '', style: TextStyle(fontSize: 11, color: sel ? AppTheme.primary : AppTheme.textSecondary), overflow: TextOverflow.ellipsis),
@@ -317,22 +460,45 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
             if (!_isDraft) Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(color: Colors.green.withOpacity(0.13), borderRadius: BorderRadius.circular(4)),
               child: Text('Posted', style: TextStyle(fontSize: 11, color: Colors.green.shade700, fontWeight: FontWeight.w700))),
+            if (_isPending) Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(color: Colors.blue.withOpacity(0.13), borderRadius: BorderRadius.circular(4)),
+              child: Text('Pending approval', style: TextStyle(fontSize: 11, color: Colors.blue.shade700, fontWeight: FontWeight.w700))),
             if (_isDraft && _current != null) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20), onPressed: _delete, tooltip: 'Delete draft'),
             const SizedBox(width: 8),
             if (_isDraft) OutlinedButton.icon(
               icon: _saving ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save_outlined, size: 16),
               label: const Text('Save draft'),
-              onPressed: _saving || _posting ? null : () => _save()),
+              onPressed: _saving || _posting || _flowBusy ? null : () => _save()),
             const SizedBox(width: 8),
-            if (_isDraft) ElevatedButton.icon(
-              icon: _posting ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_circle_outline, size: 16),
-              label: const Text('Post'),
+            if (_isPending && _canApprove) ...[
+              OutlinedButton.icon(
+                icon: const Icon(Icons.undo, size: 16), label: const Text('Send back'),
+                onPressed: _saving || _posting || _flowBusy ? null : _sendBack),
+              const SizedBox(width: 8),
+            ],
+            if (_isDraft && _mustSubmit) ElevatedButton.icon(
+              icon: _flowBusy ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.send_outlined, size: 16),
+              label: Text(_isPending ? 'Resubmit' : 'Submit for approval'),
               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
-              onPressed: _saving || _posting ? null : _post),
+              onPressed: _saving || _posting || _flowBusy ? null : _submitForApproval),
+            if (_isDraft && !_mustSubmit) ElevatedButton.icon(
+              icon: _posting ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_circle_outline, size: 16),
+              label: Text(_isPending ? 'Approve & Post' : 'Post'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
+              onPressed: _saving || _posting || _flowBusy ? null : _post),
+            if (_superviseFlow && !_isDraft && _current != null && _current!['supervised_at'] == null && _canSupervise) ...[
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                icon: _flowBusy ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.verified_outlined, size: 16),
+                label: const Text('Supervise'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue.shade700, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
+                onPressed: _flowBusy ? null : _supervise),
+            ],
           ])),
         Expanded(child: _loadingProducts
           ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(), SizedBox(height: 12), Text('Loading...', style: TextStyle(color: AppTheme.textSecondary))]))
           : SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ..._flowBanners(),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SizedBox(width: 220, child: _labeled('Branch', _readonlyBox((ref.watch(selectedBranchProvider)?['name'] as String?) ?? '—'))),
               const SizedBox(width: 16),
@@ -348,10 +514,72 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
             _summaryCard(),
             const SizedBox(height: 20),
             _linesSection(),
+            const SizedBox(height: 20),
+            _attachments(),
             const SizedBox(height: 30),
           ]))),
       ])),
     ]));
+  }
+
+  Widget _banner(Color c, IconData icon, String text) => Container(
+    width: double.infinity, margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+    decoration: BoxDecoration(color: c.withOpacity(0.10), borderRadius: BorderRadius.circular(8), border: Border.all(color: c.withOpacity(0.35))),
+    child: Row(children: [
+      Icon(icon, size: 16, color: c), const SizedBox(width: 8),
+      Expanded(child: Text(text, style: TextStyle(fontSize: 12, color: c, fontWeight: FontWeight.w600))),
+    ]));
+
+  List<Widget> _flowBanners() {
+    final c = _current; if (c == null) return const [];
+    String when(dynamic v) { final d = DateTime.tryParse('${v ?? ''}')?.toLocal(); return d == null ? '' : ' · ${DateFormat('d MMM yyyy, h:mm a').format(d)}'; }
+    final out = <Widget>[];
+    if (_isDraft && c['rejected_reason'] != null && c['approval_status'] == null) {
+      out.add(_banner(Colors.red.shade700, Icons.reply, 'Sent back by ${c['rejected_by_name'] ?? 'approver'}${when(c['rejected_at'])}: ${c['rejected_reason']}'));
+    }
+    if (_isPending) {
+      out.add(_banner(Colors.blue.shade700, Icons.hourglass_top,
+          _canApprove ? 'Submitted for approval — review it, then Approve & Post, or Send back with a reason.'
+                      : 'Awaiting approval. Nothing has been posted yet. You can still edit and resubmit.'));
+    }
+    if (!_isDraft && c['approved_by_name'] != null && c['approval_status'] == 'approved') {
+      out.add(_banner(Colors.green.shade700, Icons.check_circle_outline, 'Approved by ${c['approved_by_name']}${when(c['approved_at'])}'));
+    }
+    if (_superviseFlow && !_isDraft) {
+      out.add(c['supervised_at'] != null
+          ? _banner(Colors.green.shade700, Icons.verified, 'Supervised${(c['supervised_by_name'] as String?)?.isNotEmpty == true ? ' by ${c['supervised_by_name']}' : ''}${when(c['supervised_at'])}')
+          : _banner(Colors.orange.shade800, Icons.pending_actions, _canSupervise ? 'Awaiting supervision — use the Supervise button above.' : 'Awaiting supervision.'));
+    }
+    return out;
+  }
+
+  /// Attachments: photos (from the camera or the gallery) and PDFs, kept with the voucher.
+  Widget _attachments() {
+    final c = _current;
+    if (c == null) {
+      return Container(
+        width: double.infinity, padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppTheme.border)),
+        child: Row(children: [
+          const Icon(Icons.attach_file, size: 18, color: AppTheme.textSecondary), const SizedBox(width: 8),
+          const Expanded(child: Text('Attachments — photos of the damage, by camera or file. Save the draft once to start attaching.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
+          OutlinedButton.icon(icon: const Icon(Icons.save_outlined, size: 15), label: const Text('Save draft'), onPressed: _saving ? null : () => _save()),
+        ]));
+    }
+    final supervised = c['supervised_at'] != null;
+    return VoucherDocsPanel(
+      voucherType: 'DMG',
+      voucherId: c['id'] as String,
+      voucherNumber: c['voucher_number'] as String? ?? 'DMG',
+      bucket: 'si-documents',
+      orgId: _orgId ?? '',
+      userId: ref.read(currentUserProvider)?.id,
+      // Draft: open. Posted: attaching stays open while supervision is on, removal stops once supervised.
+      canWrite: _isDraft || _superviseFlow,
+      canRemove: _isDraft || (_superviseFlow && !supervised),
+      onAudit: (action, fileName) => _audit(action, fileName),
+    );
   }
 
   Widget _labeled(String label, Widget child) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

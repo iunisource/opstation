@@ -68,6 +68,7 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     'journal_entries', // jvPendingCountProvider (JV approval / supervision)
     'bom_headers', // bomSupervisePendingProvider
     'claim_vouchers', // claimSupervisePendingProvider
+    'damage_vouchers', // damagePendingProvider
     'assets', // assetSupervisePendingProvider
     'shop_orders', // shopNewOrdersCountProvider + new-order ping
     'collection_approvals', // collectionApprovalPendingProvider
@@ -293,6 +294,7 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     ref.invalidate(collectionApprovalPendingProvider);
     ref.invalidate(bomSupervisePendingProvider);
     ref.invalidate(claimSupervisePendingProvider);
+    ref.invalidate(damagePendingProvider);
     ref.invalidate(assetSupervisePendingProvider);
     ref.invalidate(assetSuggestionCountProvider); // refreshed by journal_entries / assets events
     ref.invalidate(shopNewOrdersCountProvider); // 90-second safety refresh

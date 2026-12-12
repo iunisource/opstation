@@ -664,6 +664,24 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.claim_supervisor_users', 'Extra users allowed to supervise Claim Processing Vouchers'),
   ),
   _AdminToggle(
+    'org.damage_approve_flow',
+    'Approval required to post Damage Stock Vouchers',
+    'When ON, only approvers can post a damage write-off. Everyone else "Submits for approval" and an '
+        'approver then "Approve & Post" (or sends it back with a reason). This is BLOCKING: the stock and the '
+        'ledger do not change until it is approved. Admins and master admins can always approve; use the picker '
+        'below to allow more people. Cannot be on together with Supervision for the same screen.',
+    users: _UsersField('org.damage_approvers', 'Extra users allowed to approve Damage Stock Vouchers'),
+  ),
+  _AdminToggle(
+    'org.damage_supervise_flow',
+    'Supervision for Damage Stock Vouchers',
+    'When ON, every posted Damage Stock Voucher needs a supervisor\'s check: a "Supervise" action on the voucher, a '
+        'Pending filter on the list, and a pendency counter on Manufacturing → Damage Stock Voucher. Supervision is '
+        'NON-BLOCKING — it only records that the write-off was checked. Existing vouchers were auto-supervised. '
+        'Admins and master admins can always supervise; use the picker below to allow more people.',
+    users: _UsersField('org.damage_supervisors', 'Extra users allowed to supervise Damage Stock Vouchers'),
+  ),
+  _AdminToggle(
     'org.do_supervise_flow',
     'Supervision for Delivery Orders',
     'When ON, a "Supervise" action appears on each Delivery Order as an extra '
@@ -1198,6 +1216,8 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'feature.qc_station',
     'org.bom_supervise_flow',
     'org.claim_supervise_flow',
+    'org.damage_approve_flow',
+    'org.damage_supervise_flow',
   ]),
   _ToggleGroup('Inventory & Products', Icons.inventory_2_outlined, [
     'org.transfer_alert_skip_admin',
@@ -1271,6 +1291,8 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
 /// Approval/review flow, never both. Turning one on prompts to turn the other
 /// off. Symmetric — each key lists its partner.
 const Map<String, String> _exclusiveToggles = {
+  'org.damage_approve_flow': 'org.damage_supervise_flow',
+  'org.damage_supervise_flow': 'org.damage_approve_flow',
   'org.jv_supervise_flow': 'org.jv_approve_flow',
   'org.jv_approve_flow': 'org.jv_supervise_flow',
   'org.si_supervise_flow': 'org.doc_review_flow_si',

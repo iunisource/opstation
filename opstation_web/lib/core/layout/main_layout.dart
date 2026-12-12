@@ -892,6 +892,34 @@ final claimSupervisePendingProvider = FutureProvider<int>((ref) async {
   } catch (_) { return 0; }
 });
 
+// Damage Stock Vouchers needing the current user: awaiting approval (org.damage_approve_flow, for approvers)
+// plus posted ones awaiting supervision (org.damage_supervise_flow, for supervisors). Whole org, like the list.
+final damagePendingProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null) return 0;
+  final client = Supabase.instance.client;
+  try {
+    final cfgRows = await client.from('app_config').select('key,value').eq('org_id', user.orgId!).inFilter('key', [
+      'org.damage_approve_flow', 'org.damage_approvers', 'org.damage_supervise_flow', 'org.damage_supervisors']);
+    final m = {for (final r in cfgRows as List) r['key'] as String: (r['value'] as String? ?? '')};
+    final isAdmin = user.role == WebUserRole.admin || user.role == WebUserRole.masterAdmin || user.role == WebUserRole.superAdmin;
+    Set<String> ids(String k) => (m[k] ?? '').split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    var n = 0;
+    if (m['org.damage_approve_flow'] == 'true' && (isAdmin || ids('org.damage_approvers').contains(user.id))) {
+      final res = await client.from('damage_vouchers').select('id').eq('org_id', user.orgId!)
+          .neq('status', 'posted').eq('approval_status', 'pending');
+      n += (res as List).length;
+    }
+    if (m['org.damage_supervise_flow'] == 'true' && (isAdmin || ids('org.damage_supervisors').contains(user.id))) {
+      final res = await client.from('damage_vouchers').select('id').eq('org_id', user.orgId!)
+          .eq('status', 'posted').filter('supervised_at', 'is', null);
+      n += (res as List).length;
+    }
+    return n;
+  } catch (_) { return 0; }
+});
+
 // Count of Purchase Invoices still awaiting admin supervision, gated by
 // org.pi_supervise_flow. Drives the Purchase Invoices menu badge.
 final piSupervisePendingProvider = FutureProvider<int>((ref) async {
@@ -1525,6 +1553,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final jobAckPending = gate('/manufacturing/job-card', ref.watch(jobAckPendingCountProvider).valueOrNull ?? 0);
   final bomSupervisePending = gate('/manufacturing/product-assembly', ref.watch(bomSupervisePendingProvider).valueOrNull ?? 0);
   final claimSupervisePending = gate('/manufacturing/claim-processing-voucher', ref.watch(claimSupervisePendingProvider).valueOrNull ?? 0);
+  final damagePending = gate('/manufacturing/damage-stock-voucher', ref.watch(damagePendingProvider).valueOrNull ?? 0);
   final transferPending = gate('/erp/stock-transfers', ref.watch(transferPendingCountProvider).valueOrNull ?? 0);
   final processorOverduePending = gate('/erp/processor-tracker', ref.watch(processorOverdueCountProvider).valueOrNull ?? 0);
   final integrityCount = gate('/erp/inventory-integrity', ref.watch(inventoryIntegrityCountProvider).valueOrNull ?? 0);
@@ -1698,7 +1727,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/manufacturing/product-assembly')) _menuItem(context, 'Product Assembly (BOM)', Icons.account_tree_outlined, '/manufacturing/product-assembly', location, badge: bomSupervisePending),
       if (show('/manufacturing/quick-costing')) _menuItem(context, 'Quick Costing', Icons.calculate_outlined, '/manufacturing/quick-costing', location),
       if (show('/manufacturing/production-voucher')) _menuItem(context, 'Production Voucher', Icons.precision_manufacturing_outlined, '/manufacturing/production-voucher', location),
-      if (show('/manufacturing/damage-stock-voucher')) _menuItem(context, 'Damage Stock Voucher', Icons.report_gmailerrorred_outlined, '/manufacturing/damage-stock-voucher', location),
+      if (show('/manufacturing/damage-stock-voucher')) _menuItem(context, 'Damage Stock Voucher', Icons.report_gmailerrorred_outlined, '/manufacturing/damage-stock-voucher', location, badge: damagePending),
       if (show('/manufacturing/production-inverse-voucher')) _menuItem(context, 'Production Inverse Voucher', Icons.undo_outlined, '/manufacturing/production-inverse-voucher', location),
       if (show('/manufacturing/claim-processing-voucher')) _menuItem(context, 'Claim Processing Voucher', Icons.assignment_return_outlined, '/manufacturing/claim-processing-voucher', location, badge: claimSupervisePending),
     ];
@@ -1823,7 +1852,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
           ['/manufacturing/production-floor', '/manufacturing/production-plan', '/manufacturing/product-assembly', '/manufacturing/quick-costing', '/manufacturing/production-voucher', '/manufacturing/job-card', '/manufacturing/qc-checkpoints', '/manufacturing/qc-station', '/manufacturing/job-kiosk', '/manufacturing/duty-roster', '/manufacturing/label-printing',
            '/manufacturing/production-inverse-voucher', '/manufacturing/damage-stock-voucher',
            '/manufacturing/claim-processing-voucher', '/manufacturing/production-report', '/manufacturing/production-waste-report', '/manufacturing/overheads-summary', '/erp/fg-without-bom'],
-          _trimDividers(manufacturingItems), badge: jobAckPending + bomSupervisePending + claimSupervisePending),
+          _trimDividers(manufacturingItems), badge: jobAckPending + bomSupervisePending + claimSupervisePending + damagePending),
       if (_hasItems(financialItems))
         _navMenu(context, 'Financials', Icons.account_balance_outlined, location,
           ['/erp/chart-of-accounts', '/erp/payment-vouchers', '/erp/receipt-vouchers', '/erp/pdc-voucher', '/financials/payment-advice', '/financials/investors', '/financials/duplicate-references', '/financials/cash-book'],
