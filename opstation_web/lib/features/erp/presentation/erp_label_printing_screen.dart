@@ -680,36 +680,17 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
 
   /// Carton labels (serial numbers) for stock on the shelf. Needs the product's pack size.
   Widget _cartonPanel() {
-    final p = _cartonProduct;
-    final pack = (p?['units_per_carton'] as num?)?.toInt() ?? 0;
     return _card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Carton labels', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 4),
       const Text('Numbered labels for cartons on the shelf. Counting scans one label instead of counting pieces.',
           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
       const SizedBox(height: 10),
-      Autocomplete<Map<String, dynamic>>(
-        displayStringForOption: (o) => '${o['name'] ?? ''}',
-        optionsBuilder: (v) {
-          final q = v.text.trim().toLowerCase();
-          if (q.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
-          return _products.where((x) => '${x['name']} ${x['sku'] ?? ''}'.toLowerCase().contains(q)).take(30);
-        },
-        onSelected: (o) => setState(() => _cartonProduct = o),
-        fieldViewBuilder: (ctx, ctl, fn, _) => TextField(controller: ctl, focusNode: fn,
-          decoration: const InputDecoration(labelText: 'Product', isDense: true, border: OutlineInputBorder(), prefixIcon: Icon(Icons.search, size: 18))),
-      ),
-      const SizedBox(height: 8),
-      if (p != null) Text(pack > 0 ? 'Pack size: $pack pieces per carton' : 'No pack size set on this product. Set it in Products, or type the pieces in the next step.',
-          style: TextStyle(fontSize: 12, color: pack > 0 ? AppTheme.textSecondary : Colors.orange.shade800)),
-      const SizedBox(height: 10),
       Wrap(spacing: 8, runSpacing: 8, children: [
         ElevatedButton.icon(
           icon: const Icon(Icons.qr_code_2, size: 16),
-          label: const Text('Make & print'),
-          onPressed: p == null ? null : () => CartonLabels.createAndPrint(context,
-              orgId: _orgId ?? '', branchId: ref.read(selectedBranchProvider)?['id'] as String?,
-              productId: '${p['id']}', productName: '${p['name']}', packSize: pack),
+          label: const Text('Make carton labels…'),
+          onPressed: _cartonDialog,
         ),
         OutlinedButton.icon(
           icon: const Icon(Icons.print_outlined, size: 16),
@@ -718,6 +699,82 @@ class _ErpLabelPrintingScreenState extends ConsumerState<ErpLabelPrintingScreen>
         ),
       ]),
     ]));
+  }
+
+  /// Product search for carton labels, in a window so long names show in full.
+  Future<void> _cartonDialog() async {
+    final search = TextEditingController();
+    Map<String, dynamic>? pick = _cartonProduct;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        final q = search.text.trim().toLowerCase();
+        final matches = q.isEmpty
+            ? const <Map<String, dynamic>>[]
+            : _products.where((x) => '${x['name']} ${x['sku'] ?? ''}'.toLowerCase().contains(q)).take(60).toList();
+        final pack = (pick?['units_per_carton'] as num?)?.toInt() ?? 0;
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('Carton labels', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          content: SizedBox(
+            width: 520,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(
+                controller: search, autofocus: true, onChanged: (_) => setD(() {}),
+                decoration: const InputDecoration(hintText: 'Search product name or SKU…', isDense: true,
+                    prefixIcon: Icon(Icons.search, size: 18), border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 8),
+              Flexible(child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 300),
+                child: matches.isEmpty
+                    ? Padding(padding: const EdgeInsets.all(20), child: Center(child: Text(
+                        q.isEmpty ? 'Type a product name or SKU.' : 'No matches.',
+                        style: const TextStyle(color: AppTheme.textSecondary))))
+                    : ListView.separated(
+                        shrinkWrap: true, itemCount: matches.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, i) {
+                          final m = matches[i];
+                          final on = pick?['id'] == m['id'];
+                          final per = (m['units_per_carton'] as num?)?.toInt() ?? 0;
+                          return ListTile(
+                            dense: true, selected: on,
+                            selectedTileColor: AppTheme.primary.withOpacity(0.08),
+                            title: Text('${m['name']}', style: const TextStyle(fontSize: 13)),
+                            subtitle: Text('${m['sku'] ?? ''}${per > 0 ? '  ·  pack of $per' : '  ·  no pack size'}',
+                                style: const TextStyle(fontSize: 11)),
+                            trailing: on ? const Icon(Icons.check_circle, size: 18, color: AppTheme.primary) : null,
+                            onTap: () => setD(() => pick = m),
+                          );
+                        }),
+              )),
+              if (pick != null) ...[
+                const Divider(height: 18),
+                Text('${pick!['name']}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 3),
+                Text(pack > 0 ? 'Pack size: $pack pieces per carton' : 'No pack size set on this product. Set it in Products, or type the pieces in the next step.',
+                    style: TextStyle(fontSize: 12, color: pack > 0 ? AppTheme.textSecondary : Colors.orange.shade800)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.qr_code_2, size: 16),
+              label: const Text('Make & print'),
+              onPressed: pick == null ? null : () => Navigator.pop(ctx, true),
+            ),
+          ],
+        );
+      }),
+    );
+    if (go != true || pick == null || !mounted) return;
+    setState(() => _cartonProduct = pick);
+    await CartonLabels.createAndPrint(context,
+        orgId: _orgId ?? '', branchId: ref.read(selectedBranchProvider)?['id'] as String?,
+        productId: '${pick!['id']}', productName: '${pick!['name']}',
+        packSize: (pick!['units_per_carton'] as num?)?.toInt() ?? 0);
   }
 
   Widget _printPanel() {
