@@ -72,29 +72,47 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
         ]),
       );
 
-  /// No purchase on record: show what last brought the item in (transfer voucher, production, opening stock …).
+  /// No purchase on record: show the last transfer in from another branch.
   Widget _cameIn(Map<String, dynamic> li) {
     final d = DateTime.tryParse('${li['date'] ?? ''}')?.toLocal();
-    final ref = '${li['ref_type'] ?? ''}'.toLowerCase();
-    String how;
-    if (ref.startsWith('stock_transfer')) { how = 'Stock transfer'; }
-    else if (ref == 'opening_stock') { how = 'Opening stock'; }
-    else if (ref == 'adjustment' || ref.startsWith('stock_adjustment')) { how = 'Stock adjustment'; }
-    else if (ref.startsWith('production')) { how = 'Production'; }
-    else if (ref.startsWith('job')) { how = 'Job run'; }
-    else if (ref.startsWith('sales_return') || ref.startsWith('sale_return')) { how = 'Sales return'; }
-    else if (ref.startsWith('pos')) { how = 'POS return'; }
-    else if (ref.isEmpty) { how = '${li['type'] ?? 'Stock in'}'; }
-    else { how = ref.split('_').map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}').join(' '); }
     final v = '${li['voucher'] ?? ''}';
     final parts = <String>[
       if (v.isNotEmpty) v,
       '+${_qty.format((li['qty'] as num?) ?? 0)}',
+      if ('${li['from_branch'] ?? ''}'.isNotEmpty) 'from ${li['from_branch']}',
       if ('${li['branch'] ?? ''}'.isNotEmpty) 'to ${li['branch']}',
       if (d != null) _ago(d),
     ];
-    return _fact(Icons.move_to_inbox_outlined, 'No purchase on record — last came in by',
-        d == null ? how : '$how · ${_date.format(d)}', sub: parts.join(' · '));
+    return _fact(Icons.move_to_inbox_outlined, 'No purchase on record — last transfer in',
+        d == null ? 'Stock transfer' : _date.format(d), sub: parts.join(' · '));
+  }
+
+  Widget _wentOut(Map<String, dynamic> lo) {
+    final d = DateTime.tryParse('${lo['date'] ?? ''}')?.toLocal();
+    final v = '${lo['voucher'] ?? ''}';
+    final parts = <String>[
+      if (v.isNotEmpty) v,
+      '-${_qty.format((lo['qty'] as num?) ?? 0)}',
+      if ('${lo['party'] ?? ''}'.isNotEmpty) '${lo['party']}',
+      if ('${lo['to_branch'] ?? ''}'.isNotEmpty) '${lo['branch']} → ${lo['to_branch']}' else if ('${lo['branch'] ?? ''}'.isNotEmpty) 'from ${lo['branch']}',
+      if (d != null) _ago(d),
+    ];
+    return _fact(Icons.outbox_outlined, 'Last movement out',
+        '${lo['type'] ?? 'Out'}${d == null ? '' : ' · ${_date.format(d)}'}', sub: parts.join(' · '));
+  }
+
+  Widget _counted(Map<String, dynamic> lc) {
+    final d = DateTime.tryParse('${lc['date'] ?? ''}')?.toLocal();
+    final diff = (lc['diff'] as num?)?.toDouble();
+    final parts = <String>[
+      if ('${lc['count_no'] ?? ''}'.isNotEmpty) '${lc['count_no']}',
+      'counted ${_qty.format((lc['qty'] as num?) ?? 0)}',
+      if (diff != null && diff.abs() >= 0.01) 'difference ${diff > 0 ? '+' : ''}${_qty.format(diff)}',
+      if (d != null) _ago(d),
+    ];
+    final by = '${lc['by'] ?? ''}';
+    return _fact(Icons.fact_check_outlined, 'Last counted by',
+        '${by.isEmpty ? 'Unknown' : by}${d == null ? '' : ' · ${_date.format(d)}'}', sub: parts.join(' · '));
   }
 
   String _ago(DateTime d) {
@@ -146,6 +164,10 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
             sub: last == null ? null : '${_ago(last)}${'${m['last_purchase_no'] ?? ''}'.isEmpty ? '' : ' · ${m['last_purchase_no']}'}')
       else
         _cameIn(Map<String, dynamic>.from(m['last_in'] as Map)),
+      if (m['last_out'] != null) _wentOut(Map<String, dynamic>.from(m['last_out'] as Map))
+      else _fact(Icons.outbox_outlined, 'Last movement out', 'None on record', sub: 'No sale, branch transfer or purchase return yet.', color: AppTheme.textSecondary),
+      if (m['last_count'] != null) _counted(Map<String, dynamic>.from(m['last_count'] as Map))
+      else _fact(Icons.fact_check_outlined, 'Last counted by', 'Never counted', color: AppTheme.textSecondary),
       if (hasWarranty) warranty(),
     ];
 
