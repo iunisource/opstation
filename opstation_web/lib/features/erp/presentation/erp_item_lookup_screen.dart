@@ -1,0 +1,216 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/utils/friendly_error.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/scan_bar.dart';
+import '../../auth/auth_controller.dart';
+
+/// Item Lookup: a kiosk-style screen. Scan anything (barcode, SKU, pack barcode, carton label or serial)
+/// and see the item: name, picture, stock, last purchase date and the oldest warranty still in stock.
+/// Clears itself after a minute of nothing, so the next person starts on a clean screen.
+class ErpItemLookupScreen extends ConsumerStatefulWidget {
+  const ErpItemLookupScreen({super.key});
+  @override
+  ConsumerState<ErpItemLookupScreen> createState() => _ErpItemLookupScreenState();
+}
+
+class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
+  static const _idle = Duration(seconds: 60);
+  Map<String, dynamic>? _item;
+  String? _missed; // the code that matched nothing
+  bool _busy = false;
+  Timer? _reset;
+  final _qty = NumberFormat('#,##0.##');
+  final _date = DateFormat('d MMM y');
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
+  void _arm() {
+    _reset?.cancel();
+    _reset = Timer(_idle, () { if (mounted) setState(() { _item = null; _missed = null; }); });
+  }
+
+  Future<ScanOutcome> _scan(String code, double _) async {
+    final org = ref.read(currentUserProvider)?.orgId;
+    if (org == null) return const ScanOutcome(false, 'Not signed in');
+    setState(() => _busy = true);
+    try {
+      final r = await Supabase.instance.client.rpc('item_lookup', params: {'p_org': org, 'p_code': code});
+      final m = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+      if (!mounted) return const ScanOutcome(true, '');
+      if (m['found'] == true) {
+        setState(() { _item = m; _missed = null; _busy = false; });
+        _arm();
+        return ScanOutcome(true, '${m['name']}');
+      }
+      setState(() { _item = null; _missed = code; _busy = false; });
+      _arm();
+      return ScanOutcome(false, 'No item found for $code');
+    } catch (e) {
+      if (mounted) setState(() => _busy = false);
+      return ScanOutcome(false, friendlyError('Could not look that up', e));
+    }
+  }
+
+  // ── Pieces ────────────────────────────────────────────────────────────────
+  Widget _photo(String? url, double size) => Container(
+        width: size, height: size,
+        decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.border)),
+        clipBehavior: Clip.antiAlias,
+        child: (url == null || url.isEmpty)
+            ? Icon(Icons.image_outlined, size: size * 0.3, color: const Color(0xFF94A3B8))
+            : Image.network(url, fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => Icon(Icons.broken_image_outlined, size: size * 0.3, color: const Color(0xFF94A3B8))),
+      );
+
+  Widget _fact(IconData icon, String label, String value, {String? sub, Color? color, bool big = false}) => Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppTheme.border)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, size: 22, color: color ?? AppTheme.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text(value, style: TextStyle(fontSize: big ? 34 : 22, fontWeight: FontWeight.w800, color: color ?? const Color(0xFF0F172A), height: 1.15)),
+            if (sub != null) Padding(padding: const EdgeInsets.only(top: 3), child: Text(sub, style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary))),
+          ])),
+        ]),
+      );
+
+  String _ago(DateTime d) {
+    final n = DateTime.now();
+    final days = DateTime(n.year, n.month, n.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+    if (days <= 0) return 'today';
+    if (days == 1) return 'yesterday';
+    if (days < 60) return '$days days ago';
+    final m = days ~/ 30;
+    return m < 24 ? '$m months ago' : '${m ~/ 12} years ago';
+  }
+
+  Widget _result(Map<String, dynamic> m, bool narrow) {
+    final stock = (m['stock_total'] as num?)?.toDouble() ?? 0;
+    final branches = [for (final b in (m['branches'] as List? ?? const [])) Map<String, dynamic>.from(b as Map)];
+    final last = DateTime.tryParse('${m['last_purchase_date'] ?? ''}');
+    final oldest = DateTime.tryParse('${m['oldest_warranty'] ?? ''}');
+    final hasWarranty = ((m['warranty_months'] as num?)?.toInt() ?? 0) > 0 || oldest != null;
+    final stockColor = stock <= 0 ? AppTheme.danger : const Color(0xFF0F172A);
+
+    Widget warranty() {
+      if (oldest == null) return _fact(Icons.verified_outlined, 'Oldest warranty in stock', 'Not recorded', sub: 'No batch or carton in stock carries a warranty date.', color: AppTheme.textSecondary);
+      final n = DateTime.now();
+      final days = DateTime(oldest.year, oldest.month, oldest.day).difference(DateTime(n.year, n.month, n.day)).inDays;
+      final left = days < 0 ? 'Expired ${-days} days ago' : (days < 31 ? '$days days left' : (days ~/ 30 >= 12 ? '${days ~/ 365} y ${(days % 365) ~/ 30} m left' : '${days ~/ 30} months left'));
+      final color = days < 0 ? AppTheme.danger : (days <= 90 ? AppTheme.warning : AppTheme.success);
+      return _fact(Icons.verified_outlined, 'Oldest warranty in stock', _date.format(oldest), sub: left, color: color);
+    }
+
+    final facts = <Widget>[
+      _fact(Icons.inventory_2_outlined, 'Available stock', _qty.format(stock), big: true, color: stockColor,
+          sub: branches.isEmpty ? (stock <= 0 ? 'Out of stock' : null) : null),
+      if (branches.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppTheme.border)),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final b in branches)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(10)),
+                child: Text('${b['branch']}: ${_qty.format((b['qty'] as num?) ?? 0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+          ]),
+        ),
+      _fact(Icons.shopping_cart_checkout_outlined, 'Last purchase',
+          last == null ? 'No purchase on record' : _date.format(last),
+          sub: last == null ? null : '${_ago(last)}${'${m['last_purchase_no'] ?? ''}'.isEmpty ? '' : ' · ${m['last_purchase_no']}'}'),
+      if (hasWarranty) warranty(),
+    ];
+
+    final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${m['name'] ?? ''}', style: TextStyle(fontSize: narrow ? 22 : 30, fontWeight: FontWeight.w800, height: 1.2, color: const Color(0xFF0F172A))),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        _chip('SKU ${m['sku'] ?? '-'}'),
+        if ('${m['barcode'] ?? ''}'.isNotEmpty) _chip('Barcode ${m['barcode']}'),
+        if (m['matched_as'] != null && m['matched_as'] != 'sku' && m['matched_as'] != 'barcode') _chip('Scanned: ${m['matched_as']}', accent: true),
+      ]),
+    ]);
+
+    if (narrow) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Center(child: _photo(m['image_url'] as String?, 200)),
+        const SizedBox(height: 14),
+        head,
+        const SizedBox(height: 14),
+        for (final f in facts) Padding(padding: const EdgeInsets.only(bottom: 10), child: f),
+      ]);
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _photo(m['image_url'] as String?, 320),
+      const SizedBox(width: 28),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        head,
+        const SizedBox(height: 18),
+        for (final f in facts) Padding(padding: const EdgeInsets.only(bottom: 12), child: f),
+      ])),
+    ]);
+  }
+
+  Widget _chip(String t, {bool accent = false}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+            color: accent ? const Color(0xFFE0E7FF) : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(999)),
+        child: Text(t, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: accent ? const Color(0xFF3730A3) : AppTheme.textSecondary)),
+      );
+
+  Widget _empty(bool narrow) => Padding(
+        padding: EdgeInsets.symmetric(vertical: narrow ? 40 : 80),
+        child: Column(children: [
+          Icon(_missed == null ? Icons.qr_code_scanner : Icons.search_off, size: narrow ? 72 : 110,
+              color: _missed == null ? const Color(0xFFCBD5E1) : AppTheme.danger),
+          const SizedBox(height: 16),
+          Text(_missed == null ? 'Scan an item' : 'No item found',
+              style: TextStyle(fontSize: narrow ? 22 : 30, fontWeight: FontWeight.w800, color: _missed == null ? const Color(0xFF64748B) : AppTheme.danger)),
+          const SizedBox(height: 6),
+          Text(_missed == null ? 'Barcode, SKU, pack barcode, carton label or serial' : 'Nothing matches "$_missed". Check the label and scan again.',
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: AppTheme.textSecondary)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      final narrow = c.maxWidth < 760;
+      return Container(
+        color: AppTheme.background,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(narrow ? 14 : 28),
+          child: Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1000),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Item Lookup', style: TextStyle(fontSize: narrow ? 22 : 28, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              const Text('Scan any item to see its stock, last purchase and oldest warranty.',
+                  style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary)),
+              const SizedBox(height: 14),
+              ScanBar(onScan: _scan, showQty: false, camera: true, strongFeedback: false, hint: 'Scan or type a code, then Enter'),
+              if (_busy) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(minHeight: 3)),
+              const SizedBox(height: 18),
+              if (_item != null) _result(_item!, narrow) else _empty(narrow),
+            ]),
+          )),
+        ),
+      );
+    });
+  }
+}

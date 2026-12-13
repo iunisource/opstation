@@ -108,6 +108,7 @@ import '../../features/erp/presentation/erp_pi_screen.dart' deferred as _s092;
 import '../../features/erp/presentation/erp_sales_screen.dart' deferred as _s093;
 import '../../features/erp/presentation/erp_pdf_import_screen.dart' deferred as _s991;
 import '../../features/erp/presentation/erp_stock_counts_screen.dart' deferred as _s992;
+import '../../features/erp/presentation/erp_item_lookup_screen.dart' deferred as _s993;
 import '../../features/erp/presentation/erp_field_orders_screen.dart' deferred as _s094;
 import '../../features/erp/presentation/erp_retailer_orders_screen.dart' deferred as _s095;
 import '../../features/erp/presentation/erp_npl_screen.dart' deferred as _sNpl;
@@ -616,6 +617,7 @@ final webRouterProvider = Provider<GoRouter>((ref) {
             seedQty: state.uri.queryParameters['seedQty'],
             seedBranchId: state.uri.queryParameters['seedBranch']))),
           GoRoute(path: '/erp/pdf-import', builder: (_, __) => _deferred('_s991', _s991.loadLibrary, () => _s991.ErpPdfImportScreen())),
+          GoRoute(path: '/erp/item-lookup', builder: (_, __) => _deferred('_s993', _s993.loadLibrary, () => _s993.ErpItemLookupScreen())),
           GoRoute(path: '/erp/stock-counts', builder: (_, __) => _deferred('_s992', _s992.loadLibrary, () => _s992.ErpStockCountsScreen())),
           GoRoute(path: '/erp/sales',     builder: (_, state) => _deferred('_s093', _s093.loadLibrary, () => _s093.ErpSalesScreen(focusId: state.uri.queryParameters['focus']))),
           GoRoute(path: '/erp/dispatch-summary', builder: (_, __) => _deferred('_s125', _s125.loadLibrary, () => _s125.ErpDispatchSummaryScreen())),

@@ -1598,6 +1598,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/erp/stock-counts')) _menuItem(context, 'Stock Counts', Icons.fact_check_outlined, '/erp/stock-counts', location, badge: stockCountPending),
     ];
     final invReports = <Widget>[
+      if (show('/erp/item-lookup')) _menuItem(context, 'Item Lookup', Icons.qr_code_scanner, '/erp/item-lookup', location),
       if (show('/erp/low-stock-report')) _menuItem(context, 'Low Stock Report', Icons.warning_amber_outlined, '/erp/low-stock-report', location),
       if (show('/erp/stock-value-report')) _menuItem(context, 'Stock Value Report', Icons.payments_outlined, '/erp/stock-value-report', location),
       if (show('/erp/stock-balance-report')) _menuItem(context, 'Stock Balance Report', Icons.inventory_outlined, '/erp/stock-balance-report', location),
@@ -1839,7 +1840,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
         _navMenu(context, 'Inventory', Icons.inventory_2_outlined, location,
           ['/erp/products', '/erp/stock', '/erp/low-stock-report', '/erp/stock-value-report',
            '/erp/stock-balance-report', '/erp/stock-aging-report', '/erp/inventory-integrity', '/erp/batch-tracking', '/erp/purchase-variance',
-           '/erp/product-classifications', '/erp/opening-stock', '/erp/stock-transfers', '/erp/stock-adjustment', '/erp/stock-counts', '/erp/inventory-ledger', '/erp/demand-plan', '/erp/price-list', '/erp/discounts'],
+           '/erp/product-classifications', '/erp/opening-stock', '/erp/stock-transfers', '/erp/stock-adjustment', '/erp/stock-counts', '/erp/item-lookup', '/erp/inventory-ledger', '/erp/demand-plan', '/erp/price-list', '/erp/discounts'],
           _trimDividers(inventoryItems), badge: transferPending + integrityCount + productSupervisePending + discountPending + processorOverduePending + stockCountPending),
       if (_hasItems(purchaseItems))
         _navMenu(context, 'Purchase', Icons.shopping_cart_outlined, location,
