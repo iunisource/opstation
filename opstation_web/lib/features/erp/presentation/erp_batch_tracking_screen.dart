@@ -1,8 +1,14 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/pdf/pdf_output.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/responsive.dart';
 import '../../../core/utils/friendly_error.dart';
@@ -34,6 +40,10 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
   bool _tracing = false;
   String? _traceMsg;
   List<Widget> _traceOut = [];
+  bool _showCancelled = false; // cancelled (voided GRN) batches are hidden unless switched on
+  final List<List<String>> _kvBuf = []; // rows of the card being built (for the PDF)
+  final List<Map<String, Object>> _pdfCards = [];
+  String _pdfQuery = '';
 
   // Lists
   bool _loading = true;
@@ -168,6 +178,9 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     if (q != null) _traceCtrl.text = q;
     _tabs.animateTo(0);
     setState(() { _tracing = true; _traceMsg = null; _traceOut = []; });
+    _kvBuf.clear();
+    _pdfCards.clear();
+    _pdfQuery = text;
     final out = <Widget>[];
     try {
       final safe = text.replaceAll(RegExp(r'\s+'), '%').replaceAll(RegExp(r'[^A-Za-z0-9%./\-]'), '');
@@ -180,8 +193,10 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       for (final c in ct as List) { out.add(await _cartonCard(Map<String, dynamic>.from(c))); }
       // Batch / GRN / production number
       if (out.isEmpty) {
-        final b = await _db.from('stock_batches').select().eq('org_id', org)
-            .or('batch_no.ilike.$like,source_number.ilike.$like').order('received_on', ascending: false).limit(30);
+        var bq = _db.from('stock_batches').select().eq('org_id', org)
+            .or('batch_no.ilike.$like,source_number.ilike.$like');
+        if (!_showCancelled) bq = bq.neq('status', 'void');
+        final b = await bq.order('received_on', ascending: false).limit(30);
         final list = List<Map<String, dynamic>>.from(b as List);
         await BatchTracking.attachSuppliers(list);
         for (final x in list) { out.add(await _batchCard(x)); }
@@ -195,7 +210,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       setState(() {
         _tracing = false;
         _traceOut = out;
-        _traceMsg = out.isEmpty ? 'Nothing found for "$text". Try a full serial, carton number, batch or GRN number.' : null;
+        _traceMsg = out.isEmpty ? 'Nothing found for "$text". Try a full serial, carton number, batch or GRN number.${_showCancelled ? '' : ' (Cancelled GRNs are hidden — switch on "Show cancelled" to include them.)'}' : null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -220,7 +235,13 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     return rows;
   }
 
-  Widget _card(IconData icon, String title, String kind, List<Widget> children, {Color? color}) => Container(
+  Widget _card(IconData icon, String title, String kind, List<Widget> children, {Color? color}) {
+    _pdfCards.add({'title': title, 'kind': kind, 'rows': [for (final r in _kvBuf) List<String>.from(r)]});
+    _kvBuf.clear();
+    return _cardBox(icon, title, kind, children, color: color);
+  }
+
+  Widget _cardBox(IconData icon, String title, String kind, List<Widget> children, {Color? color}) => Container(
     margin: const EdgeInsets.only(bottom: 12),
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppTheme.border)),
@@ -238,7 +259,12 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     ]),
   );
 
-  Widget _kv(String k, String v, {Color? color, VoidCallback? onTap}) => Padding(
+  Widget _kv(String k, String v, {Color? color, VoidCallback? onTap}) {
+    _kvBuf.add([k, v]);
+    return _kvRow(k, v, color: color, onTap: onTap);
+  }
+
+  Widget _kvRow(String k, String v, {Color? color, VoidCallback? onTap}) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 2),
     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(width: 150, child: Text(k, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
@@ -350,7 +376,68 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     final uses = List<Map<String, dynamic>>.from(a as List);
     final left = BatchTracking.remaining(b);
     final void_ = b['status'] == 'void';
-    return _card(Icons.qr_code_2_outlined, '${b['batch_no']}', void_ ? 'Batch · cancelled' : 'Batch', [
+    // Delivery orders behind the sales (date, customer …) so each sale can open out.
+    final saleIds = {for (final u in uses) if (u['consumer_type'] == 'sale') '${u['consumer_id']}'}.toList();
+    final dos = <String, Map<String, dynamic>>{};
+    if (saleIds.isNotEmpty) {
+      try {
+        final d = await _db.from('delivery_orders').select('*, customers(shop_name, code)').inFilter('id', saleIds);
+        for (final x in d as List) { dos['${x['id']}'] = Map<String, dynamic>.from(x as Map); }
+      } catch (_) {}
+    }
+    final fmt = DateFormat('d MMM y');
+    String? doDate(Map<String, dynamic>? d) {
+      if (d == null) return null;
+      for (final k in const ['voucher_date', 'delivery_date', 'created_at']) {
+        final t = DateTime.tryParse('${d[k] ?? ''}');
+        if (t != null) return fmt.format(t.toLocal());
+      }
+      return null;
+    }
+    final useWidgets = <Widget>[];
+    final useLines = <List<String>>[];
+    for (final u in uses) {
+      final qty = BatchTracking.qty(u['qty'] as num?);
+      final type = '${u['consumer_type']}';
+      final label = '${_src({'source_type': type})} ${u['consumer_number'] ?? ''}${u['manual'] == true ? '  (picked by hand)' : ''}${((u['qty'] as num?) ?? 0) < 0 ? '  (returned)' : ''}';
+      if (type == 'sale' || type == 'sale_return') {
+        final d = dos['${u['consumer_id']}'];
+        final cust = d?['customers'] is Map ? '${(d!['customers'] as Map)['shop_name'] ?? ''}' : '';
+        final date = doDate(d) ?? DateFormat('d MMM y').format(DateTime.tryParse('${u['created_at'] ?? ''}')?.toLocal() ?? DateTime.now());
+        final status = d?['status'] == null ? '' : '${d!['status']}';
+        useLines.add([label.trim(), '$qty${cust.isEmpty ? '' : '  ·  $cust'}  ·  $date']);
+        useWidgets.add(Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: EdgeInsets.zero, childrenPadding: const EdgeInsets.only(left: 12, bottom: 6),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start, expandedAlignment: Alignment.centerLeft,
+            title: Row(children: [
+              Expanded(child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+              Text(qty, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            ]),
+            children: [
+              _kvRow('Date', date),
+              if (cust.isNotEmpty) _kvRow('Customer', cust),
+              if (status.isNotEmpty) _kvRow('Status', status),
+              _kvRow('Quantity from this batch', qty),
+              if (type == 'sale' && d != null)
+                Align(alignment: Alignment.centerLeft, child: TextButton(
+                  onPressed: () => context.go('/erp/delivery-orders?focus=${u['consumer_id']}'),
+                  child: const Text('Open delivery order', style: TextStyle(fontSize: 12)))),
+            ],
+          ),
+        ));
+      } else {
+        useLines.add([label.trim(), qty]);
+        useWidgets.add(Padding(padding: const EdgeInsets.only(top: 3, bottom: 3), child: Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 12))),
+          Text(qty, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+          const SizedBox(width: 8),
+          TextButton(onPressed: () => _showMadeFrom(u), child: const Text('Units', style: TextStyle(fontSize: 11.5))),
+        ])));
+      }
+    }
+    final kids = <Widget>[
       _kv('Product', _p(b['product_id'])),
       _kv('From', '${_src(b)} ${b['source_number'] ?? ''}', onTap: (b['source_type'] == 'grn' || b['source_type'] == 'production') ? () => _openSource(b) : null),
       if (b['supplier_name'] != null) _kv('Supplier', '${b['supplier_name']}'),
@@ -361,15 +448,55 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       _kv('Quantity', 'In ${BatchTracking.qty(b['qty_in'] as num?)}  ·  Used ${BatchTracking.qty(b['qty_used'] as num?)}  ·  Left ${BatchTracking.qty(left)}'),
       const SizedBox(height: 8),
       Text(uses.isEmpty ? 'Not used or sold yet.' : 'Used / sold in', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-      for (final u in uses) Padding(padding: const EdgeInsets.only(top: 3), child: Row(children: [
-        Expanded(child: Text('${_src({'source_type': u['consumer_type']})} ${u['consumer_number'] ?? ''}${u['manual'] == true ? '  (picked by hand)' : ''}${((u['qty'] as num?) ?? 0) < 0 ? '  (returned)' : ''}',
-            style: const TextStyle(fontSize: 12))),
-        Text(BatchTracking.qty(u['qty'] as num?), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-        const SizedBox(width: 8),
-        if (u['consumer_type'] != 'sale' && u['consumer_type'] != 'sale_return')
-          TextButton(onPressed: () => _showMadeFrom(u), child: const Text('Units', style: TextStyle(fontSize: 11.5))),
-      ])),
-    ], color: void_ ? AppTheme.danger : null);
+      ...useWidgets,
+    ];
+    for (final l in useLines) { _kvBuf.add(['  ${l[0]}', l[1]]); }
+    return _card(Icons.qr_code_2_outlined, '${b['batch_no']}', void_ ? 'Batch · cancelled' : 'Batch', kids, color: void_ ? AppTheme.danger : null);
+  }
+
+  // ── PDF / print of the trace results ───────────────────────────────────
+  String _pdfSafe(String t) => t
+      .replaceAll('\u2013', '-').replaceAll('\u2014', '-').replaceAll('\u2192', '->')
+      .replaceAll('\u2018', "'").replaceAll('\u2019', "'").replaceAll('\u201C', '"').replaceAll('\u201D', '"');
+
+  Future<void> _printTrace() async {
+    if (_pdfCards.isEmpty) return;
+    final doc = pw.Document();
+    final now = DateFormat('d MMM y, HH:mm').format(DateTime.now());
+    doc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(28),
+      header: (_) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 10), child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+          pw.Text('Batch trace: ${_pdfSafe(_pdfQuery)}', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.Text(now, style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+        ])),
+      footer: (c) => pw.Align(alignment: pw.Alignment.centerRight,
+          child: pw.Text('Page ${c.pageNumber} of ${c.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600))),
+      build: (_) => [
+        for (final c in _pdfCards)
+          pw.Container(
+            margin: const pw.EdgeInsets.only(bottom: 12),
+            padding: const pw.EdgeInsets.all(10),
+            decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400), borderRadius: pw.BorderRadius.circular(4)),
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+              pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+                pw.Text(_pdfSafe('${c['title']}'), style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                pw.Text(_pdfSafe('${c['kind']}'), style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+              ]),
+              pw.SizedBox(height: 6),
+              for (final r in (c['rows'] as List).cast<List<String>>())
+                pw.Padding(padding: const pw.EdgeInsets.symmetric(vertical: 1.5), child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                    pw.SizedBox(width: 120, child: pw.Text(_pdfSafe(r[0]), style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700))),
+                    pw.Expanded(child: pw.Text(_pdfSafe(r[1]), style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold))),
+                  ])),
+            ]),
+          ),
+      ],
+    ));
+    final Uint8List bytes = await doc.save();
+    await showPdf(bytes, 'Batch trace ${_pdfSafe(_pdfQuery)}');
   }
 
   Future<void> _showMadeFrom(Map u) async {
@@ -485,7 +612,16 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       const SizedBox(width: 8),
       ElevatedButton(onPressed: _tracing ? null : () => _trace(), child: const Text('Find')),
     ]),
-    const SizedBox(height: 14),
+    const SizedBox(height: 8),
+    Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      FilterChip(
+        label: const Text('Show cancelled'), selected: _showCancelled,
+        onSelected: (v) { setState(() => _showCancelled = v); if (_traceCtrl.text.trim().isNotEmpty) _trace(); },
+      ),
+      if (_traceOut.isNotEmpty)
+        OutlinedButton.icon(onPressed: _printTrace, icon: const Icon(Icons.print_outlined, size: 16), label: const Text('Print / PDF')),
+    ]),
+    const SizedBox(height: 10),
     if (_tracing) const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator())),
     if (_traceMsg != null) Text(_traceMsg!, style: const TextStyle(color: AppTheme.textSecondary)),
     ..._traceOut,
