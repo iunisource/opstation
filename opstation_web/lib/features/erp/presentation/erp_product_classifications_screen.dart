@@ -94,17 +94,39 @@ class _ErpProductClassificationsScreenState
   void _showDialog(String taxonomyType, Map<String, dynamic>? item) {
     final nameCtrl = TextEditingController(text: item?['name'] ?? '');
     final label = _taxonomyTypes[taxonomyType] ?? taxonomyType;
+    final isMov = taxonomyType == 'movement_category';
+    final minCtrl = TextEditingController(text: item?['auto_min_days']?.toString() ?? '');
+    final winCtrl = TextEditingController(text: item?['auto_window_days']?.toString() ?? '');
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
         title: Text(item == null ? 'Add $label' : 'Edit $label'),
         content: SizedBox(
-          width: 360,
-          child: TextField(
-            controller: nameCtrl,
-            decoration: InputDecoration(labelText: '$label Name *'),
-            autofocus: true,
-          ),
+          width: 380,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(labelText: '$label Name *'),
+              autofocus: true,
+            ),
+            if (isMov) ...[
+              const SizedBox(height: 16),
+              const Text('Automatic rule (optional)', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              const Text('A product gets the category with the highest "at least" it meets. Leave blank to keep this category manual. Use 0 for the lowest (e.g. Non-moving).',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: TextField(
+                  controller: minCtrl, keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Sold on at least (days)', isDense: true))),
+                const SizedBox(width: 10),
+                Expanded(child: TextField(
+                  controller: winCtrl, keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'within last (days)', isDense: true))),
+              ]),
+            ],
+          ]),
         ),
         actions: [
           TextButton(
@@ -119,17 +141,30 @@ class _ErpProductClassificationsScreenState
               }
               final orgId = ref.read(currentUserProvider)?.orgId;
               try {
+                final rule = <String, dynamic>{};
+                if (isMov) {
+                  final mn = int.tryParse(minCtrl.text.trim());
+                  final wn = int.tryParse(winCtrl.text.trim());
+                  if ((mn == null) != (wn == null) || (wn != null && wn <= 0)) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Fill both rule boxes (window above 0), or leave both blank.')));
+                    return;
+                  }
+                  rule['auto_min_days'] = mn;
+                  rule['auto_window_days'] = wn;
+                }
                 if (item == null) {
                   await Supabase.instance.client.from('product_taxonomies').insert({
                     'id': 'ptax_${DateTime.now().millisecondsSinceEpoch}',
                     'org_id': orgId,
                     'taxonomy_type': taxonomyType,
                     'name': nameCtrl.text.trim(),
+                    ...rule,
                   });
                 } else {
                   await Supabase.instance.client
                       .from('product_taxonomies')
-                      .update({'name': nameCtrl.text.trim()})
+                      .update({'name': nameCtrl.text.trim(), ...rule})
                       .eq('id', item['id']);
                 }
                 if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
@@ -147,6 +182,51 @@ class _ErpProductClassificationsScreenState
         ],
       ),
     );
+  }
+
+  /// Preview what the automatic rules would change, then apply on confirm.
+  Future<void> _recalcMovement() async {
+    final orgId = ref.read(currentUserProvider)?.orgId;
+    if (orgId == null) return;
+    final client = Supabase.instance.client;
+    try {
+      final r = await client.rpc('recalc_movement_categories', params: {'p_org': orgId, 'p_apply': false});
+      final m = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+      if (!mounted) return;
+      if ((m['rules'] as num? ?? 0) == 0) {
+        _showSnack('No automatic rules yet. Edit a category and fill its rule first.');
+        return;
+      }
+      final changed = (m['changed'] as num? ?? 0).toInt();
+      final sample = [for (final x in (m['sample'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Recalculate movement categories'),
+          content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(changed == 0 ? 'Nothing to change — every product already has the right category.' : '$changed product(s) would change category.'),
+            if (sample.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              for (final x in sample)
+                Text('• ${x['name']}: ${(x['from'] ?? '').toString().isEmpty ? 'none' : x['from']} → ${x['to']}', style: const TextStyle(fontSize: 13)),
+              if (changed > sample.length) Text('…and ${changed - sample.length} more', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+            ],
+            const SizedBox(height: 10),
+            const Text('This also runs automatically every night.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          ])),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(false), child: const Text('Close')),
+            if (changed > 0) ElevatedButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(true), child: const Text('Apply')),
+          ],
+        ),
+      );
+      if (ok == true) {
+        await client.rpc('recalc_movement_categories', params: {'p_org': orgId, 'p_apply': true});
+        _showSnack('Movement categories updated');
+      }
+    } catch (e) {
+      _showSnack(friendlyError('Could not recalculate', e));
+    }
   }
 
   /// Brand logo. Only meaningful on `sub_group` — that IS the brand dimension
@@ -329,6 +409,14 @@ class _ErpProductClassificationsScreenState
           Text('${items.length} ${label.toLowerCase()} values',
               style: const TextStyle(color: AppTheme.textSecondary)),
           const Spacer(),
+          if (type == 'movement_category') ...[
+            OutlinedButton.icon(
+              onPressed: _recalcMovement,
+              icon: const Icon(Icons.autorenew, size: 16),
+              label: const Text('Recalculate now'),
+            ),
+            const SizedBox(width: 8),
+          ],
           ElevatedButton.icon(
             onPressed: () => _showDialog(type, null),
             icon: const Icon(Icons.add, size: 16),
@@ -363,9 +451,16 @@ class _ErpProductClassificationsScreenState
                             const SizedBox(width: 12),
                           ],
                           Expanded(
-                              child: Text(item['name'] as String? ?? '',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600))),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(item['name'] as String? ?? '',
+                                style: const TextStyle(fontWeight: FontWeight.w600)),
+                            if (type == 'movement_category')
+                              Text(
+                                  item['auto_min_days'] == null
+                                      ? 'Manual'
+                                      : 'Auto: sold on ${item['auto_min_days']}+ days in the last ${item['auto_window_days']} days',
+                                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                          ])),
                           if (isBrand) ...[
                             TextButton.icon(
                               icon: Icon(

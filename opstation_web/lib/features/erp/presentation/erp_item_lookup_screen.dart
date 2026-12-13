@@ -87,6 +87,23 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
         d == null ? 'Stock transfer' : _date.format(d), sub: parts.join(' · '));
   }
 
+  Widget _stockCard(double stock, double limit, Color color, bool out) {
+    final low = limit > 0 && stock <= limit;
+    final sub = [
+      if (out) 'Out of stock',
+      if (limit > 0) 'Low stock limit ${_qty.format(limit)}',
+    ].join(' · ');
+    return Stack(children: [
+      _fact(Icons.inventory_2_outlined, 'Available stock', _qty.format(stock), big: true, color: color, sub: sub.isEmpty ? null : sub),
+      if (low)
+        Positioned(top: 12, right: 12, child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(color: AppTheme.danger, borderRadius: BorderRadius.circular(999)),
+          child: const Text('Consider Reordering', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800)),
+        )),
+    ]);
+  }
+
   Widget _wentOut(Map<String, dynamic> lo) {
     final d = DateTime.tryParse('${lo['date'] ?? ''}')?.toLocal();
     final v = '${lo['voucher'] ?? ''}';
@@ -131,6 +148,8 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
     final last = DateTime.tryParse('${m['last_purchase_date'] ?? ''}');
     final oldest = DateTime.tryParse('${m['oldest_warranty'] ?? ''}');
     final hasWarranty = ((m['warranty_months'] as num?)?.toInt() ?? 0) > 0 || oldest != null;
+    final limit = (m['low_stock_limit'] as num?)?.toDouble() ?? 0;
+    final mov = '${m['movement_category'] ?? ''}';
     final stockColor = stock <= 0 ? AppTheme.danger : const Color(0xFF0F172A);
 
     Widget warranty() {
@@ -143,8 +162,7 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
     }
 
     final facts = <Widget>[
-      _fact(Icons.inventory_2_outlined, 'Available stock', _qty.format(stock), big: true, color: stockColor,
-          sub: branches.isEmpty ? (stock <= 0 ? 'Out of stock' : null) : null),
+      _stockCard(stock, limit, stockColor, branches.isEmpty && stock <= 0),
       if (branches.isNotEmpty)
         Container(
           padding: const EdgeInsets.all(14),
@@ -177,6 +195,7 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
       Wrap(spacing: 8, runSpacing: 6, children: [
         _chip('SKU ${m['sku'] ?? '-'}'),
         if ('${m['barcode'] ?? ''}'.isNotEmpty) _chip('Barcode ${m['barcode']}'),
+        if (mov.isNotEmpty) _chip(mov, accent: true),
         if (m['matched_as'] != null && m['matched_as'] != 'sku' && m['matched_as'] != 'barcode') _chip('Scanned: ${m['matched_as']}', accent: true),
       ]),
     ]);
