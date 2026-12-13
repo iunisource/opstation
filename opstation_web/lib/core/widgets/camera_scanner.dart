@@ -15,7 +15,8 @@ import 'scan_bar.dart' show ScanOutcome;
 /// camera view and the sheet stays open for the next item.
 ///   • Barcodes (EAN, Code 128 …) + QR: browsers with a built-in detector
 ///     (Chrome on Android, Edge, Samsung Internet).
-///   • QR codes: every browser, including iPhone Safari.
+///   • Everywhere else (iPhone Safari, Firefox …): a bundled-on-demand ZXing
+///     decoder reads EAN / UPC / Code 128 / Code 39 / ITF + QR.
 Future<void> showCameraScanner(
   BuildContext context, {
   required Future<ScanOutcome> Function(String code) onCode,
@@ -72,6 +73,63 @@ class _CameraScannerState extends State<_CameraScanner> {
   int _count = 0;
   bool _torch = false;
   final _zxing = QRCodeReader();
+  Object? _zx; // ZXing JS reader (1D + QR) when the browser has no native one
+  bool _zxReady = false;
+  static const _zxUrl = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+
+  /// Loads the ZXing JS library once (only for browsers without a native
+  /// barcode detector) and builds a multi-format reader.
+  Future<void> _loadZx() async {
+    try {
+      if (js_util.getProperty(html.window, 'ZXing') == null) {
+        final done = Completer<void>();
+        final tag = html.ScriptElement()..src = _zxUrl..async = true;
+        tag.onLoad.first.then((_) { if (!done.isCompleted) done.complete(); });
+        tag.onError.first.then((_) { if (!done.isCompleted) done.completeError('load'); });
+        html.document.head!.append(tag);
+        await done.future.timeout(const Duration(seconds: 15));
+      }
+      final zx = js_util.getProperty(html.window, 'ZXing');
+      final fmt = js_util.getProperty(zx, 'BarcodeFormat');
+      final names = ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128', 'CODE_39', 'CODE_93', 'ITF', 'CODABAR', 'QR_CODE'];
+      final formats = names.map((n) => js_util.getProperty(fmt, n)).where((e) => e != null).toList();
+      final hintEnum = js_util.getProperty(zx, 'DecodeHintType');
+      final hints = js_util.callConstructor(js_util.getProperty(html.window, 'Map'), []);
+      js_util.callMethod(hints, 'set', [js_util.getProperty(hintEnum, 'POSSIBLE_FORMATS'), formats]);
+      js_util.callMethod(hints, 'set', [js_util.getProperty(hintEnum, 'TRY_HARDER'), true]);
+      final reader = js_util.callConstructor(js_util.getProperty(zx, 'MultiFormatReader'), []);
+      js_util.callMethod(reader, 'setHints', [hints]);
+      _zx = reader;
+      _zxReady = true;
+      _barcodes = true;
+      if (mounted) setState(() {});
+    } catch (_) {
+      // stays QR-only
+    }
+  }
+
+  /// Decode the current video frame with the ZXing JS reader (1D + QR).
+  String? _oneD() {
+    final zx = js_util.getProperty(html.window, 'ZXing');
+    final v = _video!;
+    final vw = v.videoWidth, vh = v.videoHeight;
+    if (vw == 0 || vh == 0 || _zx == null) return null;
+    final scale = vw > 960 ? 960 / vw : 1.0;
+    final w = (vw * scale).round(), h = (vh * scale).round();
+    _canvas ??= html.CanvasElement();
+    _canvas!..width = w..height = h;
+    _canvas!.context2D.drawImageScaled(v, 0, 0, w, h);
+    try {
+      final src = js_util.callConstructor(js_util.getProperty(zx, 'HTMLCanvasElementLuminanceSource'), [_canvas]);
+      final bin = js_util.callConstructor(js_util.getProperty(zx, 'HybridBinarizer'), [src]);
+      final bmp = js_util.callConstructor(js_util.getProperty(zx, 'BinaryBitmap'), [bin]);
+      final res = js_util.callMethod(_zx!, 'decodeWithState', [bmp]);
+      final t = js_util.callMethod(res, 'getText', const []);
+      return t is String ? t : null;
+    } catch (_) {
+      return null; // NotFoundException on frames with no code
+    }
+  }
 
   @override
   void initState() {
@@ -121,6 +179,7 @@ class _CameraScannerState extends State<_CameraScanner> {
       _on = true;
       _loop = Timer.periodic(const Duration(milliseconds: 200), (_) => _frame());
       if (mounted) setState(() {});
+      if (!_barcodes) _loadZx();
     } catch (_) {
       if (mounted) setState(() => _error = 'Camera not available — allow camera access for this site, or use a scanner.');
     }
@@ -162,6 +221,8 @@ class _CameraScannerState extends State<_CameraScanner> {
           final v = js_util.getProperty(js_util.getProperty(res, '0'), 'rawValue');
           if (v is String) raw = v;
         }
+      } else if (_zxReady) {
+        raw = _oneD();
       } else {
         raw = _qr();
       }
@@ -257,9 +318,11 @@ class _CameraScannerState extends State<_CameraScanner> {
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(
-              last?.message ?? (_native && _barcodes
-                  ? 'Point at the barcode or QR code on the item.'
-                  : 'Point at the QR code on the item. (This browser reads QR codes only — use QR labels or a scanner for barcodes.)'),
+              last?.message ?? (_barcodes
+                  ? 'Point at the barcode or QR code on the item. Hold steady, fill the frame, use the torch if dim.'
+                  : _on
+                      ? 'Loading barcode reader… (QR codes work meanwhile; if barcodes never read, check your internet connection.)'
+                      : ''),
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
             ),
             if (_count > 0)
