@@ -139,6 +139,8 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
       case 'job_run': return 'Job batch';
       case 'production': return 'Production';
       case 'inverse': return 'Disassembly';
+      case 'sale': return 'Sold';
+      case 'sale_return': return 'Sale returned';
       default: return '${r['source_type'] ?? ''}';
     }
   }
@@ -358,13 +360,14 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
           color: _warrantyColor(b['warranty_until'])),
       _kv('Quantity', 'In ${BatchTracking.qty(b['qty_in'] as num?)}  ·  Used ${BatchTracking.qty(b['qty_used'] as num?)}  ·  Left ${BatchTracking.qty(left)}'),
       const SizedBox(height: 8),
-      Text(uses.isEmpty ? 'Not used in production yet.' : 'Used in', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+      Text(uses.isEmpty ? 'Not used or sold yet.' : 'Used / sold in', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
       for (final u in uses) Padding(padding: const EdgeInsets.only(top: 3), child: Row(children: [
         Expanded(child: Text('${_src({'source_type': u['consumer_type']})} ${u['consumer_number'] ?? ''}${u['manual'] == true ? '  (picked by hand)' : ''}${((u['qty'] as num?) ?? 0) < 0 ? '  (returned)' : ''}',
             style: const TextStyle(fontSize: 12))),
         Text(BatchTracking.qty(u['qty'] as num?), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(width: 8),
-        TextButton(onPressed: () => _showMadeFrom(u), child: const Text('Units', style: TextStyle(fontSize: 11.5))),
+        if (u['consumer_type'] != 'sale' && u['consumer_type'] != 'sale_return')
+          TextButton(onPressed: () => _showMadeFrom(u), child: const Text('Units', style: TextStyle(fontSize: 11.5))),
       ])),
     ], color: void_ ? AppTheme.danger : null);
   }
@@ -390,7 +393,7 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
   Future<void> _pickUpPastGrns() async {
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Pick up past GRNs?'),
-      content: const Text('Makes batches for tracked products from GRNs received before tracking was switched on (or before the product was marked Batch / Serial). Existing batches are kept as they are.'),
+      content: const Text('Makes batches for tracked products from GRNs received before tracking was switched on (or before the product was marked Batch / Serial), and counts past sales and sale returns against those batches (oldest first). Existing batches are kept as they are.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Pick up')),
@@ -400,7 +403,13 @@ class _State extends ConsumerState<ErpBatchTrackingScreen> with SingleTickerProv
     setState(() => _busy = true);
     try {
       final n = await _db.rpc('bt_rebuild_grn_batches', params: {'p_org': _orgId});
-      _snack('Checked $n GRN${n == 1 ? '' : 's'}');
+      String sold = '';
+      try {
+        final r = await _db.rpc('bt_backfill_sales', params: {'p_org': _orgId});
+        final m = r is Map ? r : const {};
+        if ((m['sales'] ?? 0) != 0 || (m['returns'] ?? 0) != 0) sold = ' · ${m['sales']} past sale(s) and ${m['returns']} return(s) counted against batches';
+      } catch (_) {}
+      _snack('Checked $n GRN${n == 1 ? '' : 's'}$sold');
       await _loadLists();
     } catch (e) {
       _snack(friendlyError('That did not work', e));
