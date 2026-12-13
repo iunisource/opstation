@@ -57,8 +57,10 @@ class ScanBar extends StatefulWidget {
   final bool strongFeedback;
   /// Show a camera button: scan with the phone / tablet camera.
   final bool camera;
+  /// Close the camera as soon as a code is read (single-scan screens like Item Lookup).
+  final bool closeCameraOnScan;
   const ScanBar({super.key, required this.onScan, this.hint = 'Scan barcode (or type code + Enter)',
-      this.autofocus = true, this.showQty = true, this.strongFeedback = false, this.camera = false});
+      this.autofocus = true, this.showQty = true, this.strongFeedback = false, this.camera = false, this.closeCameraOnScan = false});
   @override
   State<ScanBar> createState() => ScanBarState();
 }
@@ -275,6 +277,7 @@ class ScanBarState extends State<ScanBar> {
       final q = double.tryParse(_qty.text.trim()) ?? 1;
       final r = await _handle(code, q <= 0 ? 1 : q);
       if (widget.showQty && mounted) _qty.text = '1';
+      if (widget.closeCameraOnScan && mounted) Navigator.of(context, rootNavigator: true).pop();
       return r;
     });
   }

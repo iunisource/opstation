@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -8,11 +6,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/scan_bar.dart';
+import '../../../core/widgets/scan_feedback.dart';
 import '../../auth/auth_controller.dart';
 
 /// Item Lookup: a kiosk-style screen. Scan anything (barcode, SKU, pack barcode, carton label or serial)
 /// and see the item: name, picture, stock, last purchase date and the oldest warranty still in stock.
-/// Clears itself after a minute of nothing, so the next person starts on a clean screen.
+/// The result stays until another item is scanned or it is closed with the X.
 class ErpItemLookupScreen extends ConsumerStatefulWidget {
   const ErpItemLookupScreen({super.key});
   @override
@@ -20,24 +19,11 @@ class ErpItemLookupScreen extends ConsumerStatefulWidget {
 }
 
 class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
-  static const _idle = Duration(seconds: 60);
   Map<String, dynamic>? _item;
   String? _missed; // the code that matched nothing
   bool _busy = false;
-  Timer? _reset;
   final _qty = NumberFormat('#,##0.##');
   final _date = DateFormat('d MMM y');
-
-  @override
-  void dispose() {
-    _reset?.cancel();
-    super.dispose();
-  }
-
-  void _arm() {
-    _reset?.cancel();
-    _reset = Timer(_idle, () { if (mounted) setState(() { _item = null; _missed = null; }); });
-  }
 
   Future<ScanOutcome> _scan(String code, double _) async {
     final org = ref.read(currentUserProvider)?.orgId;
@@ -49,11 +35,10 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
       if (!mounted) return const ScanOutcome(true, '');
       if (m['found'] == true) {
         setState(() { _item = m; _missed = null; _busy = false; });
-        _arm();
+        ScanFeedback.ok();
         return ScanOutcome(true, '${m['name']}');
       }
       setState(() { _item = null; _missed = code; _busy = false; });
-      _arm();
       return ScanOutcome(false, 'No item found for $code');
     } catch (e) {
       if (mounted) setState(() => _busy = false);
@@ -86,6 +71,31 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
           ])),
         ]),
       );
+
+  /// No purchase on record: show what last brought the item in (transfer voucher, production, opening stock …).
+  Widget _cameIn(Map<String, dynamic> li) {
+    final d = DateTime.tryParse('${li['date'] ?? ''}')?.toLocal();
+    final ref = '${li['ref_type'] ?? ''}'.toLowerCase();
+    String how;
+    if (ref.startsWith('stock_transfer')) { how = 'Stock transfer'; }
+    else if (ref == 'opening_stock') { how = 'Opening stock'; }
+    else if (ref == 'adjustment' || ref.startsWith('stock_adjustment')) { how = 'Stock adjustment'; }
+    else if (ref.startsWith('production')) { how = 'Production'; }
+    else if (ref.startsWith('job')) { how = 'Job run'; }
+    else if (ref.startsWith('sales_return') || ref.startsWith('sale_return')) { how = 'Sales return'; }
+    else if (ref.startsWith('pos')) { how = 'POS return'; }
+    else if (ref.isEmpty) { how = '${li['type'] ?? 'Stock in'}'; }
+    else { how = ref.split('_').map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}').join(' '); }
+    final v = '${li['voucher'] ?? ''}';
+    final parts = <String>[
+      if (v.isNotEmpty) v,
+      '+${_qty.format((li['qty'] as num?) ?? 0)}',
+      if ('${li['branch'] ?? ''}'.isNotEmpty) 'to ${li['branch']}',
+      if (d != null) _ago(d),
+    ];
+    return _fact(Icons.move_to_inbox_outlined, 'No purchase on record — last came in by',
+        d == null ? how : '$how · ${_date.format(d)}', sub: parts.join(' · '));
+  }
 
   String _ago(DateTime d) {
     final n = DateTime.now();
@@ -130,9 +140,12 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
               ),
           ]),
         ),
-      _fact(Icons.shopping_cart_checkout_outlined, 'Last purchase',
-          last == null ? 'No purchase on record' : _date.format(last),
-          sub: last == null ? null : '${_ago(last)}${'${m['last_purchase_no'] ?? ''}'.isEmpty ? '' : ' · ${m['last_purchase_no']}'}'),
+      if (last != null || m['last_in'] == null)
+        _fact(Icons.shopping_cart_checkout_outlined, 'Last purchase',
+            last == null ? 'No purchase on record' : _date.format(last),
+            sub: last == null ? null : '${_ago(last)}${'${m['last_purchase_no'] ?? ''}'.isEmpty ? '' : ' · ${m['last_purchase_no']}'}')
+      else
+        _cameIn(Map<String, dynamic>.from(m['last_in'] as Map)),
       if (hasWarranty) warranty(),
     ];
 
@@ -203,10 +216,17 @@ class _ErpItemLookupScreenState extends ConsumerState<ErpItemLookupScreen> {
               const Text('Scan any item to see its stock, last purchase and oldest warranty.',
                   style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary)),
               const SizedBox(height: 14),
-              ScanBar(onScan: _scan, showQty: false, camera: true, strongFeedback: false, hint: 'Scan or type a code, then Enter'),
+              ScanBar(onScan: _scan, showQty: false, camera: true, closeCameraOnScan: true, strongFeedback: false, hint: 'Scan or type a code, then Enter'),
               if (_busy) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(minHeight: 3)),
               const SizedBox(height: 18),
-              if (_item != null) _result(_item!, narrow) else _empty(narrow),
+              if (_item != null)
+                Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                    onPressed: () => setState(() { _item = null; _missed = null; }),
+                    icon: const Icon(Icons.close, size: 18), label: const Text('Close'))),
+                  _result(_item!, narrow),
+                ])
+              else _empty(narrow),
             ]),
           )),
         ),
