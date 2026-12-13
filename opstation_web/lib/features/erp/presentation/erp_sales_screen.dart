@@ -24,6 +24,7 @@ import '../services/batch_tracking.dart';
 import '../widgets/opening_date_guard.dart';
 import '../../../core/widgets/product_picker.dart';
 import '../../../core/widgets/scan_bar.dart';
+import '../../../core/widgets/carton_scan.dart';
 import '../../../core/widgets/scan_feedback.dart';
 import '../widgets/voucher_docs_panel.dart';
 import '../widgets/voucher_remarks_panel.dart';
@@ -1897,6 +1898,11 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   bool _scanMode = false;
   final Map<String, FocusNode> _qtyFocus = {};
   final _doScanKey = GlobalKey<ScanBarState>();
+  // Carton labels scanned on this delivery (whole carton, or opened + loose pieces).
+  late final CartonScanController _cartons = CartonScanController()
+    ..add = _cartonAdd
+    ..remove = _cartonRemove
+    ..refuse = _cartonRefuse;
   String? _lastScannedSoItem;
   Timer? _searchDebounce;
   // collect-amount at DO approval (default off = non-collection delivery)
@@ -1997,6 +2003,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   }
 
   Future<void> _loadDetail(String id) async {
+    if (_selectedId != id) _cartons.reset();
     setState(() { _detailLoading = true; _selectedId = id; });
     try {
       final client = Supabase.instance.client;
@@ -2225,6 +2232,9 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         'p_user_id': userId,
         'p_moved_at': movedAtForVoucher(_detail['voucher_date'] as String?),
       });
+      try {
+        await Supabase.instance.client.rpc('carton_release_marks', params: {'p_org': orgId, 'p_doc_id': _detail['id']});
+      } catch (_) {}
 
       // Bank voucher number — surface failures.
       final vNum = _detail['voucher_number'] as String? ?? '';
@@ -2898,6 +2908,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     setState(() {
       _scanMode = !_scanMode;
       _lastScannedSoItem = null;
+      _cartons.reset();
       // Scanning counts from zero; typing (scan off) starts from the full pending.
       if (_scanMode) {
         for (final c in _deliverQtyCtrl.values) {
@@ -2919,7 +2930,43 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     return byBarcode.isNotEmpty ? byBarcode : _scanLines.where((i) => hit(i, 'sku')).toList();
   }
 
+  Future<double> _cartonAdd(String pid, double qty) async {
+    var left = qty, added = 0.0;
+    for (final line in _scanLines.where((l) => l['product_id'] == pid)) {
+      final id = line['id'] as String;
+      final room = _pendingOf(line) - _qtyOf(id);
+      if (room <= 0) continue;
+      final take = left < room ? left : room;
+      if (!mounted) return added;
+      setState(() { _deliverQtyCtrl[id]!.text = _plain4(_qtyOf(id) + take); _lastScannedSoItem = id; });
+      added += take; left -= take;
+      if (left <= 0) break;
+    }
+    return added;
+  }
+
+  Future<void> _cartonRemove(String pid, double qty) async {
+    var left = qty;
+    for (final line in _scanLines.where((l) => l['product_id'] == pid).toList().reversed) {
+      final id = line['id'] as String;
+      final have = _qtyOf(id);
+      if (have <= 0) continue;
+      final t = left < have ? left : have;
+      if (!mounted) return;
+      setState(() => _deliverQtyCtrl[id]!.text = _plain4(have - t));
+      left -= t;
+      if (left <= 0) break;
+    }
+  }
+
+  String? _cartonRefuse(String pid) => _scanLines.any((l) => l['product_id'] == pid) ? null : 'not on this order';
+
   Future<ScanOutcome> _onDoScan(String code, double _) async {
+    final org = _orgId;
+    if (org != null && CartonScanController.looksLikeCarton(code)) {
+      return _cartons.scan(org, code, docId: _detail['id'] as String?);
+    }
+    _cartons.otherScan();
     final lines = _linesForCode(code);
     if (lines.isEmpty) return ScanOutcome(false, 'Not on this order — $code');
     // First line of that product that still has room.
@@ -2934,6 +2981,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       _deliverQtyCtrl[id]!.text = _plain4(next);
       _lastScannedSoItem = id;
     });
+    _cartons.loosePiece('${line['product_id']}', 1);
     // Cursor to that quantity, selected, so the real count can be typed.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final f = _focusFor(id);
@@ -3069,6 +3117,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         'p_lines': lines,
         'p_moved_at': movedAtForVoucher(_detail['voucher_date'] as String?),
       });
+      String? cartonErr;
+      if (orgId != null && _cartons.marks.isNotEmpty) {
+        cartonErr = await _cartons.apply(orgId, 'do', _detail['id'] as String, '${_detail['voucher_number'] ?? ''}');
+      }
       final serials = DispatchSerials.flat(_pendingSerials);
       _pendingSerials = null;
       if (serials.isNotEmpty && orgId != null) {
@@ -3085,6 +3137,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       } else {
         _showSnack('Delivery saved — stock deducted');
       }
+      if (cartonErr != null) _showSnack(cartonErr);
       await _loadList();
       await _loadDetail(_detail['id'] as String);
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
@@ -3644,9 +3697,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                   showQty: false,
                   camera: true,
                   strongFeedback: true,
-                  hint: 'Scan an item (or type its barcode + Enter) — then type the quantity, or keep scanning',
+                  hint: 'Scan an item or a carton label (or type its code + Enter) — then type the quantity, or keep scanning',
                 ),
                 const SizedBox(height: 8),
+                CartonScanPanel(controller: _cartons),
                 Builder(builder: (_) {
                   double done = 0, total = 0;
                   for (final it in pendingSoItems) {

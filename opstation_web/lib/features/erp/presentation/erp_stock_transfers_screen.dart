@@ -9,6 +9,7 @@ import '../../../core/layout/narrow_layout.dart';
 import '../../../core/notifications/global_transfer_alert.dart';
 import '../../../core/widgets/product_picker.dart';
 import '../../../core/widgets/scan_bar.dart';
+import '../../../core/widgets/carton_scan.dart';
 import '../../auth/auth_controller.dart';
 import '../services/voucher_pdf.dart';
 import '../../../core/utils/friendly_error.dart';
@@ -544,6 +545,39 @@ class _StockTransferVoucherScreenState
 
   // Receiving: what the receiving branch has scanned (product id -> qty).
   final Map<String, double> _rcvScanned = {};
+  final Set<String> _rcvCartons = {}; // carton labels already counted at receiving
+
+  // Carton labels scanned while sending (whole carton, or opened + loose pieces).
+  late final CartonScanController _cartons = CartonScanController()
+    ..add = _cartonAdd
+    ..remove = _cartonRemove
+    ..refuse = ((_) => null);
+
+  Future<double> _cartonAdd(String pid, double qty) async {
+    final p = _products.firstWhere((x) => x['id'] == pid, orElse: () => const {});
+    if (p.isEmpty) return 0;
+    await _ensureSaved();
+    if (_transfer == null || !mounted) return 0;
+    setState(() {
+      _addProductId = pid;
+      _addUomId = p['base_uom_id'] as String?;
+      _addQtyCtrl.text = _fmtQty(qty);
+    });
+    return await _addItem() ? qty : 0;
+  }
+
+  Future<void> _cartonRemove(String pid, double qty) async {
+    final it = _items.firstWhere((x) => x['product_id'] == pid, orElse: () => const {});
+    if (it.isEmpty) return;
+    final left = ((it['quantity'] as num?)?.toDouble() ?? 0) - qty;
+    final t = Supabase.instance.client.from('stock_transfer_items');
+    if (left <= 0) {
+      await t.delete().eq('id', it['id']);
+    } else {
+      await t.update({'quantity': left}).eq('id', it['id']);
+    }
+    await _load();
+  }
 
   double _onTransfer(String pid) => _items
       .where((it) => it['product_id'] == pid)
@@ -551,6 +585,13 @@ class _StockTransferVoucherScreenState
 
   // Sending: each scan adds the product (merging into its line).
   Future<ScanOutcome> _onSendScan(String code, double qty) async {
+    final org = _orgId;
+    if (org != null && CartonScanController.looksLikeCarton(code)) {
+      await _ensureSaved();
+      if (_transfer == null) return const ScanOutcome(false, 'Pick From and To first, then scan');
+      return _cartons.scan(org, code, docId: _transfer!['id'] as String?);
+    }
+    _cartons.otherScan();
     final p = findProductByCode(_products, code);
     if (p == null) return ScanOutcome(false, 'Not found: $code');
     await _ensureSaved();
@@ -563,12 +604,33 @@ class _StockTransferVoucherScreenState
     });
     final ok = await _addItem();
     if (!ok) return ScanOutcome(false, 'Not added: ${p['name'] ?? code}');
+    _cartons.loosePiece(p['id'] as String, qty);
     return ScanOutcome(true, '${p['name'] ?? code}  +${_fmtQty(qty)}  (now ${_fmtQty(_onTransfer(p['id'] as String))})');
   }
 
   // Receiving: count what arrived against what was sent (check only — the
   // transfer itself isn't changed).
   Future<ScanOutcome> _onReceiveScan(String code, double qty) async {
+    final org = _orgId;
+    if (org != null && CartonScanController.looksLikeCarton(code)) {
+      Map<String, dynamic>? i;
+      try { i = await CartonScanController.info(org, code); } catch (_) {}
+      if (i == null) return ScanOutcome(false, 'Carton label ${code.toUpperCase()} is not known');
+      final no = '${i['carton_no']}';
+      final pid = '${i['product_id']}';
+      if (_onTransfer(pid) <= 0) return ScanOutcome(false, '$no (${i['product_name']}) is not on this transfer');
+      if (i['out_how'] == 'opened' && i['out_doc_id'] == _transfer?['id']) {
+        return ScanOutcome(false, '$no was opened before sending. Scan its pieces loose');
+      }
+      if (!_rcvCartons.add(no)) return ScanOutcome(false, '$no is already counted');
+      final n = ((i['qty'] as num?)?.toDouble() ?? 0);
+      final sent = _onTransfer(pid);
+      setState(() => _rcvScanned[pid] = (_rcvScanned[pid] ?? 0) + n);
+      final got = _rcvScanned[pid]!;
+      return got > sent
+          ? ScanOutcome(false, '${i['product_name']}: ${_fmtQty(got)} scanned, more than sent (${_fmtQty(sent)})')
+          : ScanOutcome(true, '$no received whole: ${i['product_name']} ${_fmtQty(got)} of ${_fmtQty(sent)}${got == sent ? '  ✓ complete' : ''}');
+    }
     final p = findProductByCode(_products, code);
     if (p == null) return ScanOutcome(false, 'Not found: $code');
     final pid = p['id'] as String;
@@ -1251,6 +1313,10 @@ class _StockTransferVoucherScreenState
         'dispatched_at': now,
         'updated_at': now,
       }).eq('id', _transfer!['id']);
+      if (_cartons.marks.isNotEmpty) {
+        final e = await _cartons.apply(orgId, 'transfer', '${_transfer!['id']}', '${_transfer!['voucher_number'] ?? ''}', toBranch: (_transfer!['to_branch_id'] as String?) ?? _toBranchId);
+        if (e != null) _snack(e);
+      }
       }
       // Auto-complete when a processor / off-site location is involved: there is
       // no human at a virtual location to "receive", so the goods land in its
@@ -1584,6 +1650,11 @@ class _StockTransferVoucherScreenState
             'p_transfer_id': _transfer!['id'],
             'p_user_id': _userId,
           });
+          try {
+            await client.rpc('carton_release_marks', params: {
+              'p_org': _orgId, 'p_doc_id': '${_transfer!['id']}', 'p_back_branch': fromBranchId,
+            });
+          } catch (_) {}
         } catch (e) {
           if (e.toString().contains('already')) {
             _snack('This transfer was already received, rejected or cancelled — nothing changed.');
@@ -1853,8 +1924,9 @@ class _StockTransferVoucherScreenState
                     ]),
                     const SizedBox(height: 12),
                     if (editable) ...[
-                      ScanBar(onScan: _onSendScan, hint: 'Scan barcode to add (or type code + Enter)'),
+                      ScanBar(onScan: _onSendScan, hint: 'Scan item barcode or carton label to add (or type code + Enter)'),
                       const SizedBox(height: 8),
+                      CartonScanPanel(controller: _cartons),
                       _addRow(),
                     ],
                     if (_isInTransit && canApprove) ...[
