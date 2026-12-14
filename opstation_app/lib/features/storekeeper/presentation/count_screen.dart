@@ -8,6 +8,13 @@ import '../data/scan_queue.dart';
 import 'scan_camera_page.dart';
 import 'storekeeper_home_screen.dart' show roundLabel;
 
+/// What the person chose in the count dialog: add [qty] to the total, or make [qty] the total.
+class _Answer {
+  final bool replace;
+  final int qty;
+  const _Answer(this.replace, this.qty);
+}
+
 final _cartonLabel = RegExp(r'^C-\d{4}-\d{3,}$', caseSensitive: false);
 
 /// Counting (round 1), recount (round 2) and supervisor count (round 3) for one count.
@@ -59,47 +66,85 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
   static String _n(num v) => v % 1 == 0 ? v.toInt().toString() : v.toString();
 
-  /// Ask how many were counted. Null = cancelled.
-  Future<int?> _askQty(BuildContext ctx, String name, {String? note, num already = 0}) {
-    final ctl = TextEditingController();
-    return showDialog<int>(
+  /// Ask for the count. [current] is what this item already has (uploaded + waiting). With a current total the
+  /// person chooses Add or Replace; with [edit] they just set the total. Null = cancelled.
+  Future<_Answer?> _askCount(BuildContext ctx, String name, {String? note, num current = 0, bool edit = false}) {
+    final ctl = TextEditingController(text: edit && current > 0 ? _n(current) : '');
+    final again = current > 0 && !edit;
+    return showDialog<_Answer>(
       context: ctx,
       barrierDismissible: false,
-      builder: (c) => AlertDialog(
-        title: Row(children: const [
-          Icon(Icons.check_circle, color: Color(0xFF15803D)),
-          SizedBox(width: 8),
-          Expanded(child: Text('Right item', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-        ]),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          if (note != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(note, style: const TextStyle(color: Color(0xFFB45309)))),
-          if (already > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Already added in this session: ${_n(already)}', style: const TextStyle(color: Colors.black54))),
-          const SizedBox(height: 12),
-          TextField(
-            controller: ctl,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'How many did you count?'),
-            onSubmitted: (v) {
-              final n = int.tryParse(v);
-              if (n != null && n > 0) Navigator.pop(c, n);
-            },
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final n = int.tryParse(ctl.text);
-              if (n != null && n > 0) Navigator.pop(c, n);
-            },
-            child: const Text('Add'),
-          ),
-        ],
-      ),
+      builder: (c) => StatefulBuilder(builder: (c, setD) {
+        final n = int.tryParse(ctl.text);
+        return AlertDialog(
+          title: Row(children: [
+            Icon(again ? Icons.add_circle_outline : Icons.check_circle, color: again ? const Color(0xFFB45309) : const Color(0xFF15803D)),
+            const SizedBox(width: 8),
+            Expanded(child: Text(edit ? 'Change the total' : (again ? 'Counted already' : 'Right item'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+          ]),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            if (note != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(note, style: const TextStyle(color: Color(0xFFB45309)))),
+            if (current > 0) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Total so far: ${_n(current)}', style: const TextStyle(fontWeight: FontWeight.w700))),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                border: const OutlineInputBorder(),
+                labelText: edit ? 'Correct total' : (again ? 'Count found now' : 'How many did you count?'),
+              ),
+              onChanged: (_) => setD(() {}),
+              onSubmitted: (v) {
+                final k = int.tryParse(v);
+                if (k == null) return;
+                if (edit) { Navigator.pop(c, _Answer(true, k)); }
+                else if (!again && k > 0) { Navigator.pop(c, _Answer(false, k)); }
+              },
+            ),
+            if (again && n != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Add: total becomes ${_n(current + n)}.   Replace: total becomes $n.', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+              ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+            if (edit)
+              FilledButton(onPressed: n == null ? null : () => Navigator.pop(c, _Answer(true, n)), child: const Text('Save total'))
+            else if (again) ...[
+              OutlinedButton(onPressed: n == null ? null : () => Navigator.pop(c, _Answer(true, n)), child: const Text('Replace')),
+              FilledButton(onPressed: (n == null || n <= 0) ? null : () => Navigator.pop(c, _Answer(false, n)), child: const Text('Add')),
+            ] else
+              FilledButton(onPressed: (n == null || n <= 0) ? null : () => Navigator.pop(c, _Answer(false, n)), child: const Text('Add')),
+          ],
+        );
+      }),
     );
+  }
+
+  /// Put an answer on the queue. Add = qty on top of the total. Replace = a correcting entry so the total becomes qty.
+  /// Returns the text to show, or null when nothing needed to change.
+  Future<String?> _apply(ScanQueue q, _Answer a, String name, String? pid, {String? code}) async {
+    final current = pid == null ? 0 : q.totalQty(widget.countId, widget.round, pid);
+    if (!a.replace) {
+      await q.add(QueuedScan(
+        uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round,
+        kind: (code != null && code.isNotEmpty) ? 'barcode' : 'product',
+        value: (code != null && code.isNotEmpty) ? code : (pid ?? ''), qty: a.qty, at: DateTime.now(), label: name, productId: pid,
+      ));
+      return '$name  +${a.qty}  (total ${_n(current + a.qty)})';
+    }
+    final delta = a.qty - current;
+    final neverCounted = pid != null && current == 0 && q.serverQty(widget.countId, widget.round, pid) == 0 && q.pendingQty(widget.countId, widget.round, pid) == 0;
+    if (delta == 0 && !neverCounted) return null;
+    await q.add(QueuedScan(
+      uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round, kind: 'product',
+      value: pid ?? '', qty: delta, at: DateTime.now(), label: '$name (set to ${a.qty})', productId: pid,
+    ));
+    return '$name  total ${a.qty}';
   }
 
   /// One code from the camera, the keyboard or a hardware scanner. Wrong item: refused with the reason.
@@ -114,7 +159,8 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     // Carton label: the label knows the product and the pieces, so the count is not asked.
     if (_cartonLabel.hasMatch(code)) {
       final no = code.toUpperCase();
-      if (q.pendingFor(widget.countId, widget.round).any((s) => s.kind == 'carton' && s.value == no)) {
+      if (q.cartonCounted(widget.countId, widget.round, no) ||
+          q.pendingFor(widget.countId, widget.round).any((s) => s.kind == 'carton' && s.value == no)) {
         return ScanReply(false, '$no is already counted');
       }
       String label = 'Carton $no';
@@ -172,13 +218,10 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     }
 
     if (!ctx.mounted) return const ScanReply(false, 'Cancelled');
-    final qty = await _askQty(ctx, name, note: note, already: q.pendingQty(widget.countId, widget.round, pid));
-    if (qty == null) return const ScanReply(false, 'Not added');
-    await q.add(QueuedScan(
-      uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round, kind: 'barcode',
-      value: code, qty: qty, at: DateTime.now(), label: name, productId: pid,
-    ));
-    return ScanReply(true, '$name  +$qty');
+    final ans = await _askCount(ctx, name, note: note, current: pid == null ? 0 : q.totalQty(widget.countId, widget.round, pid));
+    if (ans == null) return const ScanReply(false, 'Not added');
+    final msg = await _apply(q, ans, name, pid, code: code);
+    return ScanReply(true, msg ?? '$name  total unchanged');
   }
 
   Future<void> _submitTyped() async {
@@ -207,19 +250,18 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     ));
   }
 
-  /// Tap an item to count it by hand.
+  /// Tap an item to count it by hand, or to correct its total (until the count is submitted).
   Future<void> _countItem(Map<String, dynamic> t) async {
     final q = ref.read(scanQueueProvider);
     if (_submitted(q)) return;
     final pid = '${t['product_id']}';
-    final qty = await _askQty(context, '${t['name']}', already: q.pendingQty(widget.countId, widget.round, pid));
-    if (qty == null) return;
-    await q.add(QueuedScan(
-      uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round, kind: 'product',
-      value: pid, qty: qty, at: DateTime.now(), label: '${t['name']}', productId: pid,
-    ));
+    final current = q.totalQty(widget.countId, widget.round, pid);
+    final counted = t['counted'] == true || q.pendingQty(widget.countId, widget.round, pid) != 0;
+    final ans = await _askCount(context, '${t['name']}', current: current, edit: counted);
+    if (ans == null) return;
+    final msg = await _apply(q, ans, '${t['name']}', pid);
     scanBeep(true);
-    _say('${t['name']}  +$qty', true);
+    if (msg != null) _say(msg, true);
   }
 
   Future<void> _finish() async {
@@ -310,7 +352,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     final shown = f.isEmpty
         ? items
         : items.where((t) => '${t['name']}'.toLowerCase().contains(f) || '${t['barcode'] ?? ''}'.toLowerCase().contains(f)).toList();
-    final doneN = items.where((t) => t['counted'] == true || q.pendingQty(widget.countId, widget.round, '${t['product_id']}') > 0).length;
+    final doneN = items.where((t) => t['counted'] == true || q.pendingQty(widget.countId, widget.round, '${t['product_id']}') != 0).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -390,7 +432,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
                   dense: true,
                   leading: Icon(s.kind == 'carton' ? Icons.inventory_2_outlined : Icons.qr_code_2, size: 20),
                   title: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(s.kind == 'carton' ? s.value : '+${_n(s.qty)}'),
+                  subtitle: Text(s.kind == 'carton' ? s.value : (s.qty < 0 ? _n(s.qty) : '+${_n(s.qty)}')),
                   trailing: TextButton(onPressed: () => q.undo(s.uuid), child: const Text('Undo')),
                 ),
             ],
@@ -421,11 +463,12 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     final pid = '${t['product_id']}';
     final waiting = q.pendingQty(widget.countId, widget.round, pid);
     final counted = t['counted'] == true;
+    final total = q.totalQty(widget.countId, widget.round, pid);
     Widget chip;
-    if (waiting > 0) {
-      chip = _chip('+${_n(waiting)} waiting', const Color(0xFFFEF3C7), const Color(0xFF92400E));
+    if (waiting != 0) {
+      chip = _chip('Total ${_n(total)}  (not uploaded)', const Color(0xFFFEF3C7), const Color(0xFF92400E));
     } else if (counted) {
-      chip = _chip('Counted', const Color(0xFFDCFCE7), const Color(0xFF166534));
+      chip = _chip('Total ${_n(total)}', const Color(0xFFDCFCE7), const Color(0xFF166534));
     } else {
       chip = _chip('Not counted', const Color(0xFFF1F5F9), const Color(0xFF475569));
     }

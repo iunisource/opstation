@@ -69,7 +69,8 @@ class ScanProblem {
 /// own id, so sending it twice never counts it twice. The task list is kept on the phone too, so the list of
 /// items is there with no signal.
 class ScanQueue extends ChangeNotifier {
-  static const _kQueue = 'sk_scan_queue_v1', _kProblems = 'sk_scan_problems_v1', _kTasks = 'sk_tasks_v1';
+  static const _kQueue = 'sk_scan_queue_v1', _kProblems = 'sk_scan_problems_v1', _kTasks = 'sk_tasks_v1', _kCartons = 'sk_cartons_done_v1';
+  final Set<String> _cartonsDone = {}; // 'countId|round|C-2612-001' for labels that already went up
 
   final List<QueuedScan> _items = [];
   final List<ScanProblem> _problems = [];
@@ -121,6 +122,9 @@ class ScanQueue extends ChangeNotifier {
       for (final e in (jsonDecode(p.getString(_kProblems) ?? '[]') as List)) {
         _problems.add(ScanProblem.fromJson(Map<String, dynamic>.from(e as Map)));
       }
+      for (final e in (jsonDecode(p.getString(_kCartons) ?? '[]') as List)) {
+        _cartonsDone.add('$e');
+      }
       final t = p.getString(_kTasks);
       if (t != null) {
         final m = jsonDecode(t) as Map<String, dynamic>;
@@ -163,6 +167,21 @@ class ScanQueue extends ChangeNotifier {
     await _save();
   }
 
+  /// What the server already holds for this item in this round (kept up to date on the phone as scans go up).
+  num serverQty(String countId, int round, String productId) {
+    for (final t in tasks) {
+      if ('${t['count_id']}' == countId && (t['round'] as num).toInt() == round && '${t['product_id']}' == productId) {
+        return (t['counted_qty'] as num?) ?? 0;
+      }
+    }
+    return 0;
+  }
+
+  /// The item's total as the person sees it: uploaded plus still waiting on the phone.
+  num totalQty(String countId, int round, String productId) => serverQty(countId, round, productId) + pendingQty(countId, round, productId);
+
+  bool cartonCounted(String countId, int round, String no) => _cartonsDone.contains('$countId|$round|${no.toUpperCase()}');
+
   num pendingQty(String countId, int round, String productId) => _items
       .where((e) => e.countId == countId && e.round == round && e.productId == productId)
       .fold<num>(0, (a, e) => a + e.qty);
@@ -195,6 +214,7 @@ class ScanQueue extends ChangeNotifier {
   Future<void> _markCounted(List<QueuedScan> sent) async {
     var unknown = false;
     for (final s in sent) {
+      if (s.kind == 'carton') _cartonsDone.add('${s.countId}|${s.round}|${s.value.toUpperCase()}');
       if (s.productId == null) {
         unknown = true;
         continue;
@@ -202,11 +222,14 @@ class ScanQueue extends ChangeNotifier {
       for (final t in tasks) {
         if ('${t['count_id']}' == s.countId && (t['round'] as num).toInt() == s.round && '${t['product_id']}' == s.productId) {
           t['counted'] = true;
+          t['counted_qty'] = ((t['counted_qty'] as num?) ?? 0) + s.qty;
         }
       }
     }
     notifyListeners();
     await _saveTasks();
+    final pr = await SharedPreferences.getInstance();
+    await pr.setStringList(_kCartons, _cartonsDone.toList());
     if (unknown && _org != null) await refreshTasks(_org!);
   }
 
