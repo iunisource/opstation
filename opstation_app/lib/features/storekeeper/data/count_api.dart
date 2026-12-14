@@ -34,6 +34,16 @@ class CountApi {
     return Map<String, dynamic>.from(r as Map);
   }
 
+  /// Close the first count for everyone: differences then go to a recount by someone else.
+  static Future<void> closeCounting(String count, {bool dropUncounted = false}) async {
+    await _db.rpc('close_counting', params: {'p_count': count, 'p_drop_uncounted': dropUncounted});
+  }
+
+  /// The storekeeper is finished with this round: from now on they cannot add to it.
+  static Future<void> submitRound(String count, int round) async {
+    await _db.rpc('submit_count_round', params: {'p_count': count, 'p_round': round});
+  }
+
   /// Carton labels: carton, product, product_id, qty, status, branch_id.
   static Future<List<Map<String, dynamic>>> cartonLabels(String org, List<String> nos) async {
     final r = await _db.rpc('carton_label_info', params: {'p_org': org, 'p_nos': nos});

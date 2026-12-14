@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../storekeeper/presentation/label_check_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/admin/providers/admin_dashboard_stats.dart';
@@ -17,6 +18,7 @@ class MasterAdminHomeScreen extends ConsumerWidget {
 
     return RoleHomeScaffold(
       appBarTitle: 'Opstation',
+      floatingActionButton: const LabelCheckFab(),
       onRefresh: () async => ref.invalidate(adminDashboardStatsProvider),
       body: AdminDashboardBody(
         firstName: firstName,

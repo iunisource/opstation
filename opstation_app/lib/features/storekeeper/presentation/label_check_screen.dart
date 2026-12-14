@@ -61,7 +61,7 @@ class _LabelCheckScreenState extends ConsumerState<LabelCheckScreen> {
         }
       }
     } catch (_) {
-      return const ScanReply(false, 'Label check needs a connection');
+      return const ScanReply(false, 'Could not check this one. You need a connection.');
     }
     if (mounted) setState(() => _history.insert(0, res));
     return ScanReply(res.ok, '${res.title}: ${res.line}');
@@ -81,7 +81,7 @@ class _LabelCheckScreenState extends ConsumerState<LabelCheckScreen> {
 
   Future<void> _camera() async {
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ScanCameraPage(title: 'Label check', showQty: false, onCode: (c, _) => _check(c)),
+      builder: (_) => ScanCameraPage(title: 'Label check', onCode: (ctx, c) => _check(c)),
     ));
   }
 
@@ -151,4 +151,16 @@ class _LabelCheckScreenState extends ConsumerState<LabelCheckScreen> {
       default: return s.toUpperCase();
     }
   }
+}
+
+/// The entry point for org admins: a button on their home screen that opens the label check.
+class LabelCheckFab extends StatelessWidget {
+  const LabelCheckFab({super.key});
+  @override
+  Widget build(BuildContext context) => FloatingActionButton.extended(
+        heroTag: 'label_check',
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LabelCheckScreen())),
+        icon: const Icon(Icons.qr_code_scanner),
+        label: const Text('Label check', style: TextStyle(fontWeight: FontWeight.w700)),
+      );
 }

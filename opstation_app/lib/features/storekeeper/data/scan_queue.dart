@@ -79,6 +79,7 @@ class ScanQueue extends ChangeNotifier {
   bool flushing = false;
   bool online = true;
   String? lastError;
+  String? _org;
   bool _loaded = false;
   Timer? _timer;
   StreamSubscription<bool>? _sub;
@@ -171,6 +172,7 @@ class ScanQueue extends ChangeNotifier {
 
   /// The tasks from the server, or the ones kept on the phone when there is no connection.
   Future<void> refreshTasks(String org) async {
+    _org = org;
     try {
       final t = await CountApi.myTasks(org).timeout(const Duration(seconds: 20));
       tasks = t;
@@ -184,6 +186,39 @@ class ScanQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _saveTasks() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kTasks, jsonEncode({'at': (tasksAt ?? DateTime.now()).toIso8601String(), 'tasks': tasks}));
+  }
+
+  /// What went up is now counted on the server: show it that way straight away, not only after the list is reloaded.
+  Future<void> _markCounted(List<QueuedScan> sent) async {
+    var unknown = false;
+    for (final s in sent) {
+      if (s.productId == null) {
+        unknown = true;
+        continue;
+      }
+      for (final t in tasks) {
+        if ('${t['count_id']}' == s.countId && (t['round'] as num).toInt() == s.round && '${t['product_id']}' == s.productId) {
+          t['counted'] = true;
+        }
+      }
+    }
+    notifyListeners();
+    await _saveTasks();
+    if (unknown && _org != null) await refreshTasks(_org!);
+  }
+
+  /// This person submitted the round: nothing in it can be changed any more.
+  Future<void> markSubmitted(String countId, int round) async {
+    for (final t in tasks) {
+      if ('${t['count_id']}' == countId && (t['round'] as num).toInt() == round) t['submitted'] = true;
+    }
+    notifyListeners();
+    await _saveTasks();
+  }
+
   /// Send what is waiting. Returns how many went through.
   Future<int> flush() async {
     if (flushing || _items.isEmpty) return 0;
@@ -191,6 +226,7 @@ class ScanQueue extends ChangeNotifier {
     lastError = null;
     notifyListeners();
     var sent = 0;
+    final done = <QueuedScan>[];
     try {
       final groups = <String, List<QueuedScan>>{};
       for (final s in List.of(_items)) {
@@ -213,6 +249,7 @@ class ScanQueue extends ChangeNotifier {
                 _problems.add(ScanProblem(s.countNo, s.label, m, DateTime.now()));
               } else {
                 sent++;
+                done.add(s);
               }
             }
           } on PostgrestException catch (e) {
@@ -236,6 +273,7 @@ class ScanQueue extends ChangeNotifier {
     } finally {
       flushing = false;
       notifyListeners();
+      if (done.isNotEmpty) await _markCounted(done);
     }
     return sent;
   }

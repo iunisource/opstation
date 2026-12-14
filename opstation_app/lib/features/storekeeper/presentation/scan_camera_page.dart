@@ -20,14 +20,14 @@ void scanBeep(bool ok) {
   }
 }
 
-/// Full-screen camera that keeps reading until the person taps Done. Each code goes to [onCode]
-/// (with the pieces per scan shown at the bottom when [showQty] is on) and its answer is shown on screen.
+/// Full-screen camera that keeps reading until the person taps Done. Each code goes to [onCode], which may
+/// show its own dialog (for example to ask the count) on the given context; reading waits until it answers.
+/// Its answer is shown on this screen.
 class ScanCameraPage extends StatefulWidget {
   final String title;
-  final Future<ScanReply> Function(String code, int qty) onCode;
-  final bool showQty;
+  final Future<ScanReply> Function(BuildContext context, String code) onCode;
   final bool closeOnFirst;
-  const ScanCameraPage({super.key, required this.title, required this.onCode, this.showQty = true, this.closeOnFirst = false});
+  const ScanCameraPage({super.key, required this.title, required this.onCode, this.closeOnFirst = false});
 
   @override
   State<ScanCameraPage> createState() => _ScanCameraPageState();
@@ -47,7 +47,6 @@ class _ScanCameraPageState extends State<ScanCameraPage> {
   DateTime _lastAt = DateTime.fromMillisecondsSinceEpoch(0);
   ScanReply? _reply;
   bool _busy = false;
-  int _qty = 1;
   int _count = 0;
   Timer? _clear;
 
@@ -67,10 +66,10 @@ class _ScanCameraPageState extends State<ScanCameraPage> {
     if (code == _last && now.difference(_lastAt) < const Duration(milliseconds: 2500)) return;
     _busy = true;
     _last = code;
-    _lastAt = now;
+    _lastAt = DateTime.now();
     ScanReply r;
     try {
-      r = await widget.onCode(code.trim(), _qty);
+      r = await widget.onCode(context, code.trim());
     } catch (e) {
       r = const ScanReply(false, 'Could not read that one. Try again.');
     }
@@ -137,18 +136,7 @@ class _ScanCameraPageState extends State<ScanCameraPage> {
               color: Colors.black87,
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
               child: Row(children: [
-                if (widget.showQty) ...[
-                  IconButton(
-                    onPressed: _qty > 1 ? () => setState(() => _qty--) : null,
-                    icon: const Icon(Icons.remove_circle_outline, color: Colors.white), iconSize: 34),
-                  Text('$_qty', style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
-                  IconButton(
-                    onPressed: () => setState(() => _qty++),
-                    icon: const Icon(Icons.add_circle_outline, color: Colors.white), iconSize: 34),
-                  const SizedBox(width: 6),
-                  const Expanded(child: Text('per scan', style: TextStyle(color: Colors.white70))),
-                ] else
-                  Expanded(child: Text('$_count read', style: const TextStyle(color: Colors.white70))),
+                Expanded(child: Text(_count == 0 ? 'Point at a barcode or carton label' : '$_count added', style: const TextStyle(color: Colors.white70))),
                 FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text('Done${_count > 0 ? ' ($_count)' : ''}')),
               ]),
             ),

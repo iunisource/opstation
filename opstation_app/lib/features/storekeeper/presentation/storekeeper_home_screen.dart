@@ -5,7 +5,6 @@ import '../../auth/providers/auth_controller.dart';
 import '../data/count_api.dart';
 import '../data/scan_queue.dart';
 import 'count_screen.dart';
-import 'label_check_screen.dart';
 
 /// The Storekeeper's whole app: what to count, a recount queue, a label check, and what is waiting to upload.
 class StorekeeperHomeScreen extends ConsumerStatefulWidget {
@@ -91,16 +90,6 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
             _Banner(Icons.lock_outline, 'This login is not set up as a Storekeeper.', const Color(0xFFFEF2F2), const Color(0xFFB91C1C)),
           if (q.problems.isNotEmpty) _ProblemsCard(q: q),
           const SizedBox(height: 6),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LabelCheckScreen())),
-                icon: const Icon(Icons.qr_code_scanner),
-                label: const Text('Label check'),
-                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-              ),
-            ),
-          ]),
           const SizedBox(height: 14),
           Text('To count', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           if (q.tasksFromCache && q.tasksAt != null)
@@ -176,6 +165,7 @@ class _GroupCard extends StatelessWidget {
     final done = g.items.where((t) => t['counted'] == true).length;
     final waiting = q.pendingFor(g.countId, g.round).length;
     final recount = g.round > 1;
+    final submitted = g.items.every((t) => t['submitted'] == true);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
@@ -193,7 +183,7 @@ class _GroupCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${g.countNo}  ·  ${roundLabel(g.round)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
-                Text('${g.items.length} items · $done counted${waiting > 0 ? ' · $waiting waiting to upload' : ''}',
+                Text(submitted ? 'Submitted · ${g.items.length} items' : '${g.items.length} items · $done counted${waiting > 0 ? ' · $waiting waiting to upload' : ''}',
                     style: const TextStyle(color: Colors.black54)),
               ]),
             ),

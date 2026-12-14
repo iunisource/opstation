@@ -12,6 +12,8 @@ final _cartonLabel = RegExp(r'^C-\d{4}-\d{3,}$', caseSensitive: false);
 
 /// Counting (round 1), recount (round 2) and supervisor count (round 3) for one count.
 /// Scans are kept on the phone and go up on their own; nothing here needs a connection.
+/// Every code is checked against the count first: a wrong item is refused on the spot,
+/// and a right one asks how many were counted.
 class CountScreen extends ConsumerStatefulWidget {
   final String countId, countNo, kind;
   final int round;
@@ -22,19 +24,18 @@ class CountScreen extends ConsumerStatefulWidget {
 
 class _CountScreenState extends ConsumerState<CountScreen> {
   final _code = TextEditingController();
-  final _qty = TextEditingController(text: '1');
   final _search = TextEditingController();
   final _codeFocus = FocusNode();
   String _msg = '';
   bool _msgOk = true;
   bool _finishing = false;
+  bool _checking = false;
 
   String? get _org => ref.read(authControllerProvider).valueOrNull?.organizationId;
 
   @override
   void dispose() {
     _code.dispose();
-    _qty.dispose();
     _search.dispose();
     _codeFocus.dispose();
     super.dispose();
@@ -43,20 +44,75 @@ class _CountScreenState extends ConsumerState<CountScreen> {
   List<Map<String, dynamic>> _items(ScanQueue q) =>
       q.tasks.where((t) => '${t['count_id']}' == widget.countId && (t['round'] as num).toInt() == widget.round).toList();
 
-  void _say(String m, bool ok) {
-    if (!mounted) return;
-    setState(() { _msg = m; _msgOk = ok; });
+  bool _submitted(ScanQueue q) {
+    final it = _items(q);
+    return it.isNotEmpty && it.every((t) => t['submitted'] == true);
   }
 
-  /// One code from the camera, the keyboard or a hardware scanner.
-  Future<ScanReply> _handle(String raw, int qty) async {
+  void _say(String m, bool ok) {
+    if (!mounted) return;
+    setState(() {
+      _msg = m;
+      _msgOk = ok;
+    });
+  }
+
+  static String _n(num v) => v % 1 == 0 ? v.toInt().toString() : v.toString();
+
+  /// Ask how many were counted. Null = cancelled.
+  Future<int?> _askQty(BuildContext ctx, String name, {String? note, num already = 0}) {
+    final ctl = TextEditingController();
+    return showDialog<int>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: Row(children: const [
+          Icon(Icons.check_circle, color: Color(0xFF15803D)),
+          SizedBox(width: 8),
+          Expanded(child: Text('Right item', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+        ]),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          if (note != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(note, style: const TextStyle(color: Color(0xFFB45309)))),
+          if (already > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Already added in this session: ${_n(already)}', style: const TextStyle(color: Colors.black54))),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'How many did you count?'),
+            onSubmitted: (v) {
+              final n = int.tryParse(v);
+              if (n != null && n > 0) Navigator.pop(c, n);
+            },
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              final n = int.tryParse(ctl.text);
+              if (n != null && n > 0) Navigator.pop(c, n);
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One code from the camera, the keyboard or a hardware scanner. Wrong item: refused with the reason.
+  /// Right item: asks the count, then keeps it. [ctx] is where the question appears.
+  Future<ScanReply> _handle(BuildContext ctx, String raw) async {
     final code = raw.trim();
     if (code.isEmpty) return const ScanReply(false, 'Nothing to add');
     final q = ref.read(scanQueueProvider);
+    if (_submitted(q)) return const ScanReply(false, 'You already submitted this count');
     final items = _items(q);
-    final isCarton = _cartonLabel.hasMatch(code);
 
-    if (isCarton) {
+    // Carton label: the label knows the product and the pieces, so the count is not asked.
+    if (_cartonLabel.hasMatch(code)) {
       final no = code.toUpperCase();
       if (q.pendingFor(widget.countId, widget.round).any((s) => s.kind == 'carton' && s.value == no)) {
         return ScanReply(false, '$no is already counted');
@@ -68,7 +124,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
       if (org != null) {
         try {
           final rows = await CountApi.cartonLabels(org, [no]).timeout(const Duration(seconds: 4));
-          if (rows.isEmpty) return ScanReply(false, 'Carton label $no is not known');
+          if (rows.isEmpty) return ScanReply(false, 'Wrong: carton label $no is not known');
           final r = rows.first;
           final status = '${r['status']}';
           if (status == 'opened') return ScanReply(false, '$no is opened. Count its pieces loose');
@@ -76,11 +132,10 @@ class _CountScreenState extends ConsumerState<CountScreen> {
           pid = '${r['product_id']}';
           pieces = (r['qty'] as num?) ?? 1;
           label = '${r['product']}: carton of ${_n(pieces)}';
-          if (widget.round > 1 && !items.any((t) => '${t['product_id']}' == pid)) {
-            return ScanReply(false, '${r['product']} is not on this recount');
+          if ((widget.round > 1 || widget.kind == 'quick') && !items.any((t) => '${t['product_id']}' == pid)) {
+            return ScanReply(false, 'Wrong item: ${r['product']} is not on this count');
           }
         } catch (_) {
-          // No connection: keep it, the server checks the label when it uploads.
           label = 'Carton $no (checked when uploaded)';
         }
       }
@@ -88,37 +143,63 @@ class _CountScreenState extends ConsumerState<CountScreen> {
         uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round, kind: 'carton',
         value: no, qty: pieces, at: DateTime.now(), label: label, productId: pid,
       ));
-      return ScanReply(true, label);
+      return ScanReply(true, 'Right item. $label added');
     }
 
     final hit = items.where((t) => '${t['barcode'] ?? ''}' == code).toList();
-    final name = hit.isNotEmpty ? '${hit.first['name']}' : code;
-    if (widget.round > 1 && hit.isEmpty) {
-      // A recount is only for the items it lists. Pack barcodes are resolved by the server, so only refuse when we are sure.
-      return ScanReply(false, '$code is not on this recount list');
+    String name;
+    String? pid;
+    String? note;
+    if (hit.isNotEmpty) {
+      name = '${hit.first['name']}';
+      pid = '${hit.first['product_id']}';
+    } else if (widget.round == 1 && (widget.kind == 'full' || widget.kind == 'spot')) {
+      // A full count may add an item that is not on the list yet, but only a real item.
+      final org = _org;
+      if (org == null) return const ScanReply(false, 'Not signed in');
+      try {
+        final rows = await CountApi.findProduct(org, code).timeout(const Duration(seconds: 6));
+        final exact = rows.where((r) => '${r['barcode'] ?? ''}' == code).toList();
+        if (exact.isEmpty) return ScanReply(false, 'Wrong: $code is not an item in the system');
+        name = '${exact.first['name']}';
+        pid = '${exact.first['id']}';
+        note = 'Not on the list yet. It will be added to this count.';
+      } catch (_) {
+        return ScanReply(false, '$code is not on this count list, and it cannot be checked without a connection');
+      }
+    } else {
+      return ScanReply(false, 'Wrong item: $code is not on this ${widget.round > 1 ? 'recount' : 'count'}');
     }
+
+    if (!ctx.mounted) return const ScanReply(false, 'Cancelled');
+    final qty = await _askQty(ctx, name, note: note, already: q.pendingQty(widget.countId, widget.round, pid));
+    if (qty == null) return const ScanReply(false, 'Not added');
     await q.add(QueuedScan(
       uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round, kind: 'barcode',
-      value: code, qty: qty, at: DateTime.now(), label: name, productId: hit.isNotEmpty ? '${hit.first['product_id']}' : null,
+      value: code, qty: qty, at: DateTime.now(), label: name, productId: pid,
     ));
     return ScanReply(true, '$name  +$qty');
   }
 
   Future<void> _submitTyped() async {
-    final qty = int.tryParse(_qty.text.trim()) ?? 1;
-    final r = await _handle(_code.text, qty < 1 ? 1 : qty);
+    if (_checking) return;
+    setState(() => _checking = true);
+    final r = await _handle(context, _code.text);
     scanBeep(r.ok);
     _say(r.message, r.ok);
     if (r.ok) _code.clear();
-    _codeFocus.requestFocus();
+    if (mounted) {
+      setState(() => _checking = false);
+      _codeFocus.requestFocus();
+    }
   }
 
   Future<void> _openCamera() async {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => ScanCameraPage(
         title: '${widget.countNo} · ${roundLabel(widget.round)}',
-        onCode: (c, qty) async {
-          final r = await _handle(c, qty);
+        onCode: (ctx, c) async {
+          final r = await _handle(ctx, c);
           _say(r.message, r.ok);
           return r;
         },
@@ -126,31 +207,13 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     ));
   }
 
+  /// Tap an item to count it by hand.
   Future<void> _countItem(Map<String, dynamic> t) async {
-    final ctl = TextEditingController();
-    final pid = '${t['product_id']}';
     final q = ref.read(scanQueueProvider);
-    final qty = await showDialog<int>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('${t['name']}'),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('How many did you count?${widget.round == 1 ? ' Add to what you already scanned.' : ''}', style: const TextStyle(color: Colors.black54)),
-          const SizedBox(height: 10),
-          TextField(
-            controller: ctl, autofocus: true, keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Quantity'),
-            onSubmitted: (v) => Navigator.pop(c, int.tryParse(v)),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, int.tryParse(ctl.text)), child: const Text('Add')),
-        ],
-      ),
-    );
-    if (qty == null || qty < 1) return;
+    if (_submitted(q)) return;
+    final pid = '${t['product_id']}';
+    final qty = await _askQty(context, '${t['name']}', already: q.pendingQty(widget.countId, widget.round, pid));
+    if (qty == null) return;
     await q.add(QueuedScan(
       uuid: newScanId(), countId: widget.countId, countNo: widget.countNo, round: widget.round, kind: 'product',
       value: pid, qty: qty, at: DateTime.now(), label: '${t['name']}', productId: pid,
@@ -161,28 +224,71 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
   Future<void> _finish() async {
     final q = ref.read(scanQueueProvider);
+    final submitted = _submitted(q);
+    if (!submitted) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(widget.round == 1 ? 'Submit this count?' : 'Submit this recount?'),
+          content: const Text('After you submit, you cannot add to it or change it.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep counting')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Submit')),
+          ],
+        ),
+      );
+      if (go != true) return;
+    }
     setState(() => _finishing = true);
     try {
       await q.flush();
       if (q.pendingFor(widget.countId, widget.round).isNotEmpty) {
-        _say('Your counts are still on this phone. Finish once they have uploaded (connect to the internet).', false);
+        _say('Your counts are still on this phone. Submit once they have uploaded (connect to the internet).', false);
         return;
+      }
+      if (!submitted) {
+        if (widget.round == 1) {
+          try {
+            await CountApi.closeCounting(widget.countId).timeout(const Duration(seconds: 30));
+          } catch (e) {
+            final msg = e.toString();
+            if (msg.contains('not counted yet')) {
+              if (!mounted) return;
+              final leave = await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: const Text('Some items are not counted'),
+                  content: const Text('Leave the uncounted items out of this count and submit?'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep counting')),
+                    FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Leave them out')),
+                  ],
+                ),
+              );
+              if (leave != true) return;
+              await CountApi.closeCounting(widget.countId, dropUncounted: true).timeout(const Duration(seconds: 30));
+            } else if (!msg.contains('already closed')) {
+              rethrow;
+            }
+          }
+        }
+        await CountApi.submitRound(widget.countId, widget.round).timeout(const Duration(seconds: 30));
+        await q.markSubmitted(widget.countId, widget.round);
       }
       if (widget.round > 1) {
         final r = await CountApi.submitRecount(widget.countId, widget.round).timeout(const Duration(seconds: 30));
         final sup = (r['to_supervisor'] as num?)?.toInt() ?? 0;
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Recount sent.${sup > 0 ? ' $sup items go to a supervisor.' : ''}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Recount sent.${sup > 0 ? ' $sup items go to a supervisor.' : ''}')));
       } else {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Counts uploaded.')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Count submitted. Differences will be recounted by someone else.')));
       }
       final org = _org;
       if (org != null) await q.refreshTasks(org);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      _say(e is Exception || e is Error ? _clean(e) : 'Could not finish. Try again.', false);
+      _say(_clean(e), false);
     } finally {
       if (mounted) setState(() => _finishing = false);
     }
@@ -194,12 +300,11 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     return m != null ? m.group(1)! : 'Could not finish. Check your connection and try again.';
   }
 
-  static String _n(num v) => v % 1 == 0 ? v.toInt().toString() : v.toString();
-
   @override
   Widget build(BuildContext context) {
     final q = ref.watch(scanQueueProvider);
     final items = _items(q);
+    final submitted = _submitted(q);
     final pend = q.pendingFor(widget.countId, widget.round);
     final f = _search.text.trim().toLowerCase();
     final shown = f.isEmpty
@@ -222,31 +327,34 @@ class _CountScreenState extends ConsumerState<CountScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
           child: Column(children: [
-            Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _code,
-                  focusNode: _codeFocus,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'Scan or type a barcode / carton label', prefixIcon: Icon(Icons.qr_code_2)),
-                  onSubmitted: (_) => _submitTyped(),
+            if (submitted)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(10)),
+                child: Row(children: const [
+                  Icon(Icons.lock_outline, color: Color(0xFF166534)),
+                  SizedBox(width: 10),
+                  Expanded(child: Text('You submitted this. It cannot be changed. Ask an admin to reopen it if something is wrong.', style: TextStyle(color: Color(0xFF166534), fontWeight: FontWeight.w600))),
+                ]),
+              )
+            else ...[
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _code,
+                    focusNode: _codeFocus,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'Scan or type a barcode / carton label', prefixIcon: Icon(Icons.qr_code_2)),
+                    onSubmitted: (_) => _submitTyped(),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
+                const SizedBox(width: 8),
+                OutlinedButton(onPressed: _checking ? null : _submitTyped, style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18)), child: const Text('Check')),
+              ]),
+              const SizedBox(height: 8),
               SizedBox(
-                width: 64,
-                child: TextField(
-                  controller: _qty,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  textAlign: TextAlign.center,
-                  decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'Qty'),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 8),
-            Row(children: [
-              Expanded(
+                width: double.infinity,
                 child: FilledButton.icon(
                   onPressed: _openCamera,
                   icon: const Icon(Icons.photo_camera_outlined),
@@ -254,10 +362,8 @@ class _CountScreenState extends ConsumerState<CountScreen> {
                   style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
                 ),
               ),
-              const SizedBox(width: 8),
-              OutlinedButton(onPressed: _submitTyped, style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18)), child: const Text('Add')),
-            ]),
-            if (_msg.isNotEmpty)
+            ],
+            if (_msg.isNotEmpty && !submitted)
               Container(
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 8),
@@ -275,10 +381,9 @@ class _CountScreenState extends ConsumerState<CountScreen> {
         ),
         Expanded(
           child: ListView(padding: const EdgeInsets.only(bottom: 12), children: [
-            if (shown.isEmpty)
-              const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('No items', style: TextStyle(color: Colors.black54)))),
-            for (final t in shown) _itemTile(q, t),
-            if (pend.isNotEmpty) ...[
+            if (shown.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('No items', style: TextStyle(color: Colors.black54)))),
+            for (final t in shown) _itemTile(q, t, submitted),
+            if (pend.isNotEmpty && !submitted) ...[
               const Padding(padding: EdgeInsets.fromLTRB(16, 14, 16, 4), child: Text('Waiting to upload', style: TextStyle(fontWeight: FontWeight.w700))),
               for (final s in pend.reversed.take(12))
                 ListTile(
@@ -291,27 +396,28 @@ class _CountScreenState extends ConsumerState<CountScreen> {
             ],
           ]),
         ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _finishing ? null : _finish,
-                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                child: _finishing
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : Text(widget.round == 1 ? 'Done counting' : 'Send recount'),
+        if (!submitted || widget.round > 1)
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _finishing ? null : _finish,
+                  style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                  child: _finishing
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Text(widget.round == 1 ? 'Submit count' : (submitted ? 'Send recount again' : 'Submit recount')),
+                ),
               ),
             ),
           ),
-        ),
       ]),
     );
   }
 
-  Widget _itemTile(ScanQueue q, Map<String, dynamic> t) {
+  Widget _itemTile(ScanQueue q, Map<String, dynamic> t, bool submitted) {
     final pid = '${t['product_id']}';
     final waiting = q.pendingQty(widget.countId, widget.round, pid);
     final counted = t['counted'] == true;
@@ -327,7 +433,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
       title: Text('${t['name']}', maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text([if ((t['barcode'] ?? '') != '') '${t['barcode']}', if ((t['zone'] ?? '') != '') 'Zone ${t['zone']}'].join('  ·  ')),
       trailing: chip,
-      onTap: () => _countItem(t),
+      onTap: submitted ? null : () => _countItem(t),
     );
   }
 
