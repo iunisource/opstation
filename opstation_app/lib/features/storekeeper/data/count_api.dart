@@ -12,6 +12,12 @@ class CountApi {
     return Map<String, dynamic>.from(r as Map);
   }
 
+  /// {enabled, score (0-100 or null), counts, items, exact, close, off}: this person's accuracy over their last reviewed counts.
+  static Future<Map<String, dynamic>> myAccuracy(String org) async {
+    final r = await _db.rpc('count_accuracy', params: {'p_org': org});
+    return Map<String, dynamic>.from(r as Map);
+  }
+
   /// One row per item still to count: count_id, count_no, kind, status, round, product_id, name, barcode, zone, counted.
   static Future<List<Map<String, dynamic>>> myTasks(String org) async {
     final r = await _db.rpc('my_count_tasks', params: {'p_org': org});

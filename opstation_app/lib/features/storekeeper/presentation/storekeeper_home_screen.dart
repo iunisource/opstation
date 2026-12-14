@@ -15,6 +15,7 @@ class StorekeeperHomeScreen extends ConsumerStatefulWidget {
 
 class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> with WidgetsBindingObserver {
   Map<String, dynamic>? _role;
+  Map<String, dynamic>? _acc; // accuracy score; null until loaded (or on an older database)
   bool _loading = true;
 
   String? get _org => ref.read(authControllerProvider).valueOrNull?.organizationId;
@@ -49,6 +50,10 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
       final r = await CountApi.myRole(org).timeout(const Duration(seconds: 15));
       if (mounted) setState(() => _role = r);
     } catch (_) {}
+    try {
+      final a = await CountApi.myAccuracy(org).timeout(const Duration(seconds: 10));
+      if (mounted) setState(() => _acc = a);
+    } catch (_) {} // offline or older database: keep what is shown, or nothing
     await q.refreshTasks(org);
     if (mounted) setState(() => _loading = false);
   }
@@ -89,7 +94,7 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
           if (notKeeper)
             _Banner(Icons.lock_outline, 'This login is not set up as a Storekeeper.', const Color(0xFFFEF2F2), const Color(0xFFB91C1C)),
           if (q.problems.isNotEmpty) _ProblemsCard(q: q),
-          const SizedBox(height: 6),
+          if (_acc != null && _acc!['enabled'] == true && !notKeeper) _ScoreCard(acc: _acc!),
           const SizedBox(height: 14),
           Text('To count', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           if (q.tasksFromCache && q.tasksAt != null)
@@ -268,6 +273,70 @@ class _ProblemsCard extends StatelessWidget {
             child: Text('${p.countNo.isEmpty ? '' : '${p.countNo}: '}${p.label.isEmpty ? '' : '${p.label}. '}${p.message}', style: const TextStyle(fontSize: 13)),
           ),
         if (q.problems.length > 6) Text('and ${q.problems.length - 6} more', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+      ]),
+    );
+  }
+}
+
+
+/// Counting accuracy: one ring, one word, one line. No history on purpose.
+class _ScoreCard extends StatelessWidget {
+  final Map<String, dynamic> acc;
+  const _ScoreCard({required this.acc});
+
+  @override
+  Widget build(BuildContext context) {
+    final score = (acc['score'] as num?)?.toDouble();
+    final counts = (acc['counts'] as num?)?.toInt() ?? 0;
+    final String word;
+    final Color ring;
+    if (score == null) {
+      word = 'Not scored yet'; ring = const Color(0xFF6D7BC2);
+    } else if (score >= 95) {
+      word = 'Excellent'; ring = const Color(0xFF4ADE80);
+    } else if (score >= 85) {
+      word = 'Good'; ring = const Color(0xFF86EFAC);
+    } else if (score >= 70) {
+      word = 'Getting there'; ring = const Color(0xFFFCD34D);
+    } else {
+      word = 'Needs care'; ring = const Color(0xFFFCA5A5);
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: const Color(0xFF1E2A5A), borderRadius: BorderRadius.circular(18)),
+      child: Row(children: [
+        SizedBox(
+          width: 92, height: 92,
+          child: Stack(alignment: Alignment.center, children: [
+            SizedBox(
+              width: 92, height: 92,
+              child: CircularProgressIndicator(
+                value: score == null ? 0 : (score / 100).clamp(0.0, 1.0).toDouble(),
+                strokeWidth: 10,
+                strokeCap: StrokeCap.round,
+                backgroundColor: const Color(0xFF3B4A85),
+                valueColor: AlwaysStoppedAnimation(ring),
+              ),
+            ),
+            Text(score == null ? '--' : '${score.round()}%', style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
+          ]),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Your counting accuracy', style: TextStyle(color: Color(0xFFC7D2FE), fontWeight: FontWeight.w600, fontSize: 13)),
+            const SizedBox(height: 4),
+            Text(word, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              score == null
+                  ? 'Your score appears after a count you did is reviewed.'
+                  : 'From your last $counts reviewed count${counts == 1 ? '' : 's'}.',
+              style: const TextStyle(color: Color(0xFFC7D2FE), fontSize: 12),
+            ),
+          ]),
+        ),
       ]),
     );
   }
