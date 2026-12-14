@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../core/layout/main_layout.dart' show selectedBranchProvider;
+import '../../../core/layout/main_layout.dart' show selectedBranchProvider, stockCountPendingProvider;
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../../auth/auth_controller.dart';
@@ -416,6 +416,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
         acc = (ar as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       } catch (_) {} // older database: no score card
       if (!mounted) return;
+      ref.invalidate(stockCountPendingProvider); // the menu badge follows what this list shows
       setState(() {
         _acc = acc;
         _people = ppl;
