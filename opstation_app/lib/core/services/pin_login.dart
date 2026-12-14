@@ -25,9 +25,16 @@ class PinLogin {
   /// Checks the PIN and opens a Supabase session. Returns the account's email; throws with a message to show.
   static Future<String> exchange(String pin) async {
     final d = await DeviceGuard.id();
-    final res = await Supabase.instance.client.functions
-        .invoke('pin-login', body: {'device': d, 'pin': pin})
-        .timeout(const Duration(seconds: 25));
+    final FunctionResponse res;
+    try {
+      res = await Supabase.instance.client.functions
+          .invoke('pin-login', body: {'device': d, 'pin': pin})
+          .timeout(const Duration(seconds: 25));
+    } on FunctionException catch (e) {
+      throw Exception(e.status == 404
+          ? 'PIN sign-in is not switched on yet. Use email and password.'
+          : 'Could not check the PIN. Try again, or use email and password.');
+    }
     final data = res.data;
     if (data is! Map || data['ok'] != true) {
       throw Exception(data is Map ? '${data['message'] ?? 'Wrong PIN.'}' : 'Could not sign in. Try again.');

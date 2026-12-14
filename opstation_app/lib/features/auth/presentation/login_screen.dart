@@ -75,7 +75,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _submitPin() async {
     final pin = _pinCtrl.text.trim();
-    if (!RegExp(r'^\d{6}$').hasMatch(pin)) return;
+    if (!RegExp(r'^\d{4}$').hasMatch(pin)) return;
     await ref.read(authControllerProvider.notifier).signInWithPin(pin);
     if (mounted) _pinCtrl.clear();
   }
@@ -162,12 +162,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         autofocus: true,
                         obscureText: true,
                         keyboardType: TextInputType.number,
-                        maxLength: 6,
+                        maxLength: 4,
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w700),
                         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                         decoration: const InputDecoration(hintText: 'PIN', counterText: ''),
-                        onChanged: (v) { if (v.length == 6 && !loading) _submitPin(); },
+                        onChanged: (v) { if (v.length == 4 && !loading) _submitPin(); },
                         onSubmitted: (_) => _submitPin(),
                       ),
                       const SizedBox(height: 16),
