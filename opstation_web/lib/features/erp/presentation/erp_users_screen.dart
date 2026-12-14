@@ -7,6 +7,7 @@ import '../../../core/permissions/permission_registry.dart';
 import '../../auth/auth_controller.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/users/user_status.dart';
+import '../widgets/user_pin_dialog.dart';
 
 class ErpUsersScreen extends ConsumerStatefulWidget {
   const ErpUsersScreen({super.key, this.editUserId});
@@ -944,6 +945,12 @@ class _ErpUsersScreenState extends ConsumerState<ErpUsersScreen> {
         IconButton(icon: const Icon(Icons.insights_outlined, size: 18, color: AppTheme.primary),
             tooltip: 'How they use the app', onPressed: () => _showActivity(u)),
         IconButton(icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _showDialog(context, u)),
+        if (!kNoPinRoles.contains('${u['role']}'))
+          IconButton(
+            icon: const Icon(Icons.pin_outlined, size: 18),
+            tooltip: 'App PIN',
+            onPressed: () => showUserPinDialog(context, userId: '${u['id']}', userName: '${u['name'] ?? ''}', orgId: '${u['org_id']}'),
+          ),
         IconButton(
           icon: Icon(isActive ? Icons.block : Icons.check_circle_outline, size: 18,
               color: isActive ? AppTheme.danger : AppTheme.success),

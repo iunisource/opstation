@@ -10,6 +10,7 @@ import 'driver_history_screen.dart';
 import 'team_member_360_screen.dart';
 import '../../../core/widgets/responsive.dart';
 import 'package:opstation_web/core/users/user_status.dart';
+import '../../erp/widgets/user_pin_dialog.dart';
 
 class TeamScreen extends ConsumerStatefulWidget {
   /// Opens this member's route history once the list loads (push-notification
@@ -390,6 +391,12 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                                   IconButton(icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _showEditUser(context, u, viewerRole), tooltip: 'Edit'),
                                 if (canEdit)
                                   IconButton(icon: const Icon(Icons.lock_reset, size: 18), onPressed: () => _resetPassword(u), tooltip: 'Reset password'),
+                                if (canEdit && !kNoPinRoles.contains(role))
+                                  IconButton(
+                                    icon: const Icon(Icons.pin_outlined, size: 18),
+                                    tooltip: 'App PIN',
+                                    onPressed: () => showUserPinDialog(context, userId: '${u['id']}', userName: '${u['name'] ?? ''}', orgId: '${u['org_id']}'),
+                                  ),
                                 if (role == 'salesperson') ...[
                                   IconButton(
                                     icon: const Icon(Icons.history, size: 18, color: AppTheme.success),
