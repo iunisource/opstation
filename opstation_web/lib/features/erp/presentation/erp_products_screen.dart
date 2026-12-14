@@ -1076,6 +1076,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     String? subGroup = product?['product_sub_group'] as String?;
     String? productClass = product?['product_class'] as String?;
     String? movementCategory = product?['product_movement_category'] as String?;
+    bool movementLocked = product?['movement_category_locked'] == true;
     bool isConsignment = product?['is_consignment'] == true;
     bool isService = product?['is_service'] == true;
     bool freeText = product?['is_free_text'] == true;
@@ -1359,6 +1360,15 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                   const SizedBox(width: 12),
                   Expanded(child: _taxonomyDropdown('movement_category', 'Movement Category', movementCategory, (v) => setS(() => movementCategory = v))),
                 ]),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: movementLocked,
+                  onChanged: (v) => setS(() => movementLocked = v == true),
+                  title: const Text('Keep movement category manual'),
+                  subtitle: const Text('The nightly auto-update will not change this product.'),
+                ),
                 ], subtitle: 'Optional — used for grouping and reports.'),
                 sectionCard(Icons.payments_outlined, 'Pricing', [
                 Row(children: [
@@ -1574,6 +1584,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                   'product_sub_group': subGroup,
                   'product_class': productClass,
                   'product_movement_category': movementCategory,
+                  'movement_category_locked': movementLocked,
                   'selling_price': double.tryParse(sellPriceCtrl.text.trim()) ?? 0,
                   'cost_price': isConsignment ? 0 : (double.tryParse(costPriceCtrl.text.trim()) ?? 0),
                   'low_stock_limit': double.tryParse(lowStockCtrl.text.trim()) ?? 0,
