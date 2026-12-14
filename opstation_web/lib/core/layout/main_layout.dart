@@ -892,7 +892,8 @@ final claimSupervisePendingProvider = FutureProvider<int>((ref) async {
   } catch (_) { return 0; }
 });
 
-// Stock counts needing the viewer: counts waiting for the approver's decision, or (Storekeeper) counts to do.
+// Stock counts needing the viewer: for approvers/admins every submitted count not posted yet (recount, supervisor or final decision);
+// for a Storekeeper the lists they can count now.
 final stockCountPendingProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
@@ -900,7 +901,7 @@ final stockCountPendingProvider = FutureProvider<int>((ref) async {
   try {
     final r = await Supabase.instance.client.rpc('count_home_summary', params: {'p_org': user.orgId});
     if (r is! Map) return 0;
-    return ((r['reviewer'] == true ? r['to_decide'] : r['open']) as num?)?.toInt() ?? 0;
+    return ((r['reviewer'] == true ? (r['pending'] ?? r['to_decide']) : r['open']) as num?)?.toInt() ?? 0;
   } catch (_) { return 0; }
 });
 
