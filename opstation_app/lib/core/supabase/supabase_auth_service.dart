@@ -7,7 +7,15 @@ class SupabaseAuthService {
   bool get hasSession => _client.auth.currentSession != null;
   String? get currentUserId => _client.auth.currentUser?.id;
 
+  /// Set by the PIN sign-in just before it calls the normal sign-in flow: the Supabase session for this email
+  /// already exists (made from the PIN), so the password step is skipped once.
+  static String? preAuthEmail;
+
   Future<void> signIn({required String email, required String password}) async {
+    if (preAuthEmail != null && preAuthEmail == email.trim().toLowerCase() && _client.auth.currentSession != null) {
+      preAuthEmail = null;
+      return;
+    }
     try {
       final res = await _client.auth.signInWithPassword(
         email: email,

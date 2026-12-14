@@ -11,6 +11,7 @@ import '../../../core/supabase/supabase_pull_service.dart';
 import '../../../core/sync/sync_controller.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/device_guard.dart';
+import '../../../core/services/pin_login.dart';
 import '../../../core/services/device_gps_service.dart';
 import '../data/mock_auth_repository.dart' hide AuthException;
 import '../../admin_settings/providers/org_settings_controller.dart';
@@ -86,6 +87,25 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
     } catch (_) {
       await prefs.remove(_kSessionKey);
       return null;
+    }
+  }
+
+  /// PIN sign-in: the server checks the PIN and gives a Supabase session; the normal sign-in flow then
+  /// loads the person's data, skipping only the password step.
+  Future<void> signInWithPin(String pin) async {
+    state = const AsyncLoading();
+    String email;
+    try {
+      email = await PinLogin.exchange(pin);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      return;
+    }
+    SupabaseAuthService.preAuthEmail = email.trim().toLowerCase();
+    try {
+      await signIn(email: email, password: '');
+    } finally {
+      SupabaseAuthService.preAuthEmail = null;
     }
   }
 

@@ -1,11 +1,13 @@
 import '../../../shared/widgets/app_version_label.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/database/app_database_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/services/pin_login.dart';
 import '../../retailer/presentation/role_picker_screen.dart' show setLastLoginRole;
 import '../models/user_role.dart';
 import '../providers/auth_controller.dart';
@@ -24,6 +26,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   bool _obscure = true;
   bool _rememberMe = true;
+  bool _pinMode = false, _pinReady = false;
+  final _pinCtrl = TextEditingController();
 
   static const _kRememberKey = 'opstation_remember_me';
 
@@ -31,6 +35,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     _loadRemember();
+    PinLogin.ready().then((v) { if (mounted) setState(() { _pinReady = v; _pinMode = v; }); });
   }
 
   Future<void> _loadRemember() async {
@@ -49,6 +54,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void dispose() {
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
+    _pinCtrl.dispose();
     super.dispose();
   }
 
@@ -61,6 +67,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
     // Errors surface via the ref.listen in build(); no need to read here, and
     // reading after the await was unreliable (the screen could be unmounted).
+    // A good password sign-in lets this phone use the PIN next time (if the person has one).
+    try {
+      if (ref.read(authControllerProvider).valueOrNull != null) PinLogin.registerThisPhone();
+    } catch (_) {}
+  }
+
+  Future<void> _submitPin() async {
+    final pin = _pinCtrl.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) return;
+    await ref.read(authControllerProvider.notifier).signInWithPin(pin);
+    if (mounted) _pinCtrl.clear();
   }
 
   void _showForgotPassword() {
@@ -139,6 +156,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                     ),
                     const SizedBox(height: 32),
+                    if (_pinMode) ...[
+                      TextField(
+                        controller: _pinCtrl,
+                        autofocus: true,
+                        obscureText: true,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w700),
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        decoration: const InputDecoration(hintText: 'PIN', counterText: ''),
+                        onChanged: (v) { if (v.length == 6 && !loading) _submitPin(); },
+                        onSubmitted: (_) => _submitPin(),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: loading ? null : _submitPin,
+                        child: loading
+                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Text('Sign in with PIN'),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(onPressed: loading ? null : () => setState(() => _pinMode = false), child: const Text('Use email and password')),
+                    ] else ...[
                     TextFormField(
                       controller: _emailCtrl,
                       keyboardType: TextInputType.emailAddress,
@@ -214,6 +255,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             )
                           : const Text('Sign in'),
                     ),
+                    if (_pinReady) ...[
+                      const SizedBox(height: 4),
+                      TextButton(onPressed: loading ? null : () => setState(() => _pinMode = true), child: const Text('Sign in with PIN')),
+                    ],
+                    ],
                     const SizedBox(height: 28),
                     const AppVersionLabel(align: TextAlign.center),
                   ],
