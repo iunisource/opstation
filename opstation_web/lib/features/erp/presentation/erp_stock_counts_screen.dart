@@ -208,9 +208,11 @@ class _KeeperViewState extends ConsumerState<_KeeperView> {
           if (leave != true) return;
           await _c.rpc('close_counting', params: {'p_count': countId, 'p_drop_uncounted': true});
         }
+        try { await _c.rpc('submit_count_round', params: {'p_count': countId, 'p_round': 1}); } catch (_) {}
         _snack('Counting finished. Differences will be recounted by someone else.');
       } else {
         await _c.rpc('submit_recount', params: {'p_count': countId, 'p_round': round});
+        try { await _c.rpc('submit_count_round', params: {'p_count': countId, 'p_round': round}); } catch (_) {}
         _snack('Recount sent.');
       }
       await _load();
@@ -368,6 +370,8 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
   Map<String, Map<int, Map<String, dynamic>>> _byProduct = {};
   Map<String, Map<String, dynamic>> _products = {};
   Map<String, String> _userNames = {};
+  // count id -> round -> names of the people who counted it (needs SQL 513)
+  Map<String, Map<int, List<String>>> _people = {};
 
   @override
   void initState() {
@@ -385,8 +389,19 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
     try {
       final rows = await _c.from('stock_counts').select().eq('org_id', widget.orgId).order('created_at', ascending: false).limit(200);
       final br = await _c.from('branches').select('id, name').eq('org_id', widget.orgId);
+      final ppl = <String, Map<int, List<String>>>{};
+      try {
+        final pr = await _c.rpc('count_people', params: {'p_org': widget.orgId});
+        for (final r in pr as List) {
+          final n = '${r['user_name'] ?? ''}'.trim();
+          if (n.isEmpty) continue;
+          final list = ppl.putIfAbsent('${r['count_id']}', () => {}).putIfAbsent((r['round'] as num).toInt(), () => []);
+          if (!list.contains(n)) list.add(n);
+        }
+      } catch (_) {} // older database: the names simply do not show
       if (!mounted) return;
       setState(() {
+        _people = ppl;
         _counts = (rows as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
         _branchNames = {for (final b in br as List) '${b['id']}': '${b['name']}'};
         _loading = false;
@@ -657,6 +672,20 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
   }
 
   static const _kind = {'quick': 'Quick', 'full': 'Full', 'spot': 'Spot'};
+  /// "Count: Ali  ·  Recount: Bilal  ·  Supervisor: Sana" for one count.
+  String _whoLine(String countId) {
+    final m = _people[countId];
+    if (m == null || m.isEmpty) return '';
+    const names = {1: 'Count', 2: 'Recount', 3: 'Supervisor'};
+    return [for (final r in [1, 2, 3]) if (m[r] != null && m[r]!.isNotEmpty) '${names[r]}: ${m[r]!.join(', ')}'].join('  ·  ');
+  }
+
+  Widget _onceTag() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(12)),
+        child: const Text('Counted once', style: TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w700, fontSize: 12)),
+      );
+
   static const _statusLabel = {
     'counting': 'Counting', 'recount': 'Recounting', 'review': 'To approve', 'posted': 'Posted', 'voided': 'Voided',
   };
@@ -705,12 +734,19 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
                     return ListTile(
                       onTap: () => _openCount(c),
                       title: Text('${c['is_practice'] == true ? 'PRACTICE  ·  ' : ''}${c['count_no']}  ·  ${_kind['${c['kind']}'] ?? ''}  ·  ${_branchNames['${c['branch_id']}'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text(at == null ? '' : DateFormat('d MMM yyyy, h:mm a').format(at)),
-                      trailing: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(color: _statusColor(st).withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
-                        child: Text(_statusLabel[st] ?? st, style: TextStyle(color: _statusColor(st), fontWeight: FontWeight.w700, fontSize: 12)),
-                      ),
+                      subtitle: Text([
+                        if (at != null) DateFormat('d MMM yyyy, h:mm a').format(at),
+                        if (_whoLine('${c['id']}').isNotEmpty) _whoLine('${c['id']}'),
+                      ].join('\n')),
+                      isThreeLine: _whoLine('${c['id']}').isNotEmpty,
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (st == 'recount') ...[_onceTag(), const SizedBox(width: 6)],
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: _statusColor(st).withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+                          child: Text(_statusLabel[st] ?? st, style: TextStyle(color: _statusColor(st), fontWeight: FontWeight.w700, fontSize: 12)),
+                        ),
+                      ]),
                     );
                   },
                 ),
@@ -741,6 +777,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
           IconButton(onPressed: () { setState(() => _open = null); _loadCounts(); }, icon: const Icon(Icons.arrow_back)),
           Expanded(child: Text('${c['count_no']}  ·  ${_kind['${c['kind']}'] ?? ''}  ·  ${_branchNames['${c['branch_id']}'] ?? ''}',
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+          if (status == 'recount') ...[_onceTag(), const SizedBox(width: 8)],
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: _statusColor(status).withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
@@ -755,6 +792,8 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
           if (status == 'posted' && widget.isAdmin) OutlinedButton.icon(
             onPressed: _busy ? null : _void, icon: const Icon(Icons.undo, size: 16), label: const Text('Void')),
         ]),
+        if (_whoLine('${c['id']}').isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text('Counted by  ${_whoLine('${c['id']}')}', style: const TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w600))),
         if (status == 'counting') const Padding(padding: EdgeInsets.only(top: 6), child: Text('Storekeepers are still counting. Differences appear after they finish.', style: TextStyle(color: AppTheme.textSecondary))),
         const SizedBox(height: 10),
         Expanded(
@@ -791,8 +830,10 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
     final diff = (lat['diff_qty'] as num?)?.toDouble();
     final val = (lat['diff_value'] as num?)?.toDouble();
     final who = [
-      for (final n in [1, 2, 3]) if (r[n]?['counted_by'] != null) '${_userNames['${r[n]!['counted_by']}'] ?? ''}',
-    ].where((e) => e.isNotEmpty).join(', ');
+      for (final n in [1, 2, 3])
+        if (r[n]?['counted_by'] != null && '${_userNames['${r[n]!['counted_by']}'] ?? ''}'.isNotEmpty)
+          '${const {1: 'Count', 2: 'Recount', 3: 'Supervisor'}[n]}: ${_userNames['${r[n]!['counted_by']}']}',
+    ].join('  ·  ');
     Widget statusCell;
     switch (s) {
       case 'ok':
@@ -805,10 +846,10 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
         statusCell = const Text('Rejected', style: TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w600));
         break;
       case 'wait2':
-        statusCell = const Text('Waiting for recount', style: TextStyle(color: Color(0xFFB45309)));
+        statusCell = const Text('Counted once, waiting for recount', style: TextStyle(color: Color(0xFFB45309)));
         break;
       case 'wait3':
-        statusCell = const Text('Waiting for supervisor', style: TextStyle(color: Color(0xFFB45309)));
+        statusCell = const Text('Counted twice, waiting for supervisor', style: TextStyle(color: Color(0xFFB45309)));
         break;
       default:
         statusCell = countStatus == 'review'
