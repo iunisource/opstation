@@ -97,9 +97,10 @@ class _ErpProductClassificationsScreenState
     final isMov = taxonomyType == 'movement_category';
     final minCtrl = TextEditingController(text: item?['auto_min_days']?.toString() ?? '');
     final winCtrl = TextEditingController(text: item?['auto_window_days']?.toString() ?? '');
+    var auto = item?['auto_min_days'] != null;
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => StatefulBuilder(builder: (dctx, setD) => AlertDialog(
         title: Text(item == null ? 'Add $label' : 'Edit $label'),
         content: SizedBox(
           width: 380,
@@ -110,21 +111,33 @@ class _ErpProductClassificationsScreenState
               autofocus: true,
             ),
             if (isMov) ...[
-              const SizedBox(height: 16),
-              const Text('Automatic rule (optional)', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              const Text('A product gets the category with the highest "at least" it meets. Leave blank to keep this category manual. Use 0 for the lowest (e.g. Non-moving).',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: TextField(
-                  controller: minCtrl, keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Sold on at least (days)', isDense: true))),
-                const SizedBox(width: 10),
-                Expanded(child: TextField(
-                  controller: winCtrl, keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'within last (days)', isDense: true))),
-              ]),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: auto,
+                onChanged: (v) => setD(() => auto = v),
+                title: const Text('Assign automatically from sales', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(auto ? 'The system sets this category on products based on how often they sell.' : 'Manual: you pick this category on each product yourself.',
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              if (auto) ...[
+                const SizedBox(height: 6),
+                Row(children: [
+                  Expanded(child: TextField(
+                    controller: minCtrl, keyboardType: TextInputType.number, onChanged: (_) => setD(() {}),
+                    decoration: const InputDecoration(labelText: 'Selling days needed', helperText: 'Different days with a sale', isDense: true))),
+                  const SizedBox(width: 10),
+                  Expanded(child: TextField(
+                    controller: winCtrl, keyboardType: TextInputType.number, onChanged: (_) => setD(() {}),
+                    decoration: const InputDecoration(labelText: 'Out of the last (days)', helperText: 'Period to look at', isDense: true))),
+                ]),
+                const SizedBox(height: 10),
+                Text(
+                  (int.tryParse(minCtrl.text.trim()) != null && int.tryParse(winCtrl.text.trim()) != null)
+                      ? 'Products with sales on at least ${minCtrl.text.trim()} different days in the last ${winCtrl.text.trim()} days get this category. If a product fits several categories, the one with the most selling days wins. Use 0 for a catch-all such as Non-moving.'
+                      : 'Example: 8 selling days out of the last 30 days. If a product fits several categories, the one with the most selling days wins. Use 0 for a catch-all such as Non-moving.',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              ],
             ],
           ]),
         ),
@@ -143,15 +156,20 @@ class _ErpProductClassificationsScreenState
               try {
                 final rule = <String, dynamic>{};
                 if (isMov) {
-                  final mn = int.tryParse(minCtrl.text.trim());
-                  final wn = int.tryParse(winCtrl.text.trim());
-                  if ((mn == null) != (wn == null) || (wn != null && wn <= 0)) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Fill both rule boxes (window above 0), or leave both blank.')));
-                    return;
+                  if (auto) {
+                    final mn = int.tryParse(minCtrl.text.trim());
+                    final wn = int.tryParse(winCtrl.text.trim());
+                    if (mn == null || wn == null || wn <= 0 || mn < 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Fill both boxes: selling days needed (0 or more) and the period (above 0).')));
+                      return;
+                    }
+                    rule['auto_min_days'] = mn;
+                    rule['auto_window_days'] = wn;
+                  } else {
+                    rule['auto_min_days'] = null;
+                    rule['auto_window_days'] = null;
                   }
-                  rule['auto_min_days'] = mn;
-                  rule['auto_window_days'] = wn;
                 }
                 if (item == null) {
                   await Supabase.instance.client.from('product_taxonomies').insert({
@@ -180,7 +198,7 @@ class _ErpProductClassificationsScreenState
             child: Text(item == null ? 'Add' : 'Save'),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -458,7 +476,7 @@ class _ErpProductClassificationsScreenState
                               Text(
                                   item['auto_min_days'] == null
                                       ? 'Manual'
-                                      : 'Auto: sold on ${item['auto_min_days']}+ days in the last ${item['auto_window_days']} days',
+                                      : 'Automatic: ${item['auto_min_days']}+ selling days in the last ${item['auto_window_days']} days',
                                   style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                           ])),
                           if (isBrand) ...[
