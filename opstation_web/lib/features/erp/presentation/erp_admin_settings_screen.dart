@@ -900,6 +900,29 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.count_score_on',
+    'Stock counts: accuracy score',
+    'Shows each counter a score on the Storekeeper app, and approvers a score per counter. Each item they counted first is '
+        'compared with the final figure (the recount, or the book when nothing was recounted): same number = exact, within '
+        'the limits below = close, anything else = off. Score = (exact + close x credit) / items counted, over the last few '
+        'posted counts. Also editable from the gear on Stock > Stock counts.',
+    number: _NumberField('org.count_score_close_qty', 'Close if off by up to', 2, suffix: 'pieces'),
+    choice: _ChoiceField('org.count_score_close_pct', '...or up to this share of the item', [
+      ('0', '0%'), ('1', '1%'), ('2', '2%'), ('5', '5%'), ('10', '10%'),
+    ], '2'),
+    moreChoices: [
+      _ChoiceField('org.count_score_close_credit', 'Credit for a close item', [
+        ('0', '0%'), ('25', '25%'), ('50', '50%'), ('75', '75%'), ('100', '100%'),
+      ], '50'),
+      _ChoiceField('org.count_score_last', 'Average of the last', [
+        ('5', '5 counts'), ('10', '10 counts'), ('20', '20 counts'), ('50', '50 counts'),
+      ], '10'),
+    ],
+    defaultOn: true,
+    companionWhenOff: true,
+  ),
+
+  _AdminToggle(
     'org.count_schedule_on',
     'Stock counts: daily quick count',
     'Items per branch in the daily quick count, how many random extras it adds, and how often each class is counted. '
