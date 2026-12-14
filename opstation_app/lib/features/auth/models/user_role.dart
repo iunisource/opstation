@@ -13,6 +13,8 @@ enum UserRole {
   dispatchManager,
   driver,
   accountant,
+  /// Counts stock only, through the count functions. No other data on the phone.
+  storekeeper,
 }
 
 extension UserRoleX on UserRole {
@@ -36,6 +38,8 @@ extension UserRoleX on UserRole {
         return 'Driver';
       case UserRole.accountant:
         return 'Accountant';
+      case UserRole.storekeeper:
+        return 'Storekeeper';
     }
   }
 
@@ -60,6 +64,8 @@ extension UserRoleX on UserRole {
         return '/driver';
       case UserRole.accountant:
         return '/accountant';
+      case UserRole.storekeeper:
+        return '/storekeeper';
     }
   }
 

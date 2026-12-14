@@ -33,6 +33,7 @@ import '../../features/monitoring/presentation/monitoring_screen.dart';
 import '../../features/monitoring/presentation/salesperson_monitoring_screen.dart';
 import '../../features/audit/presentation/audit_log_screen.dart';
 import '../../features/accountant/presentation/accountant_home_screen.dart';
+import '../../features/storekeeper/presentation/storekeeper_home_screen.dart';
 import '../../features/compliance/presentation/compliance_screen.dart';
 import '../../features/reports/presentation/coverage_report_screen.dart';
 import '../../features/reports/presentation/combined_trip_summary_screen.dart';
@@ -109,6 +110,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       if (staff != null) {
         if (atSplash || atPicker || atStaffLogin || atRetailerLogin) {
+          return staff.role.homeRoute;
+        }
+        // A Storekeeper only ever sees the counting screens.
+        if (staff.role == UserRole.storekeeper && !loc.startsWith('/storekeeper')) {
           return staff.role.homeRoute;
         }
         // Auditors check surveys; they don't record them.
@@ -191,6 +196,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/dispatch',
         builder: (_, __) => const DispatchHomeScreen(),
+      ),
+      GoRoute(
+        path: '/storekeeper',
+        builder: (_, __) => const StorekeeperHomeScreen(),
       ),
       GoRoute(
         path: '/accountant',

@@ -1,0 +1,284 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../auth/providers/auth_controller.dart';
+import '../data/count_api.dart';
+import '../data/scan_queue.dart';
+import 'count_screen.dart';
+import 'label_check_screen.dart';
+
+/// The Storekeeper's whole app: what to count, a recount queue, a label check, and what is waiting to upload.
+class StorekeeperHomeScreen extends ConsumerStatefulWidget {
+  const StorekeeperHomeScreen({super.key});
+  @override
+  ConsumerState<StorekeeperHomeScreen> createState() => _StorekeeperHomeScreenState();
+}
+
+class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> with WidgetsBindingObserver {
+  Map<String, dynamic>? _role;
+  bool _loading = true;
+
+  String? get _org => ref.read(authControllerProvider).valueOrNull?.organizationId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) {
+      ref.read(scanQueueProvider).flush();
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final org = _org;
+    if (org == null) return;
+    final q = ref.read(scanQueueProvider);
+    await q.flush(); // anything waiting goes first, so the list below is up to date
+    try {
+      final r = await CountApi.myRole(org).timeout(const Duration(seconds: 15));
+      if (mounted) setState(() => _role = r);
+    } catch (_) {}
+    await q.refreshTasks(org);
+    if (mounted) setState(() => _loading = false);
+  }
+
+  /// Group the item rows into one card per count + round.
+  List<_Group> _groups(List<Map<String, dynamic>> tasks) {
+    final m = <String, _Group>{};
+    for (final t in tasks) {
+      final key = '${t['count_id']}|${t['round']}';
+      final g = m.putIfAbsent(key, () => _Group('${t['count_id']}', '${t['count_no']}', '${t['kind']}', (t['round'] as num).toInt()));
+      g.items.add(t);
+    }
+    return m.values.toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = ref.watch(authControllerProvider).valueOrNull;
+    final q = ref.watch(scanQueueProvider);
+    final groups = _groups(q.tasks);
+    final practice = _role != null && _role!['live'] == false;
+    final notKeeper = _role != null && _role!['storekeeper'] != true;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Stock counting', style: TextStyle(fontWeight: FontWeight.w700)),
+        actions: [
+          IconButton(icon: const Icon(Icons.logout, size: 20), tooltip: 'Sign out', onPressed: () => _signOut(q)),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(padding: const EdgeInsets.all(14), children: [
+          Text('Hi ${user?.name.split(' ').first ?? ''}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          _UploadChip(q: q),
+          if (practice)
+            _Banner(Icons.school_outlined, 'Practice mode. Counts made now are for practice and do not change stock.', const Color(0xFFEFF6FF), const Color(0xFF1D4ED8)),
+          if (notKeeper)
+            _Banner(Icons.lock_outline, 'This login is not set up as a Storekeeper.', const Color(0xFFFEF2F2), const Color(0xFFB91C1C)),
+          if (q.problems.isNotEmpty) _ProblemsCard(q: q),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LabelCheckScreen())),
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Label check'),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          Text('To count', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          if (q.tasksFromCache && q.tasksAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text('Saved list from ${_ago(q.tasksAt!)}. Pull down to refresh when you have a connection.',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54)),
+            ),
+          const SizedBox(height: 8),
+          if (_loading && groups.isEmpty)
+            const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator()))
+          else if (groups.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 30),
+              child: Center(child: Text('Nothing to count right now.', style: TextStyle(color: Colors.black54))),
+            )
+          else
+            for (final g in groups) _GroupCard(g: g, q: q, onOpen: () => _open(g)),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _open(_Group g) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => CountScreen(countId: g.countId, countNo: g.countNo, round: g.round, kind: g.kind)));
+    if (mounted) _load();
+  }
+
+  Future<void> _signOut(ScanQueue q) async {
+    if (q.pending > 0) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Counts not uploaded'),
+          content: Text('${q.pending} counts are still on this phone. If you sign out they stay here and go up when this login signs in again.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Stay')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sign out')),
+          ],
+        ),
+      );
+      if (go != true) return;
+    }
+    await ref.read(authControllerProvider.notifier).signOut();
+  }
+
+  static String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inHours < 1) return '${d.inMinutes} min ago';
+    if (d.inDays < 1) return '${d.inHours} h ago';
+    return '${d.inDays} d ago';
+  }
+}
+
+class _Group {
+  final String countId, countNo, kind;
+  final int round;
+  final List<Map<String, dynamic>> items = [];
+  _Group(this.countId, this.countNo, this.kind, this.round);
+}
+
+String roundLabel(int r) => r == 1 ? 'Count' : (r == 2 ? 'Recount' : 'Supervisor count');
+
+class _GroupCard extends StatelessWidget {
+  final _Group g;
+  final ScanQueue q;
+  final VoidCallback onOpen;
+  const _GroupCard({required this.g, required this.q, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final done = g.items.where((t) => t['counted'] == true).length;
+    final waiting = q.pendingFor(g.countId, g.round).length;
+    final recount = g.round > 1;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            CircleAvatar(
+              backgroundColor: recount ? const Color(0xFFFEF3C7) : const Color(0xFFDCFCE7),
+              child: Icon(recount ? Icons.replay : Icons.inventory_2_outlined, color: recount ? const Color(0xFF92400E) : const Color(0xFF166534)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${g.countNo}  ·  ${roundLabel(g.round)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text('${g.items.length} items · $done counted${waiting > 0 ? ' · $waiting waiting to upload' : ''}',
+                    style: const TextStyle(color: Colors.black54)),
+              ]),
+            ),
+            const Icon(Icons.chevron_right),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _UploadChip extends StatelessWidget {
+  final ScanQueue q;
+  const _UploadChip({required this.q});
+  @override
+  Widget build(BuildContext context) {
+    final waiting = q.pending;
+    final Color bg;
+    final String text;
+    final IconData icon;
+    if (waiting == 0) {
+      bg = const Color(0xFFDCFCE7); text = q.online ? 'Everything is uploaded' : 'Offline. Nothing waiting'; icon = Icons.cloud_done_outlined;
+    } else if (!q.online) {
+      bg = const Color(0xFFFEF3C7); text = '$waiting counts saved on this phone. They go up when you are back online.'; icon = Icons.cloud_off_outlined;
+    } else {
+      bg = const Color(0xFFFEF3C7); text = q.flushing ? 'Uploading $waiting counts...' : '$waiting counts waiting to upload'; icon = Icons.cloud_upload_outlined;
+    }
+    return InkWell(
+      onTap: waiting > 0 ? q.flush : null,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+        child: Row(children: [
+          Icon(icon, size: 20),
+          const SizedBox(width: 10),
+          Expanded(child: Text(q.lastError != null && waiting > 0 ? q.lastError! : text, style: const TextStyle(fontWeight: FontWeight.w600))),
+          if (waiting > 0 && !q.flushing) const Text('Try now', style: TextStyle(fontWeight: FontWeight.w700)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _Banner extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color bg, fg;
+  const _Banner(this.icon, this.text, this.bg, this.fg);
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+        child: Row(children: [
+          Icon(icon, color: fg, size: 20),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
+        ]),
+      );
+}
+
+class _ProblemsCard extends StatelessWidget {
+  final ScanQueue q;
+  const _ProblemsCard({required this.q});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFCA5A5))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.error_outline, color: Color(0xFFB91C1C), size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text('${q.problems.length} counts were not accepted', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFB91C1C)))),
+          TextButton(onPressed: q.dismissProblems, child: const Text('Clear')),
+        ]),
+        for (final p in q.problems.take(6))
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('${p.countNo.isEmpty ? '' : '${p.countNo}: '}${p.label.isEmpty ? '' : '${p.label}. '}${p.message}', style: const TextStyle(fontSize: 13)),
+          ),
+        if (q.problems.length > 6) Text('and ${q.problems.length - 6} more', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+      ]),
+    );
+  }
+}

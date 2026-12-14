@@ -16,6 +16,7 @@ import '../data/mock_auth_repository.dart' hide AuthException;
 import '../../admin_settings/providers/org_settings_controller.dart';
 import '../models/auth_user.dart' as app;
 import '../models/user_role.dart';
+import '../../storekeeper/storekeeper_guard.dart';
 import '../../../core/constants/auth_constants.dart';
 
 const _kSessionKey = 'opstation_session';
@@ -72,6 +73,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
         organizationId: map['organizationId'] as String?,
         organizationName: map['organizationName'] as String?,
       );
+      StorekeeperGuard.active = restored.role == UserRole.storekeeper;
       // Re-arm push on every warm start, not just on explicit login: this
       // registers the foreground FCM listener and re-saves the token. Without
       // it a remembered session never heard a foreground push at all.
@@ -142,6 +144,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
           }
 
           final orgId = remoteUser['org_id'] as String?;
+          final isStorekeeper = remoteUser['role'] == 'storekeeper';
 
           user = app.AuthUser(
             id: remoteUser['id'] as String,
@@ -159,7 +162,9 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
           // deliveries/intelligence) in the background. Previously login
           // blocked on the entire history, which made first login very slow on
           // large orgs.
-          if (orgId != null) {
+          if (isStorekeeper) {
+            // A Storekeeper phone holds no org data: no pull. Counting goes through the count functions only.
+          } else if (orgId != null) {
             print('AUTH PULL: essentials for orgId=$orgId');
             try {
               await pullService.pullEssentials(orgId)
@@ -352,6 +357,8 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
         }
       }
 
+      StorekeeperGuard.active = user?.role == UserRole.storekeeper;
+
       // Persist session (skipped if "Remember me" off)
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('opstation_remember_me', rememberMe);
@@ -371,6 +378,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
       // This phone now runs this login's routes (any other phone is told).
       // Runs in the background so login doesn't wait for GPS + a server call.
       final claimTask = () async {
+        if (StorekeeperGuard.active) return;
         try {
           // Where the sign-in happened (best effort, a few seconds at most).
           double? lat, lng;
@@ -390,6 +398,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
       }));
 
       Future.microtask(() async {
+        if (StorekeeperGuard.active) return;
         try {
           ref.read(syncControllerProvider.notifier).pushAll(user!.organizationId);
         } catch (_) {}
@@ -423,6 +432,7 @@ class AuthController extends AsyncNotifier<app.AuthUser?> {
     await localRepo.signOut();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kSessionKey);
+    StorekeeperGuard.active = false;
     state = const AsyncData(null);
   }
 }

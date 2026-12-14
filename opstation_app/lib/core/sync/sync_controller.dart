@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../features/storekeeper/storekeeper_guard.dart';
 import 'dart:async';
 
 import 'package:drift/drift.dart';
@@ -94,6 +95,7 @@ class SyncController extends Notifier<SyncStatus> {
   /// reps' trips too, and nudging an admin about someone else's route would
   /// be noise.
   Future<void> _checkIdleRoute() async {
+    if (StorekeeperGuard.active) return;
     try {
       final userId = ref.read(authControllerProvider).valueOrNull?.id;
       if (userId == null || userId.isEmpty) {
@@ -378,6 +380,7 @@ class SyncController extends Notifier<SyncStatus> {
   }
 
   Future<void> pushAll(String? orgId) async {
+    if (StorekeeperGuard.active) return;
     if (!_currentlyOnline) return;
     if (_flushing) return;
     _flushing = true;
@@ -562,6 +565,7 @@ class SyncController extends Notifier<SyncStatus> {
   }
 
   Future<void> flushPending() async {
+    if (StorekeeperGuard.active) return;
     print('FLUSH: entry online=$_currentlyOnline flushing=$_flushing');
     if (!_currentlyOnline) {
       print('FLUSH: BAIL — offline');
@@ -912,6 +916,7 @@ class SyncController extends Notifier<SyncStatus> {
   /// for the current user. Wired to the "Retry now" button on the sync
   /// status chip. Targeted pull avoids dragging down all trips/visits.
   Future<void> refreshNow({String? orgId, String? userId}) async {
+    if (StorekeeperGuard.active) return;
     state = state.copyWith(state: SyncState.syncing);
     try {
       if (orgId != null) {

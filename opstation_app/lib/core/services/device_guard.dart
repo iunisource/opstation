@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import '../../features/storekeeper/storekeeper_guard.dart';
 import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
@@ -88,6 +89,7 @@ class DeviceGuard {
   /// Also records the sign-in (time, phone model, and [lat]/[lng] if known)
   /// in the person's phone history.
   static Future<void> claim({double? lat, double? lng}) async {
+    if (StorekeeperGuard.active) return;
     final d = await id();
     final about = await _about();
     try {
@@ -129,6 +131,7 @@ class DeviceGuard {
 
   /// May this phone run routes now? Updates [blocked], [message] and the banner.
   static Future<void> check(Ref ref) async {
+    if (StorekeeperGuard.active) return;
     final pending = claiming;
     if (pending != null) {
       try {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../features/storekeeper/storekeeper_guard.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -54,6 +55,7 @@ class OrgConfigSync with WidgetsBindingObserver {
 
   /// Pull the org's settings now. Safe to call any time; never throws.
   Future<void> sync() async {
+    if (StorekeeperGuard.active) return;
     if (_running) return;
     final orgId = _ref.read(orgIdProvider);
     if (orgId == null) return;
