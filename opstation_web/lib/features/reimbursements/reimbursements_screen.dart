@@ -710,7 +710,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
               _box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Wrap(spacing: 10, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   Text('Days (${_dayCount(lines)})', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const Text('Check any day: Visit report · Time in Market', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                  const Text('Check any day: Trip summary · Visit report · Time in Market', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
                 ]),
                 const SizedBox(height: 6),
                 for (final day in {for (final l in lines) '${l['day']}'.substring(0, 10)})
@@ -827,6 +827,20 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
               action(Icons.description_outlined, 'Visit report${ls.length > 1 ? ' ${i + 1}' : ''}',
                   () => openVisitReportForTrip(context, '${ls[i]['trip_id']}',
                       orgName: ref.read(currentUserProvider)?.orgName ?? 'Opstation')),
+              // The day's Trip Summary as it stands on this claim: adjustment, allowance, approval shown.
+              action(Icons.route_outlined, 'Trip summary${ls.length > 1 ? ' ${i + 1}' : ''}',
+                  () => printClaimTripSummary(
+                        context,
+                        tripId: '${ls[i]['trip_id']}',
+                        lineKm: (ls[i]['km'] as num?)?.toDouble() ?? 0,
+                        existing: _adj[c['id']]?['${ls[i]['trip_id']}'],
+                        rate: (c['rate'] as num?)?.toDouble() ?? _rate,
+                        allowanceDefault: _allowDefault,
+                        orgName: ref.read(currentUserProvider)?.orgName ?? 'Opstation',
+                        approvedBy: c['status'] == 'approved' || c['status'] == 'paid' ? '${c['decided_by_name'] ?? ''}' : null,
+                        approvedAt: DateTime.tryParse('${c['decided_at'] ?? ''}'),
+                        verifyUrl: _verifyUrl(c),
+                      )),
             ],
           if (date != null) action(Icons.schedule, 'Time in Market', () => tim(date, date)),
         ]),
