@@ -15,6 +15,7 @@ import '../reports/visit_report_open.dart';
 import '../reports/pdf/report_pdf_builder.dart' show ReportPdfBuilder, CombinedSummaryRow, ReimbInfo;
 import '../../core/pdf/pdf_output.dart';
 import 'adjust_trip_dialog.dart';
+import 'check_distances_dialog.dart';
 import 'reimb_tools.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:opstation_web/core/widgets/generating_overlay.dart';
@@ -586,6 +587,31 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
                     label: Text(_canApprove && (c['status'] == 'pending' || c['status'] == 'rejected')
                         ? (_adj[c['id']] != null ? 'Adjusted trip · change' : 'Adjust trip')
                         : 'Trip adjustment')),
+                if (lines.any((l) => (l['trip_id'] ?? '') != ''))
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final changed = await showCheckDistances(
+                        context,
+                        claim: c,
+                        lines: lines,
+                        skipTrips: {
+                          for (final l in lines)
+                            if (_coveredBy(c, l['trip_id'] as String?) != null || _adj[c['id']]?['${l['trip_id']}'] != null) '${l['trip_id']}',
+                        },
+                        canFix: _canApprove && (c['status'] == 'pending' || c['status'] == 'rejected'),
+                        rate: (c['rate'] as num?)?.toDouble() ?? _rate,
+                      );
+                      if (!changed || !mounted) return;
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      await _load();
+                      if (!mounted) return;
+                      final fresh = _claims.where((x) => x['id'] == c['id']).firstOrNull;
+                      _snack('Distances updated — the claim now uses the Trip Summary distance');
+                      if (fresh != null) _open(fresh);
+                    },
+                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF1E3A8A)),
+                    icon: const Icon(Icons.fact_check_outlined, size: 16),
+                    label: const Text('Check distances')),
                 if (lines.isNotEmpty)
                   OutlinedButton.icon(
                     onPressed: () => lines.length > 1 || c['doc_type'] == 'combined_summary'
