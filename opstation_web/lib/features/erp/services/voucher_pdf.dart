@@ -202,6 +202,14 @@ class VoucherPdf {
     }
   }
 
+  /// Bulk print: an empty document to append many vouchers to (generateBytes(into: doc)).
+  static pw.Document newBatchDoc(String title) =>
+      pw.Document(title: title, creator: 'Opstation ERP');
+
+  /// Bulk print: show the combined document in the print preview.
+  static Future<void> showBatch(pw.Document doc, String fileBase) async =>
+      _output(await doc.save(), fileBase);
+
   static Future<void> printVoucher({
     bool share = false, // true = Share button: share sheet / save instead of print preview
     required String voucherNumber,
@@ -450,6 +458,7 @@ class VoucherPdf {
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
     // Delivery Order, flow ON: every driver attempt (see DoDelivery.pdfAttempts).
     List<Map<String, dynamic>>? deliveryAttempts,
+    pw.Document? into, // bulk print: append to this document; the returned bytes are then empty
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
     final isQuotation = voucherTypeLabel.toLowerCase().contains('quotation');
@@ -473,8 +482,9 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
-      deliveryAttempts: deliveryAttempts,
+      deliveryAttempts: deliveryAttempts, into: into,
     );
+    if (into != null) return Uint8List(0);
     return doc.save();
   }
 
@@ -517,6 +527,7 @@ class VoucherPdf {
     List<Map<String, dynamic>>? deliveryAttempts,
     String? docTitle,
     pw.ImageProvider? logoImage, // optional company logo in the header band
+    pw.Document? into, // append the pages to this document instead of starting a new one (bulk print)
   }) async {
     // Proof photos per attempt (capped so a long history stays printable).
     final attemptImgs = <List<pw.ImageProvider>>[];
@@ -529,7 +540,7 @@ class VoucherPdf {
       }
       attemptImgs.add(imgs);
     }
-    final doc = pw.Document(
+    final doc = into ?? pw.Document(
       title: docTitle,
       author: preparedBy,
       creator: 'Opstation ERP',

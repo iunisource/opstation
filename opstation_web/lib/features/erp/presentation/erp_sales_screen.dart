@@ -10,6 +10,7 @@ import '../../../core/format/money.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/audit_label.dart';
 import '../widgets/schemes_banner.dart';
+import '../widgets/bulk_print_invoices.dart';
 import '../widgets/erp_look.dart';
 import '../../../core/permissions/access_control.dart';
 import '../../../core/widgets/pulse_attention.dart';
@@ -4858,10 +4859,24 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
             Padding(
               padding: const EdgeInsets.all(16),
               child: Column(children: [
-                const Row(children: [
-                  Text('Sales Invoices', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                  Spacer(),
-                  ErpLookGear(),
+                Row(children: [
+                  const Text('Sales Invoices', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.print_outlined, size: 20, color: AppTheme.textSecondary),
+                    tooltip: 'Bulk print invoices',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      final nums = _invoices.map((e) => (e['voucher_number'] ?? '').toString()).where((e) => e.isNotEmpty).toList()..sort();
+                      // start from the open invoice (else the newest): the range is then typed in
+                      final seed = (_detail['voucher_number'] as String?) ?? (nums.isEmpty ? null : nums.last);
+                      showBulkPrintInvoices(context,
+                        orgId: _orgId ?? '', orgName: ref.read(currentUserProvider)?.orgName ?? 'Opstation',
+                        branchId: _branchId,
+                        defaultFrom: seed, defaultTo: seed);
+                    },
+                  ),
+                  const ErpLookGear(),
                 ]),
                 const SizedBox(height: 8),
                 TextField(
