@@ -514,7 +514,30 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
   }
 
   // ── claim page ────────────────────────────────────────────────────────────
+  final Set<String> _autoChecked = {}; // claims already auto-checked this session
+
   Future<void> _open(Map<String, dynamic> c) async {
+    // A pending claim is checked once when an approver opens it: cut-off trips whose drive back was left out are
+    // corrected automatically (logged); "Check distances" stays as the manual fall back for anything else.
+    if (_canApprove && c['status'] == 'pending' && _autoChecked.add('${c['id']}')) {
+      final ls = _lines[c['id']] ?? const <Map<String, dynamic>>[];
+      final res = await withGenerating(context, () => autoCorrectCutoffReturn(
+            claim: c,
+            lines: ls,
+            skipTrips: {
+              for (final l in ls)
+                if (_coveredBy(c, l['trip_id'] as String?) != null || _adj[c['id']]?['${l['trip_id']}'] != null) '${l['trip_id']}',
+            },
+          ), message: 'Checking distances...');
+      if (!mounted) return;
+      if (res.days > 0) {
+        await _load();
+        if (!mounted) return;
+        final fresh = _claims.where((x) => x['id'] == c['id']).firstOrNull;
+        _snack('Distances corrected automatically: ${res.days} day${res.days == 1 ? '' : 's'}, +${res.km.toStringAsFixed(1)} km (drive back added)');
+        if (fresh != null) c = fresh;
+      }
+    }
     final lines = _lines[c['id']] ?? const <Map<String, dynamic>>[];
     final pe = _paidElsewhere(c);
     final peDays = {for (final l in pe) _fd(l['day'], 'd MMM')};

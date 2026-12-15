@@ -164,3 +164,60 @@ class _CheckDialogState extends State<_CheckDialog> {
     );
   }
 }
+
+/// Automatic correction used when an approver opens a PENDING claim: trips closed by the cut-off get their end
+/// location after the phone may already have sent the claim, which left the drive back out. For those trips only,
+/// a distance that is more than 0.5 km SHORT of the Trip Summary figure is raised to it (never lowered), and logged.
+/// Everything else is left for "Check distances". Returns the number of days corrected and the km added.
+Future<({int days, double km})> autoCorrectCutoffReturn({
+  required Map<String, dynamic> claim,
+  required List<Map<String, dynamic>> lines,
+  required Set<String> skipTrips,
+}) async {
+  final db = Supabase.instance.client;
+  var days = 0;
+  var added = 0.0;
+  try {
+    final ids = [for (final l in lines) if ((l['trip_id'] ?? '') != '' && !skipTrips.contains('${l['trip_id']}')) '${l['trip_id']}'];
+    if (ids.isEmpty) return (days: 0, km: 0.0);
+    final cut = <String>{};
+    for (var i = 0; i < ids.length; i += 40) {
+      final chunk = ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
+      for (final t in await db.from('trips').select('id, close_reason, end_lat').inFilter('id', chunk)) {
+        if (t['close_reason'] == 'cutoff' && t['end_lat'] != null) cut.add('${t['id']}');
+      }
+    }
+    final todo = [for (final l in lines) if (cut.contains('${l['trip_id']}')) l];
+    for (var i = 0; i < todo.length; i += 3) {
+      await Future.wait(todo.sublist(i, i + 3 > todo.length ? todo.length : i + 3).map((l) async {
+        try {
+          final id = '${l['trip_id']}';
+          final t = await db.from('trips').select().eq('id', id).maybeSingle();
+          if (t == null) return;
+          final visits = List<Map<String, dynamic>>.from(
+              await db.from('visits').select().eq('trip_id', id).order('timestamp', ascending: true));
+          final cids = {for (final v in visits) if (v['customer_id'] != null) v['customer_id'] as String}.toList();
+          final custs = <String, Map<String, dynamic>>{};
+          for (var j = 0; j < cids.length; j += 400) {
+            final chunk = cids.sublist(j, j + 400 > cids.length ? cids.length : j + 400);
+            for (final c in await db.from('customers').select('id, shop_name, code').inFilter('id', chunk)) {
+              custs[c['id'] as String] = Map<String, dynamic>.from(c);
+            }
+          }
+          final ctx = await TripReportContext.buildRoad(trip: Map<String, dynamic>.from(t), visits: visits, customersById: custs);
+          final server = double.parse(ctx.totalDistanceKm.toStringAsFixed(2));
+          final claimed = ((l['km'] as num?) ?? 0).toDouble();
+          if (server - claimed > 0.5) {
+            await db.rpc('reimb_fix_line_km', params: {
+              'p_claim': claim['id'], 'p_trip': id, 'p_km': server,
+              'p_note': 'Automatic: drive back added (trip closed by the cut-off)',
+            });
+            days++;
+            added += server - claimed;
+          }
+        } catch (_) {/* leave it for Check distances */}
+      }));
+    }
+  } catch (_) {}
+  return (days: days, km: added);
+}
