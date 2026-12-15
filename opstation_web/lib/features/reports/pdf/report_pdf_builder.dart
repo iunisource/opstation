@@ -551,9 +551,11 @@ class ReimbInfo {
   final int? unpaidDays;
   /// Allowance total set by the approver (days can differ); overrides per-day × days.
   final double? allowanceTotal;
+  /// Amount the approver set (differs from distance x rate + allowance): printed as the Total Amount.
+  final double? approvedAmount;
   const ReimbInfo({this.rate, this.stamp, this.fullyPaid = false, this.approvedBy, this.approvedAt, this.verifyUrl, this.paidKm = 0,
       this.excludedDays = const <String>{}, this.generatedDays = const <String>{}, this.generatedNote, this.allowancePerDay, this.unpaidDays,
-      this.allowanceTotal});
+      this.allowanceTotal, this.approvedAmount});
 }
 
 class ReportPdfBuilder {
@@ -1611,7 +1613,10 @@ class ReportPdfBuilder {
         : r?.allowanceTotal != null
             ? r!.allowanceTotal!.round()
             : perDay == null ? null : (allowDays * perDay).round();
-    final total = amt == null || allow == null ? null : amt + allow;
+    final worked = amt == null || allow == null ? null : amt + allow;
+    final setAmt = r?.approvedAmount?.round();
+    final adjustedTotal = !nothing && setAmt != null && setAmt != worked;
+    final total = adjustedTotal ? setAmt : worked;
     final rows = <pw.Widget>[
       _reimbRow('Total Distance', '${km.toStringAsFixed(2)} km'),
       if (locked > 0) ...[
@@ -1629,6 +1634,8 @@ class ReportPdfBuilder {
                   ? 'Rs ${f.format(allow)}'
                   : 'Rs ${f.format(allow)}  ($allowDays day${allowDays == 1 ? '' : 's'} × Rs ${f2.format(perDay)})'),
       _reimbRow('Total Amount', nothing ? 'Nothing to claim' : total == null ? '' : 'Rs ${f.format(total)}'),
+      if (adjustedTotal)
+        _reimbRow('Amount Adjusted', worked == null ? 'Set by approver' : 'Set by approver (calculated Rs ${f.format(worked)})'),
       _reimbRow('Approved By', r?.approvedBy ?? ''),
     ];
     return [for (var i = 0; i < rows.length; i++) ...[if (i > 0) pw.SizedBox(height: 6), rows[i]]];

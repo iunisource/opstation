@@ -216,6 +216,13 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
     return (_unpaidKm(c) * (_rate ?? 0)).round() + allow.round();
   }
 
+  /// The amount the approver set, once it differs from what the sheet works out (printed on the PDF).
+  double? _setAmount(Map c) {
+    if (c['status'] != 'approved' && c['status'] != 'paid') return null;
+    final a = (c['status'] == 'paid' ? (c['paid_amount'] ?? c['amount']) : c['amount']) as num?;
+    return a?.toDouble();
+  }
+
   num? _amount(Map c) {
     if (c['status'] == 'paid') return c['paid_amount'] as num?;
     if (c['status'] != 'pending' && c['amount'] != null) return c['amount'] as num;
@@ -650,6 +657,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
                             approvedBy: c['status'] == 'approved' || c['status'] == 'paid' ? '${c['decided_by_name'] ?? ''}' : null,
                             approvedAt: DateTime.tryParse('${c['decided_at'] ?? ''}'),
                             verifyUrl: _verifyUrl(c),
+                            approvedAmount: _setAmount(c),
                           ),
                     icon: const Icon(Icons.print_outlined, size: 16),
                     label: Text((_adj[c['id']]?.isNotEmpty ?? false) ? 'Print / PDF (adjusted)' : 'Print / PDF')),
@@ -996,6 +1004,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
             approvedBy: c['status'] == 'approved' || c['status'] == 'paid' ? '${c['decided_by_name'] ?? ''}' : null,
             approvedAt: DateTime.tryParse('${c['decided_at'] ?? ''}'),
             verifyUrl: _verifyUrl(c),
+            approvedAmount: _setAmount(c),
           );
         }(),
         adjustNote: notes.isEmpty ? null : notes.join('\n'),
