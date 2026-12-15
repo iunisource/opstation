@@ -658,6 +658,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
                             approvedAt: DateTime.tryParse('${c['decided_at'] ?? ''}'),
                             verifyUrl: _verifyUrl(c),
                             approvedAmount: _setAmount(c),
+            approvedNote: '${c['adjust_note'] ?? ''}',
                           ),
                     icon: const Icon(Icons.print_outlined, size: 16),
                     label: Text((_adj[c['id']]?.isNotEmpty ?? false) ? 'Print / PDF (adjusted)' : 'Print / PDF')),
@@ -1005,6 +1006,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
             approvedAt: DateTime.tryParse('${c['decided_at'] ?? ''}'),
             verifyUrl: _verifyUrl(c),
             approvedAmount: _setAmount(c),
+            approvedNote: '${c['adjust_note'] ?? ''}',
           );
         }(),
         adjustNote: notes.isEmpty ? null : notes.join('\n'),

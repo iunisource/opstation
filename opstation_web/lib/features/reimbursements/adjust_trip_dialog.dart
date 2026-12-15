@@ -479,6 +479,7 @@ Future<void> printClaimTripSummary(
   DateTime? approvedAt,
   String? verifyUrl,
   double? approvedAmount,
+  String? approvedNote,
 }) =>
     withGenerating(
       context,
@@ -492,7 +493,8 @@ Future<void> printClaimTripSummary(
           approvedBy: approvedBy,
           approvedAt: approvedAt,
           verifyUrl: verifyUrl,
-          approvedAmount: approvedAmount),
+          approvedAmount: approvedAmount,
+          approvedNote: approvedNote),
     );
 
 Future<void> _printClaimTripSummaryRun(
@@ -507,6 +509,7 @@ Future<void> _printClaimTripSummaryRun(
   DateTime? approvedAt,
   String? verifyUrl,
   double? approvedAmount,
+  String? approvedNote,
 }) async {
   final db = Supabase.instance.client;
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -562,6 +565,7 @@ Future<void> _printClaimTripSummaryRun(
         approvedAt: approvedAt,
         verifyUrl: verifyUrl,
         approvedAmount: approvedAmount,
+        approvedNote: approvedNote,
       ),
       adjustNote: adjusted ? reimbAdjustNote(existing, reasons: false, defaultAllowance: allowanceDefault) : null,
     );

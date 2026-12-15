@@ -553,9 +553,11 @@ class ReimbInfo {
   final double? allowanceTotal;
   /// Amount the approver set (differs from distance x rate + allowance): printed as the Total Amount.
   final double? approvedAmount;
+  /// Reason the approver gave for changing the amount.
+  final String? approvedNote;
   const ReimbInfo({this.rate, this.stamp, this.fullyPaid = false, this.approvedBy, this.approvedAt, this.verifyUrl, this.paidKm = 0,
       this.excludedDays = const <String>{}, this.generatedDays = const <String>{}, this.generatedNote, this.allowancePerDay, this.unpaidDays,
-      this.allowanceTotal, this.approvedAmount});
+      this.allowanceTotal, this.approvedAmount, this.approvedNote});
 }
 
 class ReportPdfBuilder {
@@ -1636,6 +1638,7 @@ class ReportPdfBuilder {
       _reimbRow('Total Amount', nothing ? 'Nothing to claim' : total == null ? '' : 'Rs ${f.format(total)}'),
       if (adjustedTotal)
         _reimbRow('Amount Adjusted', worked == null ? 'Set by approver' : 'Set by approver (calculated Rs ${f.format(worked)})'),
+      if (adjustedTotal && (r?.approvedNote ?? '').trim().isNotEmpty) _reimbRow('Reason', _pdfSafe(r!.approvedNote!.trim())),
       _reimbRow('Approved By', r?.approvedBy ?? ''),
     ];
     return [for (var i = 0; i < rows.length; i++) ...[if (i > 0) pw.SizedBox(height: 6), rows[i]]];
