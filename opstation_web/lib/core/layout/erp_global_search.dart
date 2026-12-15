@@ -24,7 +24,8 @@ class _Hit {
   final String? subtitle;
   final String route; // where tapping navigates
   final IconData icon;
-  const _Hit(this.title, this.subtitle, this.route, this.icon);
+  final String? why; // what matched inside the document (a line, a note, a name…)
+  const _Hit(this.title, this.subtitle, this.route, this.icon, [this.why]);
 }
 
 class _Cat {
@@ -33,6 +34,14 @@ class _Cat {
   final List<String> permRoutes; // visible if ANY is permitted
   final Future<List<_Hit>> Function(String q, String nav) run;
   const _Cat(this.label, this.icon, this.permRoutes, this.run);
+}
+
+class _Doc {
+  final String key, label;
+  final IconData icon;
+  final List<String> perm;
+  final bool focus;
+  const _Doc(this.key, this.label, this.icon, this.perm, this.focus);
 }
 
 class _GlobalSearchDialog extends StatefulWidget {
@@ -79,6 +88,10 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
           .ilike('name', '%$q%').limit(6);
       return (r as List).map((e) => _Hit((e['name'] ?? '').toString(), null, '$nav?focus=${e['id']}', Icons.local_shipping_outlined)).toList();
     }),
+  ];
+
+  /// Old voucher-number-only search. Used only if the new server search is not installed yet.
+  late final List<_Cat> _legacy = [
     _Cat('Sales Invoices', Icons.receipt_outlined, const ['/erp/sales-invoices'], (q, nav) async {
       final r = await _c.from('sales_invoices').select('id,voucher_number,voucher_date,grand_total')
           .eq('org_id', widget.orgId).ilike('voucher_number', '%$q%')
@@ -120,6 +133,60 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
     });
   }
 
+
+  /// Documents searched INSIDE (lines, notes, references, amounts, party names) by the server function
+  /// global_search. [focus] = the screen can open a specific record from ?focus=<id>.
+  late final List<_Doc> _docs = [
+    _Doc('sales_invoices', 'Sales Invoices', Icons.receipt_outlined, const ['/erp/sales-invoices'], true),
+    _Doc('purchase_invoices', 'Purchase Invoices', Icons.receipt_long_outlined, const ['/erp/purchase-invoices'], true),
+    _Doc('sales_orders', 'Sales Orders', Icons.request_quote_outlined, const ['/erp/sales'], true),
+    _Doc('delivery_orders', 'Delivery Orders', Icons.local_shipping_outlined, const ['/erp/delivery-orders'], true),
+    _Doc('purchase_orders', 'Purchase Orders', Icons.shopping_cart_outlined, const ['/erp/purchase'], true),
+    _Doc('purchase_grns', 'GRNs', Icons.move_to_inbox_outlined, const ['/erp/grn'], true),
+    _Doc('purchase_return_invoices', 'Purchase Returns', Icons.assignment_return_outlined, const ['/erp/purchase-return-vouchers'], true),
+    _Doc('sales_return_invoices', 'Sales Returns', Icons.assignment_return_outlined, const ['/erp/sales-return-invoices'], true),
+    _Doc('stock_transfers', 'Stock Transfers', Icons.swap_horiz_outlined, const ['/erp/stock-transfers'], true),
+    _Doc('production_vouchers', 'Production', Icons.precision_manufacturing_outlined, const ['/manufacturing/production-voucher'], true),
+    _Doc('journal_entries', 'Journal Vouchers', Icons.menu_book_outlined, const ['/financials/journal-vouchers'], true),
+    _Doc('payment_advices', 'Payment Advices', Icons.payments_outlined, const ['/financials/payment-advice'], true),
+    _Doc('cpv_vouchers', 'Payment Vouchers', Icons.north_east, const ['/erp/payment-vouchers'], false),
+    _Doc('crv_vouchers', 'Receipt Vouchers', Icons.south_west, const ['/erp/receipt-vouchers'], false),
+    _Doc('quotations', 'Quotations', Icons.description_outlined, const ['/erp/quotation'], false),
+    _Doc('field_orders', 'Field Orders', Icons.assignment_outlined, const ['/erp/field-orders'], true),
+  ];
+
+  Future<List<MapEntry<_Cat, List<_Hit>>>> _searchDocs(String q) async {
+    final act = _docs.where((d) => d.perm.any(widget.can)).toList();
+    if (act.isEmpty) return [];
+    try {
+      final rows = await _c.rpc('global_search', params: {
+        'p_org': widget.orgId, 'p_q': q, 'p_cats': act.map((d) => d.key).toList(),
+      }) as List;
+      final out = <MapEntry<_Cat, List<_Hit>>>[];
+      for (final d in act) {
+        final mine = rows.where((r) => r['cat'] == d.key).toList();
+        if (mine.isEmpty) continue;
+        final nav = d.perm.firstWhere(widget.can, orElse: () => d.perm.first);
+        out.add(MapEntry(
+          _Cat(d.label, d.icon, d.perm, (_, __) async => <_Hit>[]),
+          mine.map((r) => _Hit(
+            (r['title'] ?? '').toString(),
+            (r['subtitle'] ?? '').toString(),
+            d.focus ? '$nav?focus=${r['id']}' : nav,
+            d.icon,
+            (r['why'] ?? '').toString())).toList()));
+      }
+      return out;
+    } catch (_) {
+      // server search not installed yet: fall back to matching the voucher number only
+      final act2 = _legacy.where((c) => c.permRoutes.any(widget.can)).toList();
+      final lists = await Future.wait(act2.map((c) async {
+        try { return await c.run(q, _navFor(c)); } catch (_) { return <_Hit>[]; }
+      }));
+      return [for (var i = 0; i < act2.length; i++) if (lists[i].isNotEmpty) MapEntry(act2[i], lists[i])];
+    }
+  }
+
   String _navFor(_Cat cat) => cat.permRoutes.firstWhere(widget.can, orElse: () => cat.permRoutes.first);
 
   void _onChanged(String raw) {
@@ -134,15 +201,19 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
     setState(() => _loading = true);
 
     final active = _cats.where((c) => c.permRoutes.any(widget.can)).toList();
-    final lists = await Future.wait(active.map((c) async {
+    final quick = Future.wait(active.map((c) async {
       try { return await c.run(q, _navFor(c)); } catch (_) { return <_Hit>[]; }
     }));
+    final docs = _searchDocs(q);
+    final lists = await quick;
+    final docHits = await docs;
 
     if (!mounted || _q != q) return;
     final out = <MapEntry<_Cat, List<_Hit>>>[];
     for (var i = 0; i < active.length; i++) {
       if (lists[i].isNotEmpty) out.add(MapEntry(active[i], lists[i]));
     }
+    out.addAll(docHits);
     setState(() { _results..clear()..addAll(out); _loading = false; });
   }
 
@@ -170,7 +241,7 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                 controller: _ctrl, autofocus: true, onChanged: _onChanged,
                 decoration: const InputDecoration(
                   border: InputBorder.none, isDense: true,
-                  hintText: 'Search products, customers, suppliers, vouchers, entries…'),
+                  hintText: 'Search products, people, vouchers — numbers, items, notes, amounts…'),
                 style: const TextStyle(fontSize: 15),
               )),
               if (_loading) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -217,6 +288,8 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                   Text(h.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
                   if (h.subtitle != null && h.subtitle!.isNotEmpty)
                     Text(h.subtitle!, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary), overflow: TextOverflow.ellipsis),
+                  if (h.why != null && h.why!.isNotEmpty)
+                    Text('Matched: ${h.why}', style: const TextStyle(fontSize: 12, color: AppTheme.primary), maxLines: 1, overflow: TextOverflow.ellipsis),
                 ])),
                 const Icon(Icons.north_east, size: 14, color: AppTheme.textSecondary),
               ]),
