@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/share/share_file.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -480,6 +481,7 @@ Future<void> printClaimTripSummary(
   String? verifyUrl,
   double? approvedAmount,
   String? approvedNote,
+  String? shareAs,
 }) =>
     withGenerating(
       context,
@@ -494,7 +496,8 @@ Future<void> printClaimTripSummary(
           approvedAt: approvedAt,
           verifyUrl: verifyUrl,
           approvedAmount: approvedAmount,
-          approvedNote: approvedNote),
+          approvedNote: approvedNote,
+          shareAs: shareAs),
     );
 
 Future<void> _printClaimTripSummaryRun(
@@ -510,6 +513,7 @@ Future<void> _printClaimTripSummaryRun(
   String? verifyUrl,
   double? approvedAmount,
   String? approvedNote,
+  String? shareAs,
 }) async {
   final db = Supabase.instance.client;
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -569,6 +573,10 @@ Future<void> _printClaimTripSummaryRun(
       ),
       adjustNote: adjusted ? reimbAdjustNote(existing, reasons: false, defaultAllowance: allowanceDefault) : null,
     );
+    if (shareAs != null) {
+      await shareFileOnly(bytes, '$shareAs.pdf');
+      return;
+    }
     await outputPdf(bytes, adjusted ? 'Trip Summary (adjusted)' : 'Trip Summary',
         date: DateTime.tryParse('${t['started_at'] ?? ''}')?.toLocal());
   } catch (e) {

@@ -44,9 +44,9 @@ String reimbShareText({
 /// Opens WhatsApp (the app, or WhatsApp Web) with [text] ready to send to a contact of the person's choice.
 Uri whatsAppShareUri(String text) => Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}');
 
-enum ClaimShare { whatsApp, copyLink }
+enum ClaimShare { whatsApp, pdf, copyLink }
 
-/// The share button on an approved claim: share on WhatsApp, or copy the link.
+/// The share button on an approved claim: share on WhatsApp, share the PDF, or copy the link.
 class ClaimShareMenu extends StatelessWidget {
   const ClaimShareMenu({super.key, required this.onSelected});
 
@@ -60,6 +60,7 @@ class ClaimShareMenu extends StatelessWidget {
       onSelected: onSelected,
       itemBuilder: (_) => const [
         PopupMenuItem(value: ClaimShare.whatsApp, child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.chat_outlined, size: 20), title: Text('Share on WhatsApp'))),
+        PopupMenuItem(value: ClaimShare.pdf, child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.picture_as_pdf_outlined, size: 20), title: Text('Share PDF'))),
         PopupMenuItem(value: ClaimShare.copyLink, child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.link, size: 20), title: Text('Copy link'))),
       ],
     );

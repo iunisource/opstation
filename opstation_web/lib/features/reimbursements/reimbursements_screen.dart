@@ -14,6 +14,7 @@ import '../operations/presentation/time_in_market.dart' show showTimeInMarketDia
 import '../reports/visit_report_open.dart';
 import '../reports/pdf/report_pdf_builder.dart' show ReportPdfBuilder, CombinedSummaryRow, ReimbInfo;
 import '../../core/pdf/pdf_output.dart';
+import '../../core/share/share_file.dart';
 import 'adjust_trip_dialog.dart';
 import 'check_distances_dialog.dart';
 import 'reimb_tools.dart';
@@ -253,9 +254,42 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
     return _showNothing ? l : l.where((c) => !_nothingToClaim(c)).toList();
   }
 
+  /// Shares the claim's PDF (the same sheet as Print / PDF) as a file: on a phone the share sheet (WhatsApp etc.)
+  /// opens with only the PDF attached; on a computer it downloads with a proper name.
+  Future<void> _sharePdf(Map<String, dynamic> c) async {
+    final lines = _lines[c['id']] ?? const <Map<String, dynamic>>[];
+    if (lines.isEmpty) {
+      _snack('Open the claim once and try again.');
+      return;
+    }
+    final isCombined = lines.length > 1 || c['doc_type'] == 'combined_summary';
+    final who = '${c['claimant_name'] ?? ''}'.replaceAll(RegExp(r'[^A-Za-z0-9 ]'), '').trim();
+    final name = '${who.isEmpty ? '' : '$who '}${isCombined ? 'Combined Trip Summary' : 'Trip Summary'} ${_dates(c).replaceAll('–', '-')}';
+    if (isCombined) {
+      await withGenerating(context, () => _printAdjustedCombinedRun(c, shareAs: name));
+    } else {
+      await printClaimTripSummary(
+        context,
+        tripId: '${lines.first['trip_id']}',
+        lineKm: (lines.first['km'] as num?)?.toDouble() ?? 0,
+        existing: _adj[c['id']]?['${lines.first['trip_id']}'],
+        rate: (c['rate'] as num?)?.toDouble() ?? _rate,
+        allowanceDefault: _allowDefault,
+        orgName: ref.read(currentUserProvider)?.orgName ?? 'Opstation',
+        approvedBy: c['status'] == 'approved' || c['status'] == 'paid' ? '${c['decided_by_name'] ?? ''}' : null,
+        approvedAt: DateTime.tryParse('${c['decided_at'] ?? ''}'),
+        verifyUrl: _verifyUrl(c),
+        approvedAmount: _setAmount(c),
+        approvedNote: '${c['adjust_note'] ?? ''}',
+        shareAs: name,
+      );
+    }
+  }
+
   /// Shares an approved claim: a message with its details and the public check link, on WhatsApp, or just
   /// the link copied.
   Future<void> _share(Map<String, dynamic> c, ClaimShare how) async {
+    if (how == ClaimShare.pdf) return _sharePdf(c);
     final link = _verifyUrl(c);
     if (link == null) {
       _snack('This claim has no link yet. Open it once and try again.');
@@ -950,7 +984,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
   /// row per day (adjusted km), and what was left out on each day and why.
   Future<void> _printAdjustedCombined(Map<String, dynamic> c) => withGenerating(context, () => _printAdjustedCombinedRun(c));
 
-  Future<void> _printAdjustedCombinedRun(Map<String, dynamic> c) async {
+  Future<void> _printAdjustedCombinedRun(Map<String, dynamic> c, {String? shareAs}) async {
     try {
       final lines = _lines[c['id']] ?? const <Map<String, dynamic>>[];
       final tripIds = [for (final l in lines) if ((l['trip_id'] ?? '') != '') '${l['trip_id']}'];
@@ -1011,6 +1045,10 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
         }(),
         adjustNote: notes.isEmpty ? null : notes.join('\n'),
       );
+      if (shareAs != null) {
+        await shareFileOnly(bytes, '$shareAs.pdf');
+        return;
+      }
       await outputPdf(bytes, notes.isEmpty ? 'Combined Trip Summary' : 'Combined Trip Summary (adjusted)');
     } catch (e) {
       _snack(friendlyError('Could not print', e));
