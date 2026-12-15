@@ -201,15 +201,20 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
     for (final e in display) { td += (e['debit'] as num?)?.toDouble() ?? 0; tc += (e['credit'] as num?)?.toDouble() ?? 0; }
     final closing = _opening + td - tc;
 
+    String h(Object? v) => '$v'.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     final rows = StringBuffer();
     rows.write('<tr class="opening"><td>' + DateFormat('d MMM yy').format(_from) + '</td><td></td><td></td><td>Opening Balance</td><td></td><td class="num">-</td><td class="num">-</td><td class="num bold">' + _fmt.format(_opening) + '</td></tr>');
+    String? prevEntry;
     for (final e in display) {
       final d = DateTime.tryParse(e['entry_date'] as String? ?? '');
       final dateStr = d != null ? DateFormat('d MMM yy').format(d) : '-';
       final dr = (e['debit'] as num?)?.toDouble() ?? 0;
       final cr = (e['credit'] as num?)?.toDouble() ?? 0;
       final bal = (e['balance'] as num?)?.toDouble() ?? 0;
-      rows.write('<tr><td>' + dateStr + '</td><td>' + _vrCode(e['ref_type'] as String?) + '</td><td>' + (e['voucher_no'] as String? ?? '') + '</td><td>' + (e['particulars'] as String? ?? '') + '</td><td>' + (e['narration'] as String? ?? '') + '</td><td class="num">' + (dr > 0 ? _fmt.format(dr) : '-') + '</td><td class="num">' + (cr > 0 ? _fmt.format(cr) : '-') + '</td><td class="num bold">' + _fmt.format(bal) + '</td></tr>');
+      final entryId = '${e['entry_id']}';
+      final first = entryId != prevEntry;
+      prevEntry = entryId;
+      rows.write('<tr' + (first ? ' class="first"' : '') + '><td class="nw">' + dateStr + '</td><td>' + h(_vrCode(e['ref_type'] as String?)) + '</td><td class="nw">' + h(e['voucher_no'] ?? '') + '</td><td>' + h(e['particulars'] ?? '') + '</td><td>' + h(e['narration'] ?? '') + '</td><td class="num">' + (dr > 0 ? _fmt.format(dr) : '-') + '</td><td class="num">' + (cr > 0 ? _fmt.format(cr) : '-') + '</td><td class="num bold">' + _fmt.format(bal) + '</td></tr>');
     }
 
     final doc = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Cash Book</title><style>@page{margin:0}'
@@ -224,7 +229,8 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
       'table { width: 100%; border-collapse: collapse; } '
       'th, td { padding: 4px 6px; border-bottom: 1px solid #ddd; text-align: left; font-size: 9.5px; } '
       'th { background: #f5f5f5; font-weight: 700; border-bottom: 1.5px solid #000; } '
-      '.num { text-align: right; white-space: nowrap; } .bold { font-weight: 800; } '
+      '.num { text-align: right; white-space: nowrap; } .nw { white-space: nowrap; } .bold { font-weight: 800; } '
+      'tr { page-break-inside: avoid; } tr.first td { border-top: 1.2px solid #94a3b8; } '
       '.opening td { background: #f0f4ff; font-weight: 700; } '
       'tfoot td { font-weight: 800; background: #f5f5f5; border-top: 2px solid #000; border-bottom: none; padding: 6px; } '
       '</style></head><body>'
@@ -241,7 +247,7 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
       '</div>'
       '<table><thead><tr><th>Date</th><th>Vr.</th><th>Voucher</th><th>Particulars</th><th>Description</th><th class="num">Receipt (Dr)</th><th class="num">Payment (Cr)</th><th class="num">Balance</th></tr></thead>'
       '<tbody>' + rows.toString() + '</tbody>'
-      '<tfoot><tr><td colspan="5">' + display.length.toString() + ' entries</td><td class="num">' + _fmt.format(td) + '</td><td class="num">' + _fmt.format(tc) + '</td><td class="num">' + _fmt.format(closing) + '</td></tr></tfoot>'
+      '<tfoot><tr><td colspan="5">' + display.length.toString() + ' lines · ' + display.map((x) => '${x['entry_id']}').toSet().length.toString() + ' vouchers</td><td class="num">' + _fmt.format(td) + '</td><td class="num">' + _fmt.format(tc) + '</td><td class="num">' + _fmt.format(closing) + '</td></tr></tfoot>'
       '</table></body></html>';
 
     final blob = html.Blob([doc], 'text/html;charset=utf-8');
@@ -336,10 +342,12 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
                       itemCount: display.length + 1,
                       itemBuilder: (_, i) {
                         if (i == 0) return _openingRow();
-                        return _dataRow(display[i - 1]);
+                        final cur = display[i - 1];
+                        final first = i == 1 || '${display[i - 2]['entry_id']}' != '${cur['entry_id']}';
+                        return _dataRow(cur, first: first);
                       },
                     )),
-                _footerRow(display.length, td, tc, closing),
+                _footerRow(display.length, display.map((x) => '${x['entry_id']}').toSet().length, td, tc, closing),
               ]),
             )),
       ]),
@@ -362,7 +370,7 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
     child: Row(children: const [
       SizedBox(width: 74, child: Text('Date', style: _hStyle)),
       SizedBox(width: 40, child: Text('Vr.', style: _hStyle)),
-      SizedBox(width: 104, child: Text('Voucher', style: _hStyle)),
+      SizedBox(width: 132, child: Text('Voucher', style: _hStyle)),
       Expanded(flex: 3, child: Text('Particulars', style: _hStyle)),
       Expanded(flex: 3, child: Text('Description', style: _hStyle)),
       SizedBox(width: 104, child: Text('Receipt (Dr)', textAlign: TextAlign.right, style: _hStyle)),
@@ -377,7 +385,7 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
     child: Row(children: [
       SizedBox(width: 74, child: Text(DateFormat('d MMM yy').format(_from), style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
       const SizedBox(width: 40),
-      const SizedBox(width: 104),
+      const SizedBox(width: 132),
       const Expanded(flex: 3, child: Text('Opening Balance', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
       const Expanded(flex: 3, child: SizedBox()),
       const SizedBox(width: 104, child: Text('-', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Colors.black26))),
@@ -386,7 +394,7 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
     ]),
   );
 
-  Widget _dataRow(Map<String, dynamic> e) {
+  Widget _dataRow(Map<String, dynamic> e, {bool first = false}) {
     final d = DateTime.tryParse(e['entry_date'] as String? ?? '');
     final dateStr = d != null ? DateFormat('d MMM yy').format(d) : '-';
     final dr = (e['debit'] as num?)?.toDouble() ?? 0;
@@ -394,13 +402,15 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
     final bal = (e['balance'] as num?)?.toDouble() ?? 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border.withOpacity(0.5)))),
+      decoration: BoxDecoration(border: Border(
+        top: first ? const BorderSide(color: Color(0xFFCBD5E1), width: 1.2) : BorderSide.none,
+        bottom: BorderSide(color: AppTheme.border.withOpacity(0.5)))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(width: 74, child: Text(dateStr, style: const TextStyle(fontSize: 12))),
         SizedBox(width: 40, child: Text(_vrCode(e['ref_type'] as String?), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
-        SizedBox(width: 104, child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
+        SizedBox(width: 132, child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
           onTap: () => _openEntry(e),
-          child: Text(e['voucher_no'] as String? ?? '', style: const TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.w700, decoration: TextDecoration.underline), overflow: TextOverflow.ellipsis),
+          child: Text(e['voucher_no'] as String? ?? '', style: const TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
         ))),
         Expanded(flex: 3, child: Text((e['particulars'] as String? ?? '').isEmpty ? '-' : e['particulars'] as String, style: const TextStyle(fontSize: 12))),
         Expanded(flex: 3, child: Text(e['narration'] as String? ?? '', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
@@ -411,11 +421,11 @@ class _ErpCashBookScreenState extends ConsumerState<ErpCashBookScreen> {
     );
   }
 
-  Widget _footerRow(int count, double td, double tc, double closing) => Container(
+  Widget _footerRow(int count, int vouchers, double td, double tc, double closing) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: const BoxDecoration(color: AppTheme.background, borderRadius: BorderRadius.vertical(bottom: Radius.circular(10)), border: Border(top: BorderSide(color: AppTheme.border))),
     child: Row(children: [
-      Expanded(child: Text('$count entries', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600))),
+      Expanded(child: Text('$count lines · $vouchers vouchers', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600))),
       SizedBox(width: 104, child: Text(_fmt.format(td), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.primary))),
       SizedBox(width: 104, child: Text(_fmt.format(tc), textAlign: TextAlign.right, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.orange.shade800))),
       SizedBox(width: 116, child: Text(_fmt.format(closing), textAlign: TextAlign.right, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: closing >= 0 ? Colors.green.shade700 : AppTheme.danger))),
