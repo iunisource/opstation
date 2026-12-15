@@ -3,6 +3,7 @@ import 'dart:math';
 import '../../auth/providers/auth_controller.dart';
 import '../../../core/services/route_distance_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/maps_config.dart';
 import '../../../core/database/app_database_provider.dart';
@@ -70,7 +71,27 @@ class ReportContextBuilder {
   final Ref _ref;
   ReportContextBuilder(this._ref);
 
-  Future<TripReportContext> build(Trip trip) async {
+  /// A finished trip whose end location never reached this phone (closed by the 10 PM cut-off, or ended
+  /// elsewhere) used to print "No GPS" and leave the return leg — and its reimbursement km — out, while the web
+  /// report (which reads the server) included it. Fill the end point from the server, and for a cut-off close
+  /// with none anywhere, from the start point (the same rule the server uses).
+  Future<Trip> _withEndPoint(Trip trip) async {
+    if (trip.endedAt == null || (trip.endLat != null && trip.endLng != null)) return trip;
+    try {
+      final r = await Supabase.instance.client
+          .from('trips').select('end_lat, end_lng').eq('id', trip.id).maybeSingle();
+      final la = (r?['end_lat'] as num?)?.toDouble();
+      final ln = (r?['end_lng'] as num?)?.toDouble();
+      if (la != null && ln != null) return trip.copyWith(endLat: la, endLng: ln);
+    } catch (_) {/* offline: fall through */}
+    if (trip.closeReason == TripCloseReason.cutoff && trip.startLat != null && trip.startLng != null) {
+      return trip.copyWith(endLat: trip.startLat, endLng: trip.startLng);
+    }
+    return trip;
+  }
+
+  Future<TripReportContext> build(Trip trip0) async {
+    final trip = await _withEndPoint(trip0);
     final nomi = _ref.read(nominatimClientProvider);
 
     // 0. Resolve customers that were visited but aren't in the route snapshot.
