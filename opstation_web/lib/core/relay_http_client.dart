@@ -12,12 +12,15 @@ import 'long_url_split.dart';
 /// works and only fall back to the relay on a network that blocks it.
 const String _directOrigin = 'https://xgptodkasmytddmdnbtb.supabase.co';
 const String _relayUntilKey = 'opstation_relay_until';
+// Remembered across page loads, so a refresh does not start with a test request.
+const String _directOkUntilKey = 'opstation_direct_ok_until';
+const String _directEverKey = 'opstation_direct_ever_ok';
 
 class RelayHttpClient extends http.BaseClient {
   final http.Client _inner = http.Client();
 
   static const Duration _relayFor = Duration(minutes: 10);
-  static const Duration _directTrusted = Duration(minutes: 5);
+  static const Duration _directTrusted = Duration(minutes: 30);
   static const Duration _probeTimeout = Duration(seconds: 5);
   static const Duration _getTimeout = Duration(seconds: 15);
 
@@ -51,6 +54,10 @@ class RelayHttpClient extends http.BaseClient {
           .get(Uri.parse('$_directOrigin/auth/v1/health'), headers: {'apikey': apikey})
           .timeout(_probeTimeout);
       _directOkUntil = _now() + _directTrusted.inMilliseconds;
+      try {
+        html.window.localStorage[_directOkUntilKey] = '$_directOkUntil';
+        html.window.localStorage[_directEverKey] = '1';
+      } catch (_) {}
     } catch (_) {
       _enterRelayMode();
     }
@@ -88,12 +95,26 @@ class RelayHttpClient extends http.BaseClient {
 
     if (_inRelayMode) return _viaRelay(request);
 
-    if (_now() >= _directOkUntil) {
+    // A refresh used to wait for a full test request (plus its CORS pre-check) before
+    // the first real one. The last good result is now remembered across page loads.
+    var directOk = _directOkUntil;
+    try {
+      directOk = int.tryParse(html.window.localStorage[_directOkUntilKey] ?? '') ?? directOk;
+    } catch (_) {}
+    if (_now() >= directOk) {
       final key = request.headers['apikey'];
       if (key != null && key.isNotEmpty) {
         _probing ??= _probe(key).whenComplete(() => _probing = null);
-        await _probing;
-        if (_inRelayMode) return _viaRelay(request);
+        var knownGood = false;
+        try {
+          knownGood = html.window.localStorage[_directEverKey] == '1';
+        } catch (_) {}
+        // This network reached the database before: re-test in the background and send
+        // now. A read that fails still falls back to the relay (below).
+        if (!knownGood) {
+          await _probing;
+          if (_inRelayMode) return _viaRelay(request);
+        }
       }
     }
 
