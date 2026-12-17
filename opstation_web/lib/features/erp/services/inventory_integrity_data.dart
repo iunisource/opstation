@@ -78,6 +78,9 @@ class InventoryIntegrityData {
   static String _d(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+  /// Smallest GL-vs-ledger gap (in rupees) that counts as a real difference.
+  static const double docTolerance = 1.0;
+
   /// DOCUMENTS tab: documents where the General Ledger and the inventory cost
   /// ledger disagree, after hiding anything already marked reviewed and any
   /// gap that is exactly the Purchase Price Variance the invoice booked.
@@ -89,7 +92,11 @@ class InventoryIntegrityData {
       'p_to': _d(to),
       'p_branch_id': null,
     });
-    final rows = List<Map<String, dynamic>>.from(res as List);
+    var rows = List<Map<String, dynamic>>.from(res as List);
+    // Rounding dust is not a divergence: a few paisa between the GL and the cost ledger comes
+    // from each side rounding a unit cost on its own. Anything under `docTolerance` rupees
+    // is left out (the tab, its count and the menu badge all read from here).
+    rows = rows.where((r) => ((r['difference'] as num?)?.toDouble() ?? 0).abs() >= docTolerance).toList();
     return _dropExplainedByPpv(client, orgId, rows);
   }
 
