@@ -1212,7 +1212,7 @@ class _State extends ConsumerState<HrPayrollScreen> {
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
           Text('Print payslip in which language?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           SizedBox(height: 4),
-          Directionality(textDirection: TextDirection.rtl, child: Text('پرچی کس زبان میں چاہیے؟', style: TextStyle(fontSize: 18))),
+          Align(alignment: Alignment.centerRight, child: Text('پرچی کس زبان میں چاہیے؟', textAlign: TextAlign.right, style: TextStyle(fontSize: 18))),
         ]),
         content: SizedBox(
           width: 420,
