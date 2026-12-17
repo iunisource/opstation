@@ -9,7 +9,7 @@ import '../../../core/utils/friendly_error.dart';
 /// Roles that never get a PIN: they sign in with email and password only.
 const kNoPinRoles = {'admin', 'masterAdmin', 'superAdmin'};
 
-/// Admin sets, changes or removes a staff member's app PIN (4 digits).
+/// Admin sets, changes or removes a staff member's app PIN (6 digits).
 /// The PIN is stored hashed; it only works on phones that signed in once with the password.
 Future<void> showUserPinDialog(BuildContext context, {required String userId, required String userName, required String orgId}) async {
   final c = Supabase.instance.client;
@@ -31,7 +31,7 @@ Future<void> showUserPinDialog(BuildContext context, {required String userId, re
     builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
       Future<void> save() async {
         final pin = ctl.text.trim();
-        if (!RegExp(r'^\d{4}$').hasMatch(pin)) { setD(() => error = 'Enter 4 digits.'); return; }
+        if (!RegExp(r'^\d{6}$').hasMatch(pin)) { setD(() => error = 'Enter 6 digits.'); return; }
         setD(() { busy = true; error = null; });
         try {
           await c.rpc('admin_set_pin', params: {'p_user': userId, 'p_pin': pin});
@@ -84,9 +84,9 @@ Future<void> showUserPinDialog(BuildContext context, {required String userId, re
                   child: TextField(
                     controller: ctl,
                     keyboardType: TextInputType.number,
-                    maxLength: 4,
+                    maxLength: 6,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: InputDecoration(labelText: has ? 'New PIN (4 digits)' : 'PIN (4 digits)', counterText: '', isDense: true, border: const OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: has ? 'New PIN (6 digits)' : 'PIN (6 digits)', counterText: '', isDense: true, border: const OutlineInputBorder()),
                     onSubmitted: (_) => busy ? null : save(),
                   ),
                 ),
@@ -95,7 +95,7 @@ Future<void> showUserPinDialog(BuildContext context, {required String userId, re
                   onPressed: busy ? null : () {
                     final r = Random.secure();
                     String p;
-                    do { p = List.generate(4, (_) => r.nextInt(10)).join(); } while (RegExp(r'^(\d)\1{3}$').hasMatch(p) || '0123456789012'.contains(p) || '9876543210987'.contains(p));
+                    do { p = List.generate(6, (_) => r.nextInt(10)).join(); } while (RegExp(r'^(\d)\1{5}$').hasMatch(p) || '0123456789012'.contains(p) || '9876543210987'.contains(p));
                     setD(() => ctl.text = p);
                   },
                   child: const Text('Generate'),
