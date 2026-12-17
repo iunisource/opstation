@@ -823,6 +823,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                     onPressed: _loading ? null : _refresh,
                     style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
                   ),
+                  _agingButton(),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.print_outlined, size: 16),
                     label: const Text('Print / PDF', style: TextStyle(fontSize: 12)),
@@ -863,6 +864,7 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                     onPressed: _loading ? null : _refresh,
                     style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
                   ),
+                  _agingButton(),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.print_outlined, size: 16),
                     label: const Text('Print / PDF', style: TextStyle(fontSize: 12)),
@@ -1117,6 +1119,165 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
       case 'Journal (JV)': return Colors.teal;
       default: return AppTheme.textSecondary;
     }
+  }
+
+  Widget _agingButton() => OutlinedButton.icon(
+    icon: _agingLoading
+      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+      : Icon(Icons.hourglass_bottom_outlined, size: 16, color: Colors.orange.shade800),
+    label: Text('Show Aging', style: TextStyle(fontSize: 12, color: Colors.orange.shade800)),
+    onPressed: _agingLoading ? null : _showAging,
+    style: OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      side: BorderSide(color: Colors.orange.shade300)),
+  );
+
+  /// Aging of what we owe the selected supplier, straight from `rpc_supplier_aging` (and
+  /// `rpc_supplier_aging_detail` for the open bills) — the same functions the Supplier Aging
+  /// report uses, so the figures can never disagree with it. Fetches BEFORE showing anything,
+  /// then opens the dialog on its own navigator (popping the screen's navigator would unwind
+  /// the route and leave a white screen).
+  bool _agingLoading = false;
+
+  /// The RPC takes an optional branch; org-wide is what the Supplier Aging report uses, so we
+  /// pass none. If the server's version doesn't accept the parameter, retry without it.
+  Future<List> _agingRpc(SupabaseClient client, String fn, String orgId, String asOf) async {
+    try {
+      final r = await client.rpc(fn, params: {'p_org_id': orgId, 'p_as_of': asOf, 'p_branch_id': null});
+      return (r as List? ?? const []);
+    } on PostgrestException catch (e) {
+      final msg = e.message.toLowerCase();
+      final mismatch = e.code == 'PGRST202' ||
+          (msg.contains('function') && (msg.contains('does not exist') || msg.contains('could not find')));
+      if (!mismatch) rethrow;
+      final r = await client.rpc(fn, params: {'p_org_id': orgId, 'p_as_of': asOf});
+      return (r as List? ?? const []);
+    }
+  }
+
+  Future<void> _showAging() async {
+    final sup = _selectedSupplier;
+    final orgId = ref.read(currentUserProvider)?.orgId;
+    if (sup == null || orgId == null || _agingLoading) return;
+    final supId = sup['id'] as String;
+
+    setState(() => _agingLoading = true);
+
+    // Five buckets: cur (0-30), b1 (31-60), b2 (61-90), b3 (91-120), b4 (120+).
+    // The RPC returns what we OWE as a positive figure (an advance is negative).
+    double cur = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, net = 0;
+    final items = <Map<String, dynamic>>[];
+    String? err;
+    try {
+      final client = Supabase.instance.client;
+      final asOf = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final agg = await _agingRpc(client, 'rpc_supplier_aging', orgId, asOf);
+      for (final a in agg) {
+        if ((a as Map)['supplier_id'] == supId) {
+          cur = (a['cur'] as num?)?.toDouble() ?? 0;
+          b1 = (a['b1'] as num?)?.toDouble() ?? 0;
+          b2 = (a['b2'] as num?)?.toDouble() ?? 0;
+          b3 = (a['b3'] as num?)?.toDouble() ?? 0;
+          b4 = (a['b4'] as num?)?.toDouble() ?? 0;
+          net = (a['total'] as num?)?.toDouble() ?? 0;
+          break;
+        }
+      }
+      // Open bills are best-effort: the buckets are the point.
+      try {
+        final det = await _agingRpc(client, 'rpc_supplier_aging_detail', orgId, asOf);
+        for (final d in det) {
+          final m = d as Map;
+          if (m['supplier_id'] != supId) continue;
+          items.add({
+            'voucher': (m['reference_number'] as String?) ?? '-',
+            'date': DateTime.tryParse('${m['ref_date']}'),
+            'amount': (m['open_amt'] as num?)?.toDouble() ?? 0,
+            'age': (m['age_days'] as num?)?.toInt() ?? 0,
+          });
+        }
+        items.sort((a, b) => (b['age'] as int).compareTo(a['age'] as int));
+      } catch (_) {}
+    } catch (e) {
+      err = '$e';
+    }
+
+    if (!mounted) return;
+    setState(() => _agingLoading = false);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('Aging — ${sup['name'] ?? ''}',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          Text('Payable · as of ${DateFormat('d MMM yyyy').format(DateTime.now())}',
+              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w400)),
+        ]),
+        content: SizedBox(
+          width: context.isMobile ? double.maxFinite : 520,
+          child: err != null
+            ? Text('Could not load aging: $err', style: const TextStyle(fontSize: 12, color: AppTheme.danger))
+            : SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                LayoutBuilder(builder: (_, c) {
+                  final w = c.maxWidth.isFinite ? (c.maxWidth - 10) / 2 : 150.0;
+                  return Wrap(spacing: 10, runSpacing: 10, children: [
+                    SizedBox(width: w, child: _AgeBucket(label: 'Current (0–30)', value: cur, color: Colors.green.shade700)),
+                    SizedBox(width: w, child: _AgeBucket(label: '31–60 days', value: b1, color: Colors.orange)),
+                    SizedBox(width: w, child: _AgeBucket(label: '61–90 days', value: b2, color: Colors.deepOrange)),
+                    SizedBox(width: w, child: _AgeBucket(label: '91–120 days', value: b3, color: Colors.red.shade600)),
+                    SizedBox(width: w, child: _AgeBucket(label: '120+ days', value: b4, color: AppTheme.danger)),
+                  ]);
+                }),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.background,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Row(children: [
+                    Text(net < -0.5 ? 'Net Advance' : 'Total Payable',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    Text('Rs. ${money(net.abs())}',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800,
+                            color: net > 0.5 ? AppTheme.danger : Colors.green.shade700)),
+                  ]),
+                ),
+                if (items.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text('Open bills',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                  const SizedBox(height: 6),
+                  for (final it in items)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(children: [
+                        SizedBox(width: 104, child: Text(it['voucher'] as String,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            overflow: TextOverflow.ellipsis)),
+                        Expanded(child: Text(
+                            it['date'] == null ? '-' : DateFormat('d MMM yy').format(it['date'] as DateTime),
+                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
+                        Text('${it['age']}d  ',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+                                color: (it['age'] as int) > 60 ? AppTheme.danger
+                                     : (it['age'] as int) > 30 ? Colors.deepOrange
+                                     : AppTheme.textSecondary)),
+                        Text('Rs. ${money(it['amount'] as double)}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ]),
+                    ),
+                ],
+              ])),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogCtx).pop(), child: const Text('Close')),
+        ],
+      ),
+    );
   }
 
   void _exportCsv() {
@@ -1575,6 +1736,32 @@ class _Stat extends StatelessWidget {
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(label, style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
       Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color)),
+    ]),
+  );
+}
+
+/// One aging bucket in the Show Aging dialog (same look as the customer ledger's).
+class _AgeBucket extends StatelessWidget {
+  final String label;
+  final double value;
+  final Color color;
+  const _AgeBucket({required this.label, required this.value, required this.color});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.07),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: color.withOpacity(0.25)),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+          maxLines: 1, overflow: TextOverflow.ellipsis),
+      const SizedBox(height: 2),
+      Text('Rs. ${value.toStringAsFixed(0)}',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: color),
+          maxLines: 1, overflow: TextOverflow.ellipsis),
     ]),
   );
 }
