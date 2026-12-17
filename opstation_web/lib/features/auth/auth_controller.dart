@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/auth/org_header.dart';
 import '../../core/auth/session_diagnostics.dart';
+import '../../core/auth/web_pin_login.dart';
 
 const _kSessionKey = 'opstation_web_session';
 
@@ -144,10 +145,31 @@ class AuthController extends AsyncNotifier<WebUser?> {
     }
   }
 
+  /// PIN sign-in: the server checks the PIN and gives a Supabase session; the normal sign-in
+  /// then loads the person's profile, skipping only the password step.
+  Future<void> signInWithPin(String pin) async {
+    state = const AsyncLoading();
+    String email;
+    try {
+      email = await WebPinLogin.exchange(pin);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await signIn(
+      email: email,
+      password: '',
+      rememberMe: prefs.getBool('opstation_web_remember_me') ?? true,
+      sessionReady: true,
+    );
+  }
+
   Future<void> signIn({
     required String email,
     required String password,
     bool rememberMe = true,
+    bool sessionReady = false, // PIN sign-in: the session is already open
   }) async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
@@ -156,14 +178,16 @@ class AuthController extends AsyncNotifier<WebUser?> {
 
       // Step 1: Supabase Auth. This is what makes auth.uid() return a
       // real UUID on subsequent table queries — the foundation of RLS.
-      try {
-        await client.auth.signInWithPassword(
-          email: normalized,
-          password: password,
-        );
-      } on AuthException catch (e) {
-        // Don't leak which step failed — generic error.
-        throw Exception('Invalid email or password.');
+      if (!sessionReady) {
+        try {
+          await client.auth.signInWithPassword(
+            email: normalized,
+            password: password,
+          );
+        } on AuthException catch (e) {
+          // Don't leak which step failed — generic error.
+          throw Exception('Invalid email or password.');
+        }
       }
 
       // Step 2: hydrate the profile from public.users. The session is
@@ -230,6 +254,7 @@ class AuthController extends AsyncNotifier<WebUser?> {
       if (rememberMe) {
         await prefs.setString(_kSessionKey, jsonEncode(user.toJson()));
       }
+      WebPinLogin.registerThisBrowser(); // this browser may use the PIN next time (if the person has one)
       return user;
     });
   }
@@ -253,6 +278,7 @@ class AuthController extends AsyncNotifier<WebUser?> {
       if (_pendingRemember) {
         await prefs.setString(_kSessionKey, jsonEncode(user.toJson()));
       }
+      WebPinLogin.registerThisBrowser();
       ref.read(pendingOrgChoiceProvider.notifier).state = null;
       _pendingEmail = null;
       return user;

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:html' as html;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../auth_controller.dart';
+import '../../../core/auth/web_pin_login.dart';
 import '../../../core/auth/session_diagnostics.dart';
 import '../../../core/theme/app_theme.dart';
 import 'signup_wizard_screen.dart';
@@ -29,6 +31,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _passFocus = FocusNode();
   bool _obscure = true;
   bool _rememberMe = true;
+  // PIN sign-in (browsers that already signed in once with the password and have a PIN).
+  bool _pinMode = false, _pinReady = false;
+  final _pinCtrl = TextEditingController();
+  final _pinFocus = FocusNode();
 
   static const _kRememberKey = 'opstation_web_remember_me';
   static const _ink = Color(0xFF111827);
@@ -90,6 +96,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.initState();
     _loadRemember();
     _diagnose();
+    WebPinLogin.ready().then((v) { if (mounted && v) setState(() { _pinReady = true; _pinMode = true; }); });
     // Browser-autofilled text sometimes arrives without a caret, so the field
     // won't take edits until clicked again. Put the caret at the end on focus.
     void caretToEnd(FocusNode f, TextEditingController c) {
@@ -166,6 +173,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _passCtrl.dispose();
     _emailFocus.dispose();
     _passFocus.dispose();
+    _pinCtrl.dispose();
+    _pinFocus.dispose();
     _rotIndex.dispose();
     _videoCtl.dispose();
     super.dispose();
@@ -203,6 +212,134 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _submitPin() async {
+    final pin = _pinCtrl.text.trim();
+    if (!RegExp(r'^\d{4}$').hasMatch(pin)) return;
+    await ref.read(authControllerProvider.notifier).signInWithPin(pin);
+    if (!mounted) return;
+    _pinCtrl.clear();
+    await _maybeRunOrgChoice();
+    if (!mounted) return;
+    final err = ref.read(authControllerProvider).error;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppTheme.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      _pinFocus.requestFocus();
+    }
+  }
+
+  /// The PIN version of the sign-in, in the same frame (card, phone sheet or top bar) as the password one.
+  Widget _pinPanel(bool isLoading, LoginFormFrame frame) {
+    const ink = _ink;
+    const sec = AppTheme.textSecondary;
+    final field = TextField(
+      controller: _pinCtrl,
+      focusNode: _pinFocus,
+      autofocus: true,
+      obscureText: true,
+      keyboardType: TextInputType.number,
+      maxLength: 4,
+      textAlign: TextAlign.center,
+      enabled: !isLoading,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      onChanged: (v) { if (v.length == 4 && !isLoading) _submitPin(); },
+      onSubmitted: (_) => _submitPin(),
+      style: const TextStyle(fontSize: 26, letterSpacing: 14, color: ink, fontWeight: FontWeight.w700),
+      decoration: InputDecoration(
+        hintText: '••••',
+        hintStyle: const TextStyle(color: sec, fontSize: 26, letterSpacing: 14),
+        counterText: '',
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+        filled: true,
+        fillColor: const Color(0xFFFAFBFC),
+        border: _border(),
+        enabledBorder: _border(),
+        focusedBorder: _border(AppTheme.primary).copyWith(borderSide: const BorderSide(color: AppTheme.primary, width: 1.5)),
+      ),
+    );
+    final go = ElevatedButton(
+      onPressed: isLoading ? null : _submitPin,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        disabledBackgroundColor: AppTheme.primary.withOpacity(0.5),
+      ),
+      child: isLoading
+          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+          : const Text('Sign in with PIN', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+    );
+    final back = TextButton(
+      onPressed: isLoading ? null : () => setState(() => _pinMode = false),
+      child: const Text('Use email and password', style: TextStyle(fontSize: 13, color: AppTheme.primary, fontWeight: FontWeight.w600)),
+    );
+    if (frame == LoginFormFrame.bar) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(48, 14, 48, 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.28), blurRadius: 30, offset: const Offset(0, 8))],
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _diagnosticBanner(),
+          Row(children: [
+            SizedBox(
+              width: 170,
+              child: _HomeLink(child: Row(mainAxisSize: MainAxisSize.min, children: const [
+                BrandLogo(size: 38),
+                SizedBox(width: 10),
+                Text('Opstation', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
+              ])),
+            ),
+            const SizedBox(width: 28),
+            const Text('Enter your PIN', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink)),
+            const SizedBox(width: 14),
+            SizedBox(width: 200, child: field),
+            const SizedBox(width: 12),
+            SizedBox(height: 48, width: 170, child: go),
+            const SizedBox(width: 12),
+            back,
+          ]),
+        ]),
+      );
+    }
+    final sheet = frame == LoginFormFrame.sheet;
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.97),
+        borderRadius: sheet ? const BorderRadius.vertical(top: Radius.circular(24)) : BorderRadius.circular(20),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 60, offset: const Offset(0, 24))],
+      ),
+      child: SingleChildScrollView(
+        padding: sheet ? const EdgeInsets.fromLTRB(24, 28, 24, 24) : const EdgeInsets.fromLTRB(40, 36, 40, 32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _diagnosticBanner(),
+            const Text('Welcome back',
+                style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, height: 1.1, letterSpacing: -0.5, color: ink)),
+            const SizedBox(height: 8),
+            const Text('Enter your 4-digit PIN', style: TextStyle(color: sec, fontSize: 14)),
+            const SizedBox(height: 28),
+            field,
+            const SizedBox(height: 18),
+            SizedBox(height: 50, child: go),
+            const SizedBox(height: 10),
+            Center(child: back),
+          ]),
+        ),
+      ),
+    );
   }
 
   // Only one org picker at a time, across login-screen rebuilds.
@@ -708,6 +845,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ),
             const SizedBox(width: 12),
             small('Forgot password?', isLoading ? null : _forgotPassword),
+            if (_pinReady) small('Sign in with PIN', isLoading ? null : () => setState(() => _pinMode = true)),
             const Spacer(),
             const Text('New to Opstation?', style: TextStyle(fontSize: 12.5, color: sec)),
             small('Sign up', _openSignup, bold: true),
@@ -723,6 +861,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Widget _formPanel(bool isLoading, {required bool showLogo, LoginFormFrame frame = LoginFormFrame.card}) {
+    if (_pinMode) return _pinPanel(isLoading, frame);
     if (frame == LoginFormFrame.bar) return _barPanel(isLoading);
     final sheet = frame == LoginFormFrame.sheet;
     // Solid white on a wide screen (mid-right card) and as a bottom sheet on a phone.
@@ -902,6 +1041,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                 ),
               ),
+              if (_pinReady)
+                Center(
+                  child: TextButton(
+                    onPressed: isLoading ? null : () => setState(() => _pinMode = true),
+                    child: Text('Sign in with PIN',
+                        style: TextStyle(fontSize: 13, color: link, fontWeight: FontWeight.w600)),
+                  ),
+                ),
               const SizedBox(height: 18),
               Center(
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
