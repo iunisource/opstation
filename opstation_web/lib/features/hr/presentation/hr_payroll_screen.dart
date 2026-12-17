@@ -1315,7 +1315,7 @@ class _State extends ConsumerState<HrPayrollScreen> {
     if (v('allowances') > 0) add('+', 'Allowances', 'الاؤنس', amount: n(v('allowances')));
     if (absDays > 0 || absAmount > 0) {
       add('−', 'Deduction: ${days(absDays)} not paid', 'کٹوتی: ${urDays(absDays)}',
-          enSub: parts.isEmpty ? '' : '${d(absDays)} = ${parts.map((e) => e[0]).join(' + ')}',
+          enSub: parts.isEmpty ? '' : parts.map((e) => e[0]).join(' + '),
           amount: '(${n(absAmount)})');
     }
     if (nj > 0) {
@@ -1408,15 +1408,15 @@ class _State extends ConsumerState<HrPayrollScreen> {
     final content = '''<!DOCTYPE html><html lang="${ur ? 'ur' : 'en'}"><head><meta charset="utf-8"><title>Payslip — $name — ${run['period']}</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-@page{size:A4;margin:12mm}
+@page{size:A4;margin:9mm}
 *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{margin:0;color:#111;font-family:Inter,Arial,Helvetica,sans-serif}
 body.ur{direction:rtl;font-family:'Noto Naskh Arabic',Inter,Arial,sans-serif}
 .en{font-family:Inter,Arial,sans-serif;direction:ltr}
 .hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:8px;margin-bottom:10px}
 .org{font-size:15px;font-weight:800;letter-spacing:2px;color:#1d4ed8;text-transform:uppercase}
-h1{margin:2px 0 0;font-size:40px;font-weight:800;line-height:1.25}
-body.ur h1{font-size:36px;font-weight:700;line-height:1.5}
+h1{margin:2px 0 0;font-size:36px;font-weight:800;line-height:1.2}
+body.ur h1{font-size:32px;font-weight:700;line-height:1.5}
 .sm{font-size:15px;color:#444;font-weight:600}
 .mo{font-size:28px;font-weight:800;line-height:1.35}
 .box{border:2px solid #111;border-radius:10px;padding:8px 18px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
@@ -1465,7 +1465,7 @@ body.ur .s{text-align:right}
 .tcol .tile{display:flex;align-items:center;justify-content:space-between;text-align:start;padding:4px 12px;flex:1}
 .tcol .tile b{font-size:30px}
 .note{border:2px solid #111;border-radius:10px;padding:10px 16px;font-size:16px;line-height:1.7;font-weight:600;margin-top:12px}
-.sign{margin-top:34px;display:flex;gap:40px;font-size:15px;font-weight:600}
+.sign{margin-top:24px;display:flex;gap:40px;font-size:15px;font-weight:600}
 .sign div{flex:1;border-top:2px solid #111;padding-top:4px}
 ${_printExtrasCss()}
 </style></head><body class="${ur ? 'ur' : 'en'}">
