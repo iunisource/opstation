@@ -69,7 +69,10 @@ class _PriceCheckPanelState extends ConsumerState<PriceCheckPanel> {
   final _q = TextEditingController();
   final _focus = FocusNode();
   Timer? _deb;
-  List<Map<String, dynamic>> _results = [];
+  List<Map<String, dynamic>> _results = []; // products sold to this party that match what is typed
+  List<Map<String, dynamic>> _sold = []; // every product ever sold to (bought from) this party
+  List<Map<String, dynamic>> _notSold = []; // catalogue matches this party never bought
+  bool _soldLoading = true;
   bool _searching = false;
   Map<String, dynamic>? _picked;
   bool _loading = false;
@@ -83,6 +86,73 @@ class _PriceCheckPanelState extends ConsumerState<PriceCheckPanel> {
   String _money(num v) => _n.format(v);
 
   @override
+  void initState() {
+    super.initState();
+    _loadSold();
+  }
+
+  String get _verb => _sale ? 'sold to' : 'bought from';
+
+  /// Every product that appears on this party's posted, non-voided invoices.
+  Future<void> _loadSold() async {
+    final orgId = ref.read(currentUserProvider)?.orgId;
+    if (orgId == null) {
+      if (mounted) setState(() => _soldLoading = false);
+      return;
+    }
+    try {
+      final c = Supabase.instance.client;
+      final ids = <String>{};
+      for (var from = 0; from < 20000; from += 1000) {
+        final rows = _sale
+            ? await c
+                .from('sales_invoice_items')
+                .select('product_id, unit_price, is_foc, sales_invoices!inner(is_voided, customer_id)')
+                .eq('sales_invoices.customer_id', widget.partyId)
+                .order('id')
+                .range(from, from + 999)
+            : await c
+                .from('purchase_invoice_items')
+                .select('product_id, unit_cost, purchase_invoices!inner(is_voided, is_locked, supplier_id)')
+                .eq('purchase_invoices.supplier_id', widget.partyId)
+                .order('id')
+                .range(from, from + 999);
+        final list = rows as List;
+        for (final r in list) {
+          final h = r[_sale ? 'sales_invoices' : 'purchase_invoices'] as Map?;
+          if (h == null || h['is_voided'] == true) continue;
+          if (_sale) {
+            if (r['is_foc'] == true) continue;
+          } else if (h['is_locked'] != true) {
+            continue;
+          }
+          final rate = ((_sale ? r['unit_price'] : r['unit_cost']) as num?)?.toDouble() ?? 0;
+          final pid = r['product_id'] as String?;
+          if (rate > 0 && pid != null) ids.add(pid);
+        }
+        if (list.length < 1000) break;
+      }
+      final idList = ids.toList();
+      final prods = <Map<String, dynamic>>[];
+      for (var i = 0; i < idList.length; i += 100) {
+        final end = i + 100 > idList.length ? idList.length : i + 100;
+        final rows = await c
+            .from('products')
+            .select('id, name, sku, selling_price, cost_price')
+            .eq('org_id', orgId)
+            .inFilter('id', idList.sublist(i, end));
+        prods.addAll(List<Map<String, dynamic>>.from(rows as List));
+      }
+      prods.sort((a, b) => '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()));
+      if (!mounted) return;
+      setState(() { _sold = prods; _soldLoading = false; });
+      _onType(_q.text);
+    } catch (e) {
+      if (mounted) setState(() { _soldLoading = false; _error = 'Could not load the products: $e'; });
+    }
+  }
+
+  @override
   void dispose() {
     _deb?.cancel();
     _q.dispose();
@@ -92,11 +162,16 @@ class _PriceCheckPanelState extends ConsumerState<PriceCheckPanel> {
 
   void _onType(String v) {
     _deb?.cancel();
-    if (v.trim().length < 2) {
-      setState(() { _results = []; _searching = false; _hi = 0; });
-      return;
-    }
-    _deb = Timer(const Duration(milliseconds: 250), () => _search(v.trim()));
+    final q = v.trim().toLowerCase();
+    final m = q.isEmpty
+        ? _sold
+        : _sold.where((p) => '${p['name']}'.toLowerCase().contains(q) || '${p['sku'] ?? ''}'.toLowerCase().contains(q)).toList();
+    setState(() {
+      if (_picked != null) { _picked = null; _hits = []; _error = null; }
+      _results = m; _hi = 0; _notSold = []; _searching = false;
+    });
+    // Nothing sold matches: look in the catalogue so we can say "exists, but never sold to them".
+    if (m.isEmpty && q.length >= 2 && !_soldLoading) _deb = Timer(const Duration(milliseconds: 250), () => _search(v.trim()));
   }
 
   Future<void> _search(String raw) async {
@@ -108,16 +183,16 @@ class _PriceCheckPanelState extends ConsumerState<PriceCheckPanel> {
     try {
       final rows = await Supabase.instance.client
           .from('products')
-          .select('id, name, sku, selling_price, cost_price')
+          .select('id, name, sku')
           .eq('org_id', orgId)
           .eq('is_active', true)
           .or('name.ilike.%$s%,sku.ilike.%$s%')
           .order('name')
-          .limit(12);
+          .limit(6);
       if (!mounted || _q.text.trim() != raw) return;
-      setState(() { _results = List<Map<String, dynamic>>.from(rows as List); _searching = false; _hi = 0; });
+      setState(() { _notSold = List<Map<String, dynamic>>.from(rows as List); _searching = false; });
     } catch (e) {
-      if (mounted) setState(() { _searching = false; _error = 'Search failed: $e'; });
+      if (mounted) setState(() => _searching = false);
     }
   }
 
@@ -199,19 +274,25 @@ class _PriceCheckPanelState extends ConsumerState<PriceCheckPanel> {
             autofocus: true,
             onChanged: _onType,
             decoration: InputDecoration(
-              hintText: 'Search product name or SKU',
+              hintText: _sale ? 'Search the products sold to this customer' : 'Search the products bought from this supplier',
               prefixIcon: const Icon(Icons.search, size: 20),
               suffixIcon: _searching
                   ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
                   : (_picked != null
-                      ? TextButton(onPressed: () { setState(() { _picked = null; _hits = []; _q.clear(); }); _focus.requestFocus(); }, child: const Text('Change'))
+                      ? TextButton(onPressed: () { setState(() { _picked = null; _hits = []; _q.clear(); _results = _sold; _notSold = []; }); _focus.requestFocus(); }, child: const Text('Change'))
                       : null),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
               contentPadding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
         ),
-        if (_results.isNotEmpty)
+        if (_picked == null && !_soldLoading && _sold.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('${_sold.length} product${_sold.length == 1 ? '' : 's'} $_verb ${widget.partyName} · pick one to see its price history',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          ),
+        if (_results.isNotEmpty && _picked == null)
           Container(
             margin: const EdgeInsets.only(top: 6),
             constraints: const BoxConstraints(maxHeight: 280),
@@ -239,11 +320,45 @@ class _PriceCheckPanelState extends ConsumerState<PriceCheckPanel> {
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: Colors.red.shade700, fontSize: 12.5))),
         if (_loading) const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator())),
         if (_picked != null && !_loading && _error == null) Flexible(child: SingleChildScrollView(child: _result())),
-        if (_picked == null && _results.isEmpty && !_searching)
+        if (_picked == null && _soldLoading)
           Padding(
             padding: const EdgeInsets.only(top: 18),
-            child: Text('Type at least two letters of the product name or SKU.',
-                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+            child: Row(children: [
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 10),
+              Text('Loading the products $_verb ${widget.partyName}…', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+            ]),
+          ),
+        if (_picked == null && !_soldLoading && _error == null && _sold.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: Text('Nothing has been $_verb ${widget.partyName} yet (posted, non-voided invoices only).',
+                style: const TextStyle(fontSize: 13.5, color: AppTheme.textSecondary)),
+          ),
+        if (_picked == null && !_soldLoading && _sold.isNotEmpty && _results.isEmpty && _q.text.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.info_outline, size: 18, color: Colors.orange.shade800),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('No product matching “${_q.text.trim()}” has been $_verb ${widget.partyName}.',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.orange.shade900)),
+                ),
+              ]),
+              if (_notSold.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('In your catalogue, but never ${_sale ? 'sold to' : 'bought from'} them:',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                for (final p in _notSold)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 26),
+                    child: Text('${p['name']}${(p['sku'] ?? '').toString().isEmpty ? '' : '  ·  ${p['sku']}'}',
+                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                  ),
+              ],
+            ]),
           ),
       ]),
     );
