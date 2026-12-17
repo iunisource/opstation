@@ -360,31 +360,32 @@ class _State extends ConsumerState<HrPayrollScreen> {
 
         double present = 0, absent = 0, penalty = 0, leave = 0, half = 0, holiday = 0, rest = 0, notJoined = 0, restUnearned = 0;
         double used = 0; // unpaid days that use up the paid-leave quota
+        final codes = StringBuffer(); // one letter per calendar day, for the Urdu payslip calendar
         double apprLeave = 0, unappr = 0; // breakdown of `absent` for the payslip label
         for (var d = monthStart; !d.isAfter(lastCount); d = d.add(const Duration(days: 1))) {
           final ds = _fmt(d);
           final row = att[empId]?[ds];
           final st = effStatus(row);
-          if ((d.isBefore(start) || d.isAfter(end)) && row == null) { notJoined++; continue; } // not employed — unpaid (rest days too)
+          if ((d.isBefore(start) || d.isAfter(end)) && row == null) { notJoined++; codes.write('J'); continue; } // not employed — unpaid (rest days too)
           if (_isRest(d)) {
             // Rest day is paid only if earned: worked ≥ restMin days in the 6 days
             // before it (worked on the rest day itself also counts as paid).
             final workedToday = st == 'present' || st == 'half_day';
-            if (workedToday || restMin <= 0 || workedBefore(d) >= restMin) { rest++; }
-            else { absent++; used++; restUnearned++; }
+            if (workedToday || restMin <= 0 || workedBefore(d) >= restMin) { rest++; codes.write('O'); }
+            else { absent++; used++; restUnearned++; codes.write('N'); }
             continue;
           }
-          if (st == 'present') { present++; }
-          else if (st == 'half_day') { half++; used += 0.5; }
+          if (st == 'present') { present++; codes.write('P'); }
+          else if (st == 'half_day') { half++; used += 0.5; codes.write('H'); }
           // Leave = approved leave: deducted like any day off (no penalty).
           // The monthly paid-leave allowance is paid separately.
-          else if (st == 'leave') { absent++; used++; apprLeave++; }
-          else if (st == 'holiday') { holiday++; }
-          else if (st == 'rest_day') { rest++; }
+          else if (st == 'leave') { absent++; used++; apprLeave++; codes.write('L'); }
+          else if (st == 'holiday') { holiday++; codes.write('O'); }
+          else if (st == 'rest_day') { rest++; codes.write('O'); }
           else if (st == 'absent') {
-            if (row?['is_penalty'] == true) { penalty++; used++; }
+            if (row?['is_penalty'] == true) { penalty++; used++; codes.write('X'); }
             else {
-              absent++; used++;
+              absent++; used++; codes.write('A');
               if (row?['review_status'] == 'excused') apprLeave++;
               if (row?['review_status'] == 'unapproved') unappr++;
               // Unapproved absence = 1 + 1. Add the extra day when no penalty
@@ -392,7 +393,7 @@ class _State extends ConsumerState<HrPayrollScreen> {
               if (row?['review_status'] == 'unapproved' && !penaltyFor.contains('$empId|$ds')) { penalty += extraPerUnapproved; used += extraPerUnapproved; }
             }
           }
-          else { absent++; used++; } // no record on a past working day = absent
+          else { absent++; used++; codes.write('A'); } // no record on a past working day = absent
         }
         final unpaid = absent + penalty + notJoined + 0.5 * half;
 
@@ -448,7 +449,7 @@ class _State extends ConsumerState<HrPayrollScreen> {
           'allowances': allowances, 'bonus': bonus, 'other_deduction': otherDed, 'advance': advance,
           'notjoined_days': notJoined, 'approved_leave_days': apprLeave, 'unapproved_days': unappr,
           'rest_unearned_days': restUnearned, 'paid_leave_quota': quota, 'paid_leave_used': used,
-          'leave_bonus_days': bonusDays, 'leave_bonus': _r2(leaveBonus.toDouble()),
+          'day_codes': codes.toString(), 'leave_bonus_days': bonusDays, 'leave_bonus': _r2(leaveBonus.toDouble()),
           if (bal != null) 'advance_balance': _r2(bal),
           if (bal != null) 'advance_account_id': advAcct[empId],
           'gross': _r2(gross), 'total_deduction': _r2(totalDed), 'net': _r2(net),
@@ -1202,75 +1203,285 @@ class _State extends ConsumerState<HrPayrollScreen> {
     html.window.open(url, '_blank');
   }
 
-  void _printPayslip(Map<String, dynamic> item) {
+  /// Asks which language the payslip should be printed in, then opens it.
+  Future<void> _printPayslip(Map<String, dynamic> item) async {
+    if (_run == null) return;
+    final ur = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
+          Text('Print payslip in which language?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          SizedBox(height: 4),
+          Directionality(textDirection: TextDirection.rtl, child: Text('پرچی کس زبان میں چاہیے؟', style: TextStyle(fontSize: 18))),
+        ]),
+        content: SizedBox(
+          width: 420,
+          child: Row(children: [
+            Expanded(child: OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(76), side: const BorderSide(width: 2, color: Colors.black87)),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Column(mainAxisSize: MainAxisSize.min, children: const [
+                Text('English', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.black87)),
+                Text('Simple, big numbers', style: TextStyle(fontSize: 12, color: Colors.black54)),
+              ]),
+            )),
+            const SizedBox(width: 12),
+            Expanded(child: ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(76), backgroundColor: Colors.black87),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Column(mainAxisSize: MainAxisSize.min, children: const [
+                Text('اردو', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
+                Text('Urdu + English, with calendar', style: TextStyle(fontSize: 12, color: Colors.white70)),
+              ]),
+            )),
+          ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
+      ),
+    );
+    if (ur == null) return;
+    _openPayslip(item, ur);
+  }
+
+  static const _urMonths = ['جنوری', 'فروری', 'مارچ', 'اپریل', 'مئی', 'جون', 'جولائی', 'اگست', 'ستمبر', 'اکتوبر', 'نومبر', 'دسمبر'];
+  static const _urWeek = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
+
+  /// Plain-language payslip: English (big numbers) or Urdu + English (with calendar).
+  /// Rows that are zero are not printed.
+  void _openPayslip(Map<String, dynamic> item, bool ur) {
     final run = _run; if (run == null) return;
     final emp = _empById[item['employee_id']] ?? {};
     final name = _esc(emp['full_name'] as String?);
     final code = _esc(emp['employee_code'] as String?);
     final dept = _esc(_deptName[emp['department_id']] ?? '');
-    final bank = _esc(emp['bank_name'] as String?);
-    final acct = _esc(emp['bank_account'] as String?);
     double v(String k) => (item[k] as num?)?.toDouble() ?? 0;
-    String row(String k, num val, {bool ded = false, bool bold = false}) =>
-        '<tr><td>${_esc(k)}</td><td style="text-align:right${bold ? ';font-weight:700' : ''}">${ded ? _neg(val, _nf2) : _nf2.format(val)}</td></tr>';
+    final money = NumberFormat('#,##0.00');
+    String n(num x) => money.format(x);
+    String d(num x) => _nf2.format(x);
+    String days(num x) => '${d(x)} ${x == 1 ? 'day' : 'days'}';
+    String urDays(num x) => '${d(x)} دن';
 
-    final content = '''<!DOCTYPE html><html><head><meta charset="utf-8"><title>Payslip — $name — ${run['period']}</title>
-<style>@page{margin:16mm}*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:0}
-.org{font-size:12px;color:#244C97;font-weight:700;text-transform:uppercase;letter-spacing:.5px}
-h1{font-size:20px;margin:2px 0 2px}
-.sub{font-size:12px;color:#555;margin-bottom:12px}
-.grid{display:flex;gap:24px;margin-bottom:14px}
-.card{flex:1;border:1px solid #ddd;border-radius:8px;padding:10px}
-.card h3{font-size:11px;margin:0 0 6px;color:#666;text-transform:uppercase}
-.meta{font-size:12px;line-height:1.6}
-table{width:100%;border-collapse:collapse;font-size:12px}
-th{text-align:left;background:#f4f6fa;padding:5px 8px;border-bottom:1px solid #ccc;font-size:11px}
-td{padding:5px 8px;border-bottom:1px solid #eee}
-.two{display:flex;gap:24px}
-.net{margin-top:14px;padding:10px 14px;background:#244C97;color:#fff;border-radius:8px;display:flex;justify-content:space-between;font-size:16px;font-weight:800}
-.sign{margin-top:44px;display:flex;justify-content:space-between;font-size:11px;color:#444}
-.sign div{border-top:1px solid #999;padding-top:4px;width:40%}
-.foot{margin-top:16px;font-size:10px;color:#888}
+    final status = run['status'] as String? ?? 'draft';
+    final statusEn = status == 'draft' ? 'Draft' : (status == 'paid' ? 'Paid' : 'Finalized');
+    final period = run['period'] as String;
+    final p = DateTime.tryParse('$period-01');
+    final monthEn = _periodLabel(period);
+    final monthUr = p == null ? period : '${_urMonths[p.month - 1]} ${p.year}';
+
+    // ── day counts ──
+    final perDay = v('per_day');
+    final quota = v('paid_leave_quota');
+    final unpaid = v('unpaid_days');
+    final nj = v('notjoined_days');
+    final appr = v('approved_leave_days');
+    final restU = v('rest_unearned_days');
+    final penalty = v('penalty_days');
+    final half = v('half_days');
+    final absentPlain = (v('absent_days') - appr - restU) < 0 ? 0.0 : (v('absent_days') - appr - restU);
+    final offDays = v('holiday_days') + v('restday_days');
+
+    // ── money rows: additions first, then deductions in brackets ──
+    final rows = <String>[];
+    String rowHtml(String sign, String main, String small, String amount, {String? urSub, String cls = ''}) {
+      final ic = sign == '•' ? 'ic o' : 'ic';
+      return '<div class="r $cls"><div class="$ic">$sign</div><div class="lb"><div class="m">${_esc(main)}</div>'
+          '${urSub != null && urSub.isNotEmpty ? '<div class="m2">${_esc(urSub)}</div>' : ''}'
+          '${small.isNotEmpty ? '<div class="s">${_esc(small)}</div>' : ''}</div><div class="am">$amount</div></div>';
+    }
+    // en: main = English, small = detail.  ur: main = Urdu, small = English label (+ detail).
+    void add(String sign, String en, String urText, {String enSub = '', String urSub = '', required String amount}) {
+      if (ur) {
+        rows.add(rowHtml(sign, urText, [en, enSub].where((s) => s.isNotEmpty).join(' · '), amount, urSub: urSub));
+      } else {
+        rows.add(rowHtml(sign, en, enSub, amount));
+      }
+    }
+    final parts = <List<String>>[
+      if (appr > 0) [days(appr).replaceAll(' day', ' leave day'), '${d(appr)} چھٹی'],
+      if (absentPlain > 0) ['${d(absentPlain)} absent', '${d(absentPlain)} غیر حاضر'],
+      if (penalty > 0) ['${d(penalty)} extra (unapproved absence)', '${d(penalty)} اضافی (بغیر اجازت غیر حاضری)'],
+      if (restU > 0) ['${d(restU)} off day not paid', '${d(restU)} آف دن، تنخواہ نہیں'],
+      if (half > 0) ['${d(half)} half day', '${d(half)} آدھا دن'],
+    ];
+    final absDays = unpaid - nj;
+    final absAmount = v('absence_deduction') - perDay * nj;
+
+    add('•', 'Your monthly salary', 'ماہانہ تنخواہ', amount: n(v('basic')));
+    if (v('leave_bonus') > 0) {
+      add('+', 'Bonus: ${days(quota)} paid leave', 'بونس: ${urDays(quota)}',
+          enSub: '${d(quota)} x Rs ${n(perDay)}', amount: n(v('leave_bonus')));
+    }
+    if (v('bonus') > 0) add('+', 'Extra bonus', 'اضافی بونس', amount: n(v('bonus')));
+    if (v('allowances') > 0) add('+', 'Allowances', 'الاؤنس', amount: n(v('allowances')));
+    if (absDays > 0 || absAmount > 0) {
+      add('−', 'Deduction: ${days(absDays)} not paid', 'کٹوتی: ${urDays(absDays)}',
+          enSub: parts.isEmpty ? '' : '${d(absDays)} = ${parts.map((e) => e[0]).join(' + ')}',
+          amount: '(${n(absAmount)})');
+    }
+    if (nj > 0) {
+      add('−', 'Not employed: ${days(nj)}', 'ملازمت سے باہر: ${urDays(nj)}', enSub: 'before joining / after leaving', amount: '(${n(perDay * nj)})');
+    }
+    if (v('advance') > 0) {
+      final bal = item['advance_balance'] == null ? null : v('advance_balance') - v('advance');
+      add('−', 'Advance / loan taken back', 'ایڈوانس / قرض کی واپسی',
+          enSub: bal == null ? '' : 'Still to pay after this slip: Rs ${n(bal)}',
+          urSub: bal == null ? '' : 'اس کے بعد باقی: Rs ${n(bal)}',
+          amount: '(${n(v('advance'))})');
+    }
+    if (v('other_deduction') > 0) add('−', 'Other deduction', 'دوسری کٹوتی', amount: '(${n(v('other_deduction'))})');
+    rows.add(rowHtml('=', ur ? 'آپ کو ملیں گے' : 'You get', ur ? 'You get' : '', n(v('net')), cls: 'tot'));
+
+    // ── day tiles (only the ones that have days) ──
+    final tiles = <List<Object>>[
+      [v('present_days'), 'Came to work', 'حاضر دن', 'tp', '✓'],
+      [absentPlain, 'Absent', 'غیر حاضر', 'ta', '✕'],
+      [appr, 'Leave', 'چھٹی', 'tl', 'L'],
+      [restU, 'Off day not paid', 'آف دن، تنخواہ نہیں', 'tn', ''],
+      [half, 'Half day', 'آدھا دن', 'tp', ''],
+      [offDays, 'Off days', 'آف دن', 'to', ''],
+      [nj, 'Not employed', 'ملازمت سے باہر', 'to', ''],
+    ].where((t) => (t[0] as double) > 0).toList();
+    String tileHtml(List<Object> t) {
+      final c = d(t[0] as double);
+      if (ur) return '<div class="tile ${t[3]}"><div><div class="m">${t[2]}</div><div class="s">${t[1]}</div></div><b>$c</b></div>';
+      final g = (t[4] as String).isEmpty ? '' : '${t[4]} ';
+      return '<div class="tile ${t[3]}"><b>$c</b><span>$g${t[1]}</span></div>';
+    }
+
+    // ── calendar (Urdu layout, needs the day codes saved when the payroll was generated) ──
+    final codes = '${item['day_codes'] ?? ''}';
+    final calDays = v('calendar_days').toInt();
+    String calendar = '';
+    if (ur && p != null && codes.length == calDays) {
+      final lead = p.weekday % 7; // Sunday first
+      final cells = StringBuffer();
+      for (final w in _urWeek) { cells.write('<div class="hh">$w</div>'); }
+      for (var i = 0; i < lead; i++) { cells.write('<div></div>'); }
+      for (var i = 0; i < calDays; i++) {
+        final c = codes[i];
+        final cls = {'A': 'a', 'X': 'a', 'L': 'l', 'O': 'o', 'N': 'n', 'H': 'h', 'J': 'o'}[c] ?? '';
+        final glyph = {'P': '✓', 'A': '✕', 'X': '✕', 'L': 'L', 'O': 'off', 'N': 'off ✕', 'H': '½', 'J': '–'}[c] ?? '';
+        cells.write('<div class="day $cls"><span>${i + 1}</span><span class="gl">$glyph</span></div>');
+      }
+      calendar = '<div class="cal"><div class="m">آپ کی حاضری <span class="s" style="display:inline">Attendance</span></div>'
+          '<div class="g">$cells</div>'
+          '<div class="lg"><span>✓ حاضر</span><span>✕ غیر حاضر</span><span>L چھٹی</span><span>off آف دن</span><span>off ✕ آف دن، تنخواہ نہیں</span></div></div>';
+    }
+
+    // ── one plain sentence ──
+    String inShort = '';
+    if (v('leave_bonus') > 0 && unpaid > 0) {
+      final lost = unpaid - quota;
+      final lostAmt = lost > 0 ? lost * perDay : 0;
+      if (ur) {
+        inShort = lost > 0
+            ? 'ہر مہینے ${urDays(quota)} کا بونس ملتا ہے۔ ${urDays(unpaid)} کٹے، اس لیے اصل میں صرف ${urDays(lost)} کے پیسے کٹے (Rs ${n(lostAmt)})۔'
+            : 'ہر مہینے ${urDays(quota)} کا بونس ملتا ہے۔ کٹوتی کے دن بونس سے پورے ہو گئے، اصل میں کوئی پیسے نہیں کٹے۔';
+      } else {
+        inShort = lost > 0
+            ? '<b>In short:</b> You get ${days(quota)} of bonus every month. ${days(unpaid)} were deducted, so only <b>${days(lost)}</b> is really lost (Rs ${n(lostAmt)}).'
+            : '<b>In short:</b> ${days(unpaid)} were deducted, but your ${days(quota)} of bonus cover them. Nothing is really lost.';
+      }
+    }
+
+    final remarks = (item['remarks'] as String?) ?? '';
+    final head = ur
+        ? '<div class="hd"><div><div class="org en">${_esc(_orgName)}</div><h1>تنخواہ کی تفصیل</h1><div class="sm en" style="text-align:right">Salary Slip</div></div>'
+            '<div style="text-align:left"><div class="sm">مہینہ</div><div class="mo">$monthUr</div><div class="sm en">$monthEn · $statusEn</div></div></div>'
+        : '<div class="hd"><div><div class="org">${_esc(_orgName)}</div><h1>Salary Slip</h1></div>'
+            '<div style="text-align:right"><div class="sm">Salary for the month of</div><div class="mo">$monthEn</div><div class="sm">Status: $statusEn</div></div></div>';
+    final who = ur
+        ? '<div class="box"><div><div class="sm">ملازم کا نام <span class="en" style="font-size:13px">Name</span></div><div class="nm">$name</div></div>'
+            '<div class="sm" style="line-height:1.9">${code.isEmpty ? '' : 'ملازم نمبر: <b class="en">$code</b><br>'}${dept.isEmpty ? '' : 'شعبہ: <b>$dept</b>'}</div></div>'
+        : '<div class="box"><div><div class="sm">Name</div><div class="nm">$name</div></div>'
+            '<div class="sm" style="text-align:right;line-height:1.7">${code.isEmpty ? '' : 'Employee no: <b>$code</b><br>'}${dept.isEmpty ? '' : 'Department: <b>$dept</b>'}</div></div>';
+    final getBox = '<div class="get"><div><div class="t">${ur ? 'آپ کو ملنے والی رقم' : 'YOU GET'}</div>'
+        '<div class="sm en">${ur ? 'YOU GET' : 'This is the money paid to you'}</div></div><div class="a">Rs ${n(v('net'))}</div></div>';
+    final daysBlock = ur
+        ? '<div class="two">${calendar.isEmpty ? '' : calendar}<div class="tcol" ${calendar.isEmpty ? 'style="display:grid;grid-template-columns:1fr 1fr"' : ''}>${tiles.map(tileHtml).join()}</div></div>'
+        : '<h2>Your days in $monthEn <span class="sm">(${calDays} days)</span></h2><div class="tiles" style="grid-template-columns:repeat(${tiles.length < 4 ? 4 : tiles.length},minmax(0,1fr))">${tiles.map(tileHtml).join()}</div>';
+    final moneyHead = ur ? '<h2>رقم کیسے بنی؟ <span class="sm en">How we worked it out</span></h2>' : '<h2>How we worked it out</h2>';
+    final sign = ur
+        ? '<div class="sign"><div>ملازم کے دستخط</div><div>منظور کنندہ کے دستخط</div></div>'
+        : '<div class="sign"><div>Employee signature</div><div>Authorised signature</div></div>';
+
+    final content = '''<!DOCTYPE html><html lang="${ur ? 'ur' : 'en'}"><head><meta charset="utf-8"><title>Payslip — $name — ${run['period']}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+@page{size:A4;margin:12mm}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;color:#111;font-family:Inter,Arial,Helvetica,sans-serif}
+body.ur{direction:rtl;font-family:'Noto Naskh Arabic',Inter,Arial,sans-serif}
+.en{font-family:Inter,Arial,sans-serif;direction:ltr}
+.hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:8px;margin-bottom:10px}
+.org{font-size:15px;font-weight:800;letter-spacing:2px;color:#1d4ed8;text-transform:uppercase}
+h1{margin:2px 0 0;font-size:40px;font-weight:800;line-height:1.25}
+body.ur h1{font-size:36px;font-weight:700;line-height:1.5}
+.sm{font-size:15px;color:#444;font-weight:600}
+.mo{font-size:28px;font-weight:800;line-height:1.35}
+.box{border:2px solid #111;border-radius:10px;padding:8px 18px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.nm{font-size:28px;font-weight:800;direction:ltr;font-family:Inter,Arial,sans-serif}
+body.ur .nm{text-align:right}
+.get{border:5px solid #111;border-radius:14px;padding:10px 22px;background:#fef9c3;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.get .t{font-size:28px;font-weight:800}
+body.ur .get .t{font-size:32px;font-weight:700;line-height:1.5}
+.get .a{font-size:46px;font-weight:800;line-height:1;direction:ltr;font-family:Inter,Arial,sans-serif}
+h2{font-size:20px;font-weight:800;margin:12px 0 6px}
+body.ur h2{font-weight:700;line-height:1.5}
+.tbl{border:2px solid #111;border-radius:10px;overflow:hidden}
+.r{display:flex;align-items:center;gap:14px;padding:6px 16px;border-bottom:1px solid #999;break-inside:avoid}
+.ic{width:34px;height:34px;border-radius:50%;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;direction:ltr;flex:none;font-family:Inter,Arial,sans-serif}
+.ic.o{background:#fff;color:#111;border:2px solid #111}
+.lb{flex:1}
+.m{font-size:19px;font-weight:600}
+body.ur .m{font-size:20px;font-weight:700;line-height:1.4}
+.m2{font-size:15px;color:#444;line-height:1.4}
+.s{font-size:14px;color:#444;direction:ltr;font-family:Inter,Arial,sans-serif}
+body.ur .s{text-align:right}
+.am{font-size:22px;font-weight:800;direction:ltr;font-family:Inter,Arial,sans-serif}
+.r.tot{border-top:4px solid #111;border-bottom:0;background:#fef9c3}
+.r.tot .m{font-weight:800;font-size:21px}
+.r.tot .am{font-size:26px}
+.tiles{display:grid;gap:10px}
+.tile{border:2px solid #111;border-radius:10px;padding:8px 4px;text-align:center}
+.tile b{display:block;font-size:36px;line-height:1.1;font-weight:800;font-family:Inter,Arial,sans-serif}
+.tile span{display:block;font-size:15px;font-weight:800;margin-top:3px}
+.ta{border-width:4px}
+.tl{border-style:dashed}
+.tn{border:4px double #111}
+.to{border-color:#bbb;background:#f3f4f6}
+.two{display:flex;gap:16px;align-items:stretch;margin-bottom:6px}
+.cal{flex:1.45;border:2px solid #111;border-radius:10px;padding:8px 12px}
+.cal .g{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:4px}
+.hh{text-align:center;font-size:13px;font-weight:700;color:#444}
+.day{height:38px;border:1.5px solid #888;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:14px;font-weight:600;line-height:1.1;direction:ltr;font-family:Inter,Arial,sans-serif}
+.day .gl{font-weight:800}
+.day.a{border:3px solid #111}
+.day.l{border-style:dashed}
+.day.o{background:#f3f4f6;border-color:#bbb;color:#555}
+.day.n{border:3px double #111}
+.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:13px;font-weight:600}
+.tcol{flex:1;display:flex;flex-direction:column;gap:8px}
+.tcol .tile{display:flex;align-items:center;justify-content:space-between;text-align:start;padding:4px 12px;flex:1}
+.tcol .tile b{font-size:30px}
+.note{border:2px solid #111;border-radius:10px;padding:10px 16px;font-size:16px;line-height:1.7;font-weight:600;margin-top:12px}
+.sign{margin-top:34px;display:flex;gap:40px;font-size:15px;font-weight:600}
+.sign div{flex:1;border-top:2px solid #111;padding-top:4px}
 ${_printExtrasCss()}
-</style></head><body>
+</style></head><body class="${ur ? 'ur' : 'en'}">
 ${_printWatermark(run)}
-<div class="org">${_esc(_orgName)}</div>
-<h1>Payslip</h1>
-<div class="sub">Pay period: <b>${_esc(_periodLabel(run['period'] as String))}</b> &nbsp;·&nbsp; Status: ${_esc((run['status'] as String? ?? 'draft'))}</div>
-<div class="grid">
-  <div class="card"><h3>Employee</h3><div class="meta"><b>$name</b><br>${[if (code.isNotEmpty) code, if (dept.isNotEmpty) dept].join(' · ')}${(bank.isNotEmpty || acct.isNotEmpty) ? '<br>Bank: $bank $acct' : ''}</div></div>
-  <div class="card"><h3>Attendance</h3><div class="meta">
-    Calendar days: ${v('calendar_days').toInt()}<br>
-    Present: ${_nf2.format(v('present_days'))} · Half day: ${_nf2.format(v('half_days'))} · Leave (L): ${_nf2.format(v('approved_leave_days'))}<br>
-    Absent: ${_nf2.format(v('absent_days') - v('approved_leave_days'))}${v('penalty_days') > 0 ? ' · Extra for unapproved: ${_nf2.format(v('penalty_days'))}' : ''} · Holiday/Rest: ${_nf2.format(v('holiday_days') + v('restday_days'))}${v('leave_days') > 0 ? ' · Paid leave status: ${_nf2.format(v('leave_days'))}' : ''}<br>
-    ${v('notjoined_days') > 0 ? 'Not employed (before joining / after leaving): ${_nf2.format(v('notjoined_days'))}<br>' : ''}${v('rest_unearned_days') > 0 ? 'Rest days not earned: ${_nf2.format(v('rest_unearned_days'))}<br>' : ''}Unpaid days: <b>${_nf2.format(v('unpaid_days'))}</b> · Per-day: ${_nf2.format(v('per_day'))}<br>
-    <span style="color:#b91c1c">${_esc(_deductionSummary(item))}</span><br>
-    Paid leave: ${_days(v('paid_leave_quota'))} · covers ${_nf2.format(v('paid_leave_used') < v('paid_leave_quota') ? v('paid_leave_used') : v('paid_leave_quota'))} absent · unused ${_nf2.format(v('leave_bonus_days'))} paid extra
-  </div></div>
-</div>
-<div class="two">
-  <div style="flex:1"><table><thead><tr><th>Earnings</th><th style="text-align:right">Amount</th></tr></thead><tbody>
-    ${row('Basic', v('basic'))}
-    ${v('leave_bonus') > 0 ? row(_plLabel(item), v('leave_bonus')) : ''}
-    ${row('Allowances', v('allowances'))}
-    ${row('Bonus', v('bonus'))}
-    ${row('Gross', v('gross'), bold: true)}
-  </tbody></table></div>
-  <div style="flex:1"><table><thead><tr><th>Deductions</th><th style="text-align:right">Amount</th></tr></thead><tbody>
-    ${row('Absence (${_days(v('unpaid_days') - v('notjoined_days'))})', v('absence_deduction') - v('per_day') * v('notjoined_days'), ded: true)}
-    ${v('notjoined_days') > 0 ? row('Not employed (${_days(v('notjoined_days'))})', v('per_day') * v('notjoined_days'), ded: true) : ''}
-    ${row('Other deduction', v('other_deduction'), ded: true)}
-    ${row('Advance / loan', v('advance'), ded: true)}
-    ${item['advance_balance'] != null ? '<tr><td colspan="2" style="font-size:10px;color:#666">Advance outstanding ${_nf2.format(v('advance_balance'))} · balance after this payslip ${_nf2.format(v('advance_balance') - v('advance'))}</td></tr>' : ''}
-    ${row('Total deductions', v('total_deduction'), ded: true, bold: true)}
-  </tbody></table></div>
-</div>
-<div class="net"><span>NET PAY</span><span>${_nf2.format(v('net'))}</span></div>
-${(item['remarks'] != null && (item['remarks'] as String).isNotEmpty) ? '<div style="margin-top:10px;font-size:11px"><b>Remarks:</b> ${_esc(item['remarks'] as String?)}</div>' : ''}
-${_printFootprints(run)}
-<div class="sign"><div>Employee signature</div><div>Authorised signature</div></div>
+$head
+$who
+$getBox
+$daysBlock
+$moneyHead
+<div class="tbl">${rows.join()}</div>
+${inShort.isEmpty ? '' : '<div class="note">$inShort</div>'}
+${remarks.isEmpty ? '' : '<div style="margin-top:10px;font-size:14px"><b>Remarks:</b> ${_esc(remarks)}</div>'}
+<div class="en">${_printFootprints(run)}</div>
+$sign
 ${_noteHtml(_slipNote)}
-<script>window.onload=function(){window.print();}</script>
+<script>window.onload=function(){(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(function(){setTimeout(function(){window.print();},250);});}</script>
 </body></html>''';
     _open(content);
   }
