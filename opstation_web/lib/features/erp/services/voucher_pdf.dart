@@ -229,6 +229,7 @@ class VoucherPdf {
     List<VoucherLine>? focLines, // free-of-cost lines, rendered in their own block
     double? subtotal,
     double? discountTotal,
+    double? gstTotal, // sales tax (quotations); printed only when given
     double? grandTotal,
     String? preparedBy,
     String? createdAt,
@@ -266,7 +267,7 @@ class VoucherPdf {
       customerAddress: customerAddress, customerContact: customerContact, customerPhone: customerPhone,
       salespersonName: salespersonName,
       status: status, remarks: remarks, lines: lines, focLines: focLines,
-      subtotal: subtotal, discountTotal: discountTotal, grandTotal: grandTotal,
+      subtotal: subtotal, discountTotal: discountTotal, gstTotal: gstTotal, grandTotal: grandTotal,
       preparedBy: preparedBy, createdAt: createdAt,
       approvedBy: approvedBy, approvedAt: approvedAt,
       approvedSignatureUrl: approvedSignatureUrl, stampUrl: stampUrl,
@@ -438,6 +439,7 @@ class VoucherPdf {
     List<VoucherLine>? focLines, // free-of-cost lines, rendered in their own block
     double? subtotal,
     double? discountTotal,
+    double? gstTotal, // sales tax (quotations); printed only when given
     double? grandTotal,
     String? preparedBy,
     String? createdAt,
@@ -474,7 +476,7 @@ class VoucherPdf {
       customerAddress: customerAddress, customerContact: customerContact, customerPhone: customerPhone,
       salespersonName: salespersonName,
       status: status, remarks: remarks, lines: lines, focLines: focLines,
-      subtotal: subtotal, discountTotal: discountTotal, grandTotal: grandTotal,
+      subtotal: subtotal, discountTotal: discountTotal, gstTotal: gstTotal, grandTotal: grandTotal,
       preparedBy: preparedBy, createdAt: createdAt,
       approvedBy: approvedBy, approvedAt: approvedAt,
       approvedSignatureUrl: approvedSignatureUrl, stampUrl: stampUrl,
@@ -506,6 +508,7 @@ class VoucherPdf {
     List<VoucherLine>? focLines, // free-of-cost lines, rendered in their own block
     double? subtotal,
     double? discountTotal,
+    double? gstTotal, // sales tax (quotations); printed only when given
     double? grandTotal,
     String? preparedBy,
     String? createdAt,
@@ -763,6 +766,7 @@ class VoucherPdf {
                 if (subtotal != null) _totalRow('Subtotal', _n4(subtotal)),
                 if (discountTotal != null && discountTotal > 0)
                   _totalRow('Discount', '- ${_n4(discountTotal)}', color: PdfColors.orange),
+                if (gstTotal != null && gstTotal > 0) _totalRow('GST', '+ ${_n4(gstTotal)}'),
                 if (grandTotal != null) ...[
                   pw.Divider(color: _border, height: 8),
                   _totalRow('Grand Total', _n4(grandTotal), bold: true),
@@ -1051,6 +1055,7 @@ class VoucherPdf {
     // line. SKU sits on the same line in small grey text. Discount columns are
     // dropped when no line has a discount.
     final hasDisc = hasMoney && lines.any((l) => (l.discountPct ?? 0) != 0);
+    final hasGst = hasMoney && lines.any((l) => (l.gstPct ?? 0) > 0);
     // (header, width or null for flex, right-aligned)
     final cols = <(String, double?, bool)>[
       ('#', 20.0, false),
@@ -1060,6 +1065,7 @@ class VoucherPdf {
       if (hasMoney) ('Rate', 56.0, true),
       if (hasDisc) ('Disc %', 38.0, true),
       if (hasDisc) ('Net Rate', 56.0, true),
+      if (hasGst) ('GST %', 38.0, true),
       if (hasMoney) ('Amount', 66.0, true),
     ];
     const cellPad = pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4.5);
@@ -1117,6 +1123,7 @@ class VoucherPdf {
                 if (hasMoney) cell(l.unitPrice != null ? _n4(l.unitPrice) : '-', true),
                 if (hasDisc) cell((l.discountPct ?? 0) != 0 ? '${_n4(l.discountPct)}%' : '-', true),
                 if (hasDisc) cell(net != null ? _n4(net) : '-', true),
+                if (hasGst) cell((l.gstPct ?? 0) > 0 ? '${_n4(l.gstPct)}%' : '-', true),
                 if (hasMoney) cell(l.lineTotal != null ? _n4(l.lineTotal) : '-', true),
               ],
             );
@@ -1134,6 +1141,7 @@ class VoucherLine {
   final double? unitPrice;
   final double? discountPct;
   final double? lineTotal;
+  final double? gstPct; // quotations only
 
   VoucherLine({
     required this.product,
@@ -1143,5 +1151,6 @@ class VoucherLine {
     this.unitPrice,
     this.discountPct,
     this.lineTotal,
+    this.gstPct,
   });
 }

@@ -139,6 +139,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           'qtyCtrl': TextEditingController(text: (l['quantity'] as num?)?.toString() ?? '1'),
           'priceCtrl': TextEditingController(text: (l['unit_price'] as num?)?.toStringAsFixed(2) ?? '0'),
           'discCtrl': TextEditingController(text: (l['discount'] as num?)?.toString() ?? '0'),
+          'gstCtrl': TextEditingController(text: ((l['gst_pct'] as num?) ?? 0) > 0 ? _q(l['gst_pct'] as num) : ''),
+          'gstFocus': FocusNode(),
           'qtyFocus': FocusNode(),
           'priceFocus': FocusNode(),
           'discFocus': FocusNode(),
@@ -150,6 +152,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       (c['qtyCtrl'] as TextEditingController).dispose();
       (c['priceCtrl'] as TextEditingController).dispose();
       (c['discCtrl'] as TextEditingController).dispose();
+      (c['gstCtrl'] as TextEditingController).dispose();
+      (c['gstFocus'] as FocusNode).dispose();
       (c['qtyFocus'] as FocusNode).dispose();
       (c['priceFocus'] as FocusNode).dispose();
       (c['discFocus'] as FocusNode).dispose();
@@ -163,6 +167,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       (c['qtyCtrl'] as TextEditingController).dispose();
       (c['priceCtrl'] as TextEditingController).dispose();
       (c['discCtrl'] as TextEditingController).dispose();
+      (c['gstCtrl'] as TextEditingController).dispose();
+      (c['gstFocus'] as FocusNode).dispose();
       (c['qtyFocus'] as FocusNode).dispose();
       (c['priceFocus'] as FocusNode).dispose();
       (c['discFocus'] as FocusNode).dispose();
@@ -185,6 +191,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       (c['qtyCtrl'] as TextEditingController).dispose();
       (c['priceCtrl'] as TextEditingController).dispose();
       (c['discCtrl'] as TextEditingController).dispose();
+      (c['gstCtrl'] as TextEditingController).dispose();
+      (c['gstFocus'] as FocusNode).dispose();
       (c['qtyFocus'] as FocusNode).dispose();
       (c['priceFocus'] as FocusNode).dispose();
       (c['discFocus'] as FocusNode).dispose();
@@ -289,6 +297,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       // self-heals historical rows with no SQL backfill.
       final qids = list.map((r) => r['id'] as String).toList();
       final Map<String, double> subtotals = {};
+      final Map<String, double> gstRaw = {}; // GST on line totals, before the global-discount share
       if (qids.isNotEmpty) {
         // The ids go in the web address; with a few hundred quotations the
         // address got too long for the relay (HTTP 414) and the whole list
@@ -299,13 +308,16 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         ];
         final parts = await Future.wait(batches.map((b) => _client
             .from('quotation_items')
-            .select('quotation_id, line_total')
+            .select('quotation_id, line_total, gst_pct')
             .inFilter('quotation_id', b)));
         final items = <dynamic>[for (final part in parts) ...(part as List)];
         for (final it in items) {
           final qid = it['quotation_id'] as String?;
           if (qid == null) continue;
-          subtotals[qid] = (subtotals[qid] ?? 0) + ((it['line_total'] as num?)?.toDouble() ?? 0);
+          final lt = (it['line_total'] as num?)?.toDouble() ?? 0;
+          subtotals[qid] = (subtotals[qid] ?? 0) + lt;
+          final gp = (it['gst_pct'] as num?)?.toDouble() ?? 0;
+          if (gp > 0) gstRaw[qid] = (gstRaw[qid] ?? 0) + lt * gp.clamp(0, 100) / 100;
         }
       }
       for (final r in list) {
@@ -313,7 +325,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         final gd = (r['global_discount'] as num?)?.toDouble() ?? 0;
         final gdt = r['global_discount_type'] as String? ?? 'fixed';
         final gdAmt = gdt == 'percent' ? sub * gd.clamp(0, 100) / 100 : gd.clamp(0, sub);
-        r['_value'] = sub - gdAmt;
+        final gst = sub > 0 ? (gstRaw[r['id']] ?? 0) * (1 - gdAmt / sub) : 0.0;
+        r['_value'] = sub - gdAmt + gst;
       }
 
       setState(() => _list = list);
@@ -343,10 +356,23 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
     return raw.clamp(0, _linesSubtotal);
   }
 
-  double get _grandTotal => _linesSubtotal - _globalDiscAmt;
+  // GST per line = GST % of the line total after its own discount and its share of the global discount.
+  double _gstAmt(Map<String, dynamic> l) {
+    final pct = ((l['gst_pct'] as num?)?.toDouble() ?? 0).clamp(0, 100);
+    if (pct <= 0) return 0;
+    final sub = _linesSubtotal;
+    final keep = sub > 0 ? 1 - _globalDiscAmt / sub : 1.0;
+    return _lineTotal(l) * keep * pct / 100;
+  }
 
-  // Kept for existing callers (POS/print totals): the final payable.
-  double get _docTotal => _grandTotal;
+  double get _gstTotal => _lines.fold(0.0, (s, l) => s + _gstAmt(l));
+  bool get _hasGst => _lines.any((l) => ((l['gst_pct'] as num?) ?? 0) > 0);
+
+  // What the customer pays: lines after discounts, plus GST.
+  double get _grandTotal => _linesSubtotal - _globalDiscAmt + _gstTotal;
+
+  // Total WITHOUT GST. This is what goes to the Sales Order, which has no GST column.
+  double get _docTotal => _linesSubtotal - _globalDiscAmt;
 
   // ── New / open / edit ────────────────────────────────────────────────────
   void _newDoc() {
@@ -355,6 +381,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         'customer_id': null,
         'customer_name_text': null,
         'customer_phone_text': null,
+        'customer_address_text': null,
         'branch_id': branchId,
         'voucher_date': DateTime.now(),
         'valid_until': null,
@@ -396,6 +423,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           'customer_id': row['customer_id'],
           'customer_name_text': row['customer_name_text'],
           'customer_phone_text': row['customer_phone_text'],
+          'customer_address_text': row['customer_address_text'],
+          '_had_addr': row['customer_address_text'] != null,
           'branch_id': row['branch_id'],
           'voucher_number': row['voucher_number'],
           'voucher_date': row['voucher_date'] != null ? DateTime.parse(row['voucher_date'] as String) : DateTime.now(),
@@ -413,6 +442,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
               'unit_price': (it['unit_price'] as num?)?.toDouble() ?? 0,
               'discount': (it['discount'] as num?)?.toDouble() ?? 0,
               'discount_type': it['discount_type'] ?? 'fixed',
+              'gst_pct': (it['gst_pct'] as num?)?.toDouble() ?? 0,
             }).toList();
         _notesCtrl.text = row['notes'] as String? ?? '';
         _globalDiscCtrl.text = ((row['global_discount'] as num?)?.toDouble() ?? 0).toString();
@@ -449,6 +479,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
               'rate': (l['unit_price'] as num?)?.toDouble() ?? 0,
               'disc': (l['discount'] as num?)?.toDouble() ?? 0,
               'dtype': l['discount_type'] ?? 'fixed',
+              'gst': (l['gst_pct'] as num?)?.toDouble() ?? 0,
             },
         ],
       };
@@ -488,6 +519,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         String dt(Map l) => (l['disc'] as num) == 0 ? 'none' : '${_q(l['disc'] as num)}${l['dtype'] == 'percent' ? '%' : ' Rs'}';
         parts.add('discount ${dt(o)} → ${dt(n)}');
       }
+      if ((o['gst'] ?? 0) != (n['gst'] ?? 0)) parts.add('GST ${_q((o['gst'] ?? 0) as num)}% → ${_q((n['gst'] ?? 0) as num)}%');
       if (o['name'] != n['name']) parts.add('name "${o['name']}" → "${n['name']}"');
       if (parts.isNotEmpty) out.add('~ ${n['name']}: ${parts.join(', ')}');
     }
@@ -673,6 +705,11 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         // One-off prospect name; null whenever a real customer is linked.
         'customer_name_text': _doc!['customer_id'] == null ? _doc!['customer_name_text'] : null,
         'customer_phone_text': _doc!['customer_id'] == null ? _doc!['customer_phone_text'] : null,
+        // Only sent when there is an address (or one was saved before), so a save never depends on the new column otherwise.
+        if (_doc!['customer_id'] == null && '${_doc!['customer_address_text'] ?? ''}'.trim().isNotEmpty)
+          'customer_address_text': '${_doc!['customer_address_text']}'.trim()
+        else if (_doc!['_had_addr'] == true)
+          'customer_address_text': null,
         'voucher_number': vnum,
         'voucher_date': DateFormat('yyyy-MM-dd').format(_doc!['voucher_date'] as DateTime),
         'valid_until': _doc!['valid_until'] != null ? DateFormat('yyyy-MM-dd').format(_doc!['valid_until'] as DateTime) : null,
@@ -714,6 +751,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
             'discount': (l['discount'] as num?)?.toDouble() ?? 0,
             'discount_type': l['discount_type'] ?? 'fixed',
             'line_total': _lineTotal(l),
+            if (((l['gst_pct'] as num?) ?? 0) > 0) 'gst_pct': (l['gst_pct'] as num).toDouble(),
           }).toList();
       try {
         await _client.from('quotation_items').insert(itemRows);
@@ -915,8 +953,9 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
     if (picked == null) return;
     final oneOff = picked['_oneOff'] == true;
     if (oneOff) {
-      // Optional phone for the one-off name.
+      // Optional mobile number and address for the one-off name.
       final phoneCtrl = TextEditingController();
+      final addrCtrl = TextEditingController();
       final ok = await showDialog<bool>(
         context: context,
         builder: (c2) => AlertDialog(
@@ -926,7 +965,15 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
               'This name is stored on the quotation only. No customer record is created.',
               style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
             const SizedBox(height: 12),
-            TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone (optional)'), autofocus: true),
+            TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Mobile number (optional)'), autofocus: true, textInputAction: TextInputAction.next),
+            const SizedBox(height: 8),
+            TextField(
+              controller: addrCtrl,
+              decoration: const InputDecoration(labelText: 'Address (optional)'),
+              minLines: 1,
+              maxLines: 3,
+              keyboardType: TextInputType.multiline,
+            ),
           ])),
           actions: [
             TextButton(onPressed: () => Navigator.of(c2).pop(false), child: const Text('Cancel')),
@@ -934,11 +981,15 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           ],
         ),
       );
+      final phoneTxt = phoneCtrl.text.trim(), addrTxt = addrCtrl.text.trim();
+      phoneCtrl.dispose();
+      addrCtrl.dispose();
       if (ok != true) return;
       setState(() {
         _doc!['customer_id'] = null;
         _doc!['customer_name_text'] = picked['_name'] as String?;
-        _doc!['customer_phone_text'] = phoneCtrl.text.trim().isEmpty ? null : phoneCtrl.text.trim();
+        _doc!['customer_phone_text'] = phoneTxt.isEmpty ? null : phoneTxt;
+        _doc!['customer_address_text'] = addrTxt.isEmpty ? null : addrTxt;
       });
       _refreshCustDisc(null, apply: true);
       return;
@@ -948,6 +999,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       _doc!['customer_id'] = picked['id'] as String?;
       _doc!['customer_name_text'] = null;
       _doc!['customer_phone_text'] = null;
+      _doc!['customer_address_text'] = null;
     });
     _refreshCustDisc(_doc!['customer_id'] as String?, apply: true);
   }
@@ -1109,6 +1161,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       final custPhone = _doc!['customer_id'] != null
           ? (_customers.firstWhere((c) => c['id'] == _doc!['customer_id'], orElse: () => {'phone': null})['phone'] as String?)
           : (_doc!['customer_phone_text'] as String?);
+      final custAddress = _doc!['customer_id'] == null ? (_doc!['customer_address_text'] as String?) : null;
       final branchName = _branches.firstWhere((b) => b['id'] == _doc!['branch_id'], orElse: () => {'name': null})['name'] as String?;
 
       double subtotal = 0;
@@ -1133,6 +1186,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           unitPrice: price,
           discountPct: pct,
           lineTotal: gross - da,
+          gstPct: ((l['gst_pct'] as num?) ?? 0).toDouble(),
         );
       }).toList();
 
@@ -1174,16 +1228,18 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
             validUntil: validUntil,
             customer: custName,
             customerPhone: custPhone,
+            customerAddress: (custAddress ?? '').trim().isEmpty ? null : custAddress!.trim(),
             preparedBy: _printPreparedBy ? preparedBy : null,
             remarks: remarksText.isEmpty ? null : remarksText,
             lines: [
               for (final l in lines)
                 QuoteLine(item: l.product, sku: l.sku, uom: l.uom, qty: l.qty, price: l.unitPrice ?? 0,
-                    discPct: l.discountPct ?? 0, total: l.lineTotal ?? 0),
+                    discPct: l.discountPct ?? 0, total: l.lineTotal ?? 0, gstPct: l.gstPct ?? 0),
             ],
             subtotal: subtotal,
             discount: discTotal + globalDisc,
-            grandTotal: subtotal - discTotal - globalDisc,
+            gst: _hasGst ? _gstTotal : 0,
+            grandTotal: subtotal - discTotal - globalDisc + (_hasGst ? _gstTotal : 0),
           ),
         );
         await _logEvent('printed', 'Under brand ${brandRow['name']}');
@@ -1204,6 +1260,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         date: DateFormat('dd MMM yyyy').format(_doc!['voucher_date'] as DateTime),
         customerOrSupplier: custName,
         customerPhone: custPhone,
+        customerAddress: (custAddress ?? '').trim().isEmpty ? null : custAddress!.trim(),
         status: null, // no voucher status on quotation print
         remarks: null, // remarks now rendered in the shared row below
         relatedRefs: refs.isEmpty ? null : refs,
@@ -1211,7 +1268,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         lines: lines,
         subtotal: subtotal,
         discountTotal: discTotal + globalDisc,
-        grandTotal: subtotal - discTotal - globalDisc,
+        gstTotal: _hasGst ? _gstTotal : null,
+        grandTotal: subtotal - discTotal - globalDisc + (_hasGst ? _gstTotal : 0),
         footerNote: null,
       );
     } catch (e) {
@@ -1538,6 +1596,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
             Expanded(flex: 2, child: Text('Qty', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             Expanded(flex: 2, child: Text('Rate', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             Expanded(flex: 2, child: Text('Discount', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
+            Expanded(flex: 1, child: Text('GST %', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             Expanded(flex: 2, child: Text('Total', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             SizedBox(width: 40),
           ]),
@@ -1564,6 +1623,13 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
               onPressed: _bulkDiscountDialog,
               icon: const Icon(Icons.percent, size: 15),
               label: const Text('Discount All Lines', style: TextStyle(fontSize: 13)),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            ),
+          if (_lines.isNotEmpty)
+            TextButton.icon(
+              onPressed: _bulkGstDialog,
+              icon: const Icon(Icons.receipt_long_outlined, size: 15),
+              label: const Text('GST All Lines', style: TextStyle(fontSize: 13)),
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
             ),
           const Spacer(),
@@ -1626,6 +1692,12 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
                 Text('- ${money(_globalDiscAmt)}',
                     style: const TextStyle(fontSize: 12, color: Colors.orange)),
               ]),
+            ]),
+            const SizedBox(width: 18),
+            Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('GST', style: TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
+              Text(_hasGst ? '+ Rs. ${money(_gstTotal)}' : '-',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ]),
             const Spacer(),
             Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -1711,6 +1783,16 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
             onChanged: (v) => setState(() => l['discount_type'] = v),
           ),
         ]))),
+        Expanded(flex: 1, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: TextField(
+          controller: c['gstCtrl'] as TextEditingController,
+          focusNode: c['gstFocus'] as FocusNode,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textInputAction: TextInputAction.done,
+          decoration: _dec().copyWith(hintText: '0'),
+          style: const TextStyle(fontSize: 13),
+          onChanged: (v) => setState(() => l['gst_pct'] = (double.tryParse(v) ?? 0).clamp(0, 100)),
+          onSubmitted: (_) => _addLineAndPick(),
+        ))),
         Expanded(flex: 2, child: Text('Rs. ${money(_lineTotal(l))}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
         SizedBox(width: 40, child: IconButton(
           icon: const Icon(Icons.close, size: 16, color: Colors.redAccent),
@@ -1810,6 +1892,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       'unit_price': (picked['selling_price'] as num?)?.toDouble() ?? 0.0,
       'discount': 0.0,
       'discount_type': 'percent',
+      'gst_pct': 0.0,
     };
     _applyCustDisc(line);
     setState(() => _lines.add(line));
@@ -1821,6 +1904,44 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       final qc = c['qtyCtrl'] as TextEditingController;
       qc.selection = TextSelection(baseOffset: 0, extentOffset: qc.text.length);
       (c['qtyFocus'] as FocusNode).requestFocus();
+    });
+  }
+
+  // Bulk GST: one % for every line (0 or blank clears GST on all lines).
+  Future<void> _bulkGstDialog() async {
+    final first = _lines.where((l) => ((l['gst_pct'] as num?) ?? 0) > 0);
+    final ctl = TextEditingController(text: first.isNotEmpty ? _q(first.first['gst_pct'] as num) : '18');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('GST on all lines'),
+        content: SizedBox(width: 300, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('The same GST % goes on every line. Leave it blank or 0 to remove GST from all lines. '
+              'GST prints on the quotation only when at least one line has it.',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'GST %', suffixText: '%'),
+            onSubmitted: (_) => Navigator.of(c).pop(true),
+          ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    final v = (double.tryParse(ctl.text.trim()) ?? 0).clamp(0, 100).toDouble();
+    ctl.dispose();
+    if (ok != true) return;
+    setState(() {
+      for (final l in _lines) {
+        l['gst_pct'] = v;
+        (_ctl(l)['gstCtrl'] as TextEditingController).text = v > 0 ? _q(v) : '';
+      }
     });
   }
 

@@ -122,19 +122,19 @@ class QuoteBrand {
 class QuoteLine {
   final String item;
   final String? sku, uom;
-  final double qty, price, discPct, total;
+  final double qty, price, discPct, total, gstPct;
   const QuoteLine({required this.item, this.sku, this.uom, required this.qty, required this.price,
-      this.discPct = 0, required this.total});
+      this.discPct = 0, required this.total, this.gstPct = 0});
 }
 
 class QuoteData {
   final String number, date;
-  final String? validUntil, customer, customerPhone, preparedBy, remarks;
+  final String? validUntil, customer, customerPhone, customerAddress, preparedBy, remarks;
   final List<QuoteLine> lines;
-  final double subtotal, discount, grandTotal;
+  final double subtotal, discount, grandTotal, gst; // gst > 0 only when the quotation carries sales tax
   const QuoteData({required this.number, required this.date, this.validUntil, this.customer,
-      this.customerPhone, this.preparedBy, this.remarks, required this.lines,
-      required this.subtotal, required this.discount, required this.grandTotal});
+      this.customerPhone, this.customerAddress, this.preparedBy, this.remarks, required this.lines,
+      required this.subtotal, required this.discount, required this.grandTotal, this.gst = 0});
 
   static QuoteData sample() => QuoteData(
         number: 'QT-2026-0001',
@@ -176,6 +176,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
   final rule = (design.p['rule'] as num?)?.toDouble() ?? 1.0;
   final logo = brand.logo == null ? null : pw.MemoryImage(brand.logo!);
   final hasDisc = q.lines.any((l) => l.discPct > 0);
+  final hasGst = q.lines.any((l) => l.gstPct > 0);
 
   pw.TextStyle t({double? size, bool b = false, PdfColor? c, double? ls}) =>
       pw.TextStyle(font: b ? bold : base, fontSize: size ?? fs, color: c ?? ink, letterSpacing: ls);
@@ -306,6 +307,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
           pw.SizedBox(height: 3),
           pw.Text(q.customer ?? '-', style: t(b: true, size: fs + 2)),
           if ((q.customerPhone ?? '').isNotEmpty) pw.Text(q.customerPhone!, style: t(c: muted)),
+          if ((q.customerAddress ?? '').isNotEmpty) pw.Text(q.customerAddress!, style: t(c: muted)),
         ]),
       );
 
@@ -348,7 +350,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
             border: pw.Border(top: pw.BorderSide(color: accent, width: rule), bottom: const pw.BorderSide(color: border)),
           ),
           child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            cell('Quotation for', [q.customer ?? '-', if ((q.customerPhone ?? '').isNotEmpty) q.customerPhone!].join('\n')),
+            cell('Quotation for', [q.customer ?? '-', if ((q.customerPhone ?? '').isNotEmpty) q.customerPhone!, if ((q.customerAddress ?? '').isNotEmpty) q.customerAddress!].join('\n')),
             cell('Date', q.date),
             if ((q.validUntil ?? '').isNotEmpty) cell('Valid until', q.validUntil!),
             if ((q.preparedBy ?? '').isNotEmpty) cell('Prepared by', q.preparedBy!),
@@ -373,6 +375,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
       ('Qty', 9, pw.TextAlign.right),
       ('Rate', 13, pw.TextAlign.right),
       if (hasDisc) ('Disc %', 9, pw.TextAlign.right),
+      if (hasGst) ('GST %', 8, pw.TextAlign.right),
       ('Amount', 15, pw.TextAlign.right),
     ];
     pw.Widget cell(String s, pw.TextAlign a, {bool head = false, String? sub}) => pw.Padding(
@@ -402,6 +405,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
         _qtyFmt.format(l.qty),
         _money.format(l.price),
         if (hasDisc) (l.discPct > 0 ? l.discPct.toStringAsFixed(l.discPct == l.discPct.roundToDouble() ? 0 : 1) : '-'),
+        if (hasGst) (l.gstPct > 0 ? l.gstPct.toStringAsFixed(l.gstPct == l.gstPct.roundToDouble() ? 0 : 1) : '-'),
         _money.format(l.total),
       ];
       rows.add(pw.TableRow(
@@ -438,6 +442,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
       child: pw.Column(children: [
         row('Subtotal', _money.format(q.subtotal)),
         if (q.discount > 0.004) row('Discount', '- ${_money.format(q.discount)}'),
+        if (q.gst > 0.004) row('GST', '+ ${_money.format(q.gst)}'),
         pw.Divider(color: soft, thickness: 0.6),
         row('Total (PKR)', _money.format(q.grandTotal), big: true),
       ]),
@@ -460,6 +465,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
             child: pw.Row(children: [
               pw.Text('Subtotal ${_money.format(q.subtotal)}', style: t(c: PdfColors.white)),
               if (q.discount > 0.004) ...[pw.SizedBox(width: 14), pw.Text('Discount ${_money.format(q.discount)}', style: t(c: PdfColors.white))],
+              if (q.gst > 0.004) ...[pw.SizedBox(width: 14), pw.Text('GST ${_money.format(q.gst)}', style: t(c: PdfColors.white))],
               pw.Spacer(),
               pw.Text('Total PKR ${_money.format(q.grandTotal)}', style: pw.TextStyle(font: headBold, fontSize: fs + 3, color: PdfColors.white)),
             ]),
