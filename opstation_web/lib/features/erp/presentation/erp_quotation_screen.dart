@@ -1185,7 +1185,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           qty: qty,
           unitPrice: price,
           discountPct: pct,
-          lineTotal: gross - da,
+          lineTotal: gross - da + _gstAmt(l), // the printed Amount includes the line's GST
           gstPct: ((l['gst_pct'] as num?) ?? 0).toDouble(),
           gstAmt: _gstAmt(l),
         );
@@ -1797,7 +1797,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
         ))),
         Expanded(flex: 2, child: Text(_gstAmt(l) > 0 ? 'Rs. ${money(_gstAmt(l))}' : '-',
             style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary))),
-        Expanded(flex: 2, child: Text('Rs. ${money(_lineTotal(l))}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+        Expanded(flex: 2, child: Text('Rs. ${money(_lineTotal(l) + _gstAmt(l))}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
         SizedBox(width: 40, child: IconButton(
           icon: const Icon(Icons.close, size: 16, color: Colors.redAccent),
           visualDensity: VisualDensity.compact,
