@@ -1066,6 +1066,7 @@ class VoucherPdf {
       if (hasDisc) ('Disc %', 38.0, true),
       if (hasDisc) ('Net Rate', 56.0, true),
       if (hasGst) ('GST %', 38.0, true),
+      if (hasGst) ('GST', 52.0, true),
       if (hasMoney) ('Amount', 66.0, true),
     ];
     const cellPad = pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4.5);
@@ -1124,6 +1125,7 @@ class VoucherPdf {
                 if (hasDisc) cell((l.discountPct ?? 0) != 0 ? '${_n4(l.discountPct)}%' : '-', true),
                 if (hasDisc) cell(net != null ? _n4(net) : '-', true),
                 if (hasGst) cell((l.gstPct ?? 0) > 0 ? '${_n4(l.gstPct)}%' : '-', true),
+                if (hasGst) cell((l.gstAmt ?? 0) > 0 ? _n4(l.gstAmt) : '-', true),
                 if (hasMoney) cell(l.lineTotal != null ? _n4(l.lineTotal) : '-', true),
               ],
             );
@@ -1141,7 +1143,7 @@ class VoucherLine {
   final double? unitPrice;
   final double? discountPct;
   final double? lineTotal;
-  final double? gstPct; // quotations only
+  final double? gstPct, gstAmt; // quotations only
 
   VoucherLine({
     required this.product,
@@ -1152,5 +1154,6 @@ class VoucherLine {
     this.discountPct,
     this.lineTotal,
     this.gstPct,
+    this.gstAmt,
   });
 }

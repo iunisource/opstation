@@ -1187,6 +1187,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           discountPct: pct,
           lineTotal: gross - da,
           gstPct: ((l['gst_pct'] as num?) ?? 0).toDouble(),
+          gstAmt: _gstAmt(l),
         );
       }).toList();
 
@@ -1234,7 +1235,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
             lines: [
               for (final l in lines)
                 QuoteLine(item: l.product, sku: l.sku, uom: l.uom, qty: l.qty, price: l.unitPrice ?? 0,
-                    discPct: l.discountPct ?? 0, total: l.lineTotal ?? 0, gstPct: l.gstPct ?? 0),
+                    discPct: l.discountPct ?? 0, total: l.lineTotal ?? 0, gstPct: l.gstPct ?? 0, gstAmt: l.gstAmt ?? 0),
             ],
             subtotal: subtotal,
             discount: discTotal + globalDisc,
@@ -1597,6 +1598,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
             Expanded(flex: 2, child: Text('Rate', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             Expanded(flex: 2, child: Text('Discount', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             Expanded(flex: 1, child: Text('GST %', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
+            Expanded(flex: 2, child: Text('GST Amount', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             Expanded(flex: 2, child: Text('Total', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary))),
             SizedBox(width: 40),
           ]),
@@ -1793,6 +1795,8 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
           onChanged: (v) => setState(() => l['gst_pct'] = (double.tryParse(v) ?? 0).clamp(0, 100)),
           onSubmitted: (_) => _addLineAndPick(),
         ))),
+        Expanded(flex: 2, child: Text(_gstAmt(l) > 0 ? 'Rs. ${money(_gstAmt(l))}' : '-',
+            style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary))),
         Expanded(flex: 2, child: Text('Rs. ${money(_lineTotal(l))}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
         SizedBox(width: 40, child: IconButton(
           icon: const Icon(Icons.close, size: 16, color: Colors.redAccent),

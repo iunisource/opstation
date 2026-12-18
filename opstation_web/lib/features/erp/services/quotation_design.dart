@@ -122,9 +122,9 @@ class QuoteBrand {
 class QuoteLine {
   final String item;
   final String? sku, uom;
-  final double qty, price, discPct, total, gstPct;
+  final double qty, price, discPct, total, gstPct, gstAmt;
   const QuoteLine({required this.item, this.sku, this.uom, required this.qty, required this.price,
-      this.discPct = 0, required this.total, this.gstPct = 0});
+      this.discPct = 0, required this.total, this.gstPct = 0, this.gstAmt = 0});
 }
 
 class QuoteData {
@@ -376,6 +376,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
       ('Rate', 13, pw.TextAlign.right),
       if (hasDisc) ('Disc %', 9, pw.TextAlign.right),
       if (hasGst) ('GST %', 8, pw.TextAlign.right),
+      if (hasGst) ('GST', 11, pw.TextAlign.right),
       ('Amount', 15, pw.TextAlign.right),
     ];
     pw.Widget cell(String s, pw.TextAlign a, {bool head = false, String? sub}) => pw.Padding(
@@ -406,6 +407,7 @@ Future<Uint8List> buildBrandQuotationPdf(QuoteDesign design, QuoteBrand brand, Q
         _money.format(l.price),
         if (hasDisc) (l.discPct > 0 ? l.discPct.toStringAsFixed(l.discPct == l.discPct.roundToDouble() ? 0 : 1) : '-'),
         if (hasGst) (l.gstPct > 0 ? l.gstPct.toStringAsFixed(l.gstPct == l.gstPct.roundToDouble() ? 0 : 1) : '-'),
+        if (hasGst) (l.gstAmt > 0 ? _money.format(l.gstAmt) : '-'),
         _money.format(l.total),
       ];
       rows.add(pw.TableRow(
