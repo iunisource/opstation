@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../features/auth/auth_controller.dart';
 import '../../features/auth/presentation/change_password_dialog.dart';
+import '../../features/auth/presentation/my_pin_dialog.dart';
 import '../../features/hr/presentation/hr_attendance_review_screen.dart' show attendanceReviewPendingCountProvider;
 import '../theme/app_theme.dart';
 import '../permissions/access_control.dart';
@@ -2187,6 +2188,7 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
             if (v == 'logout') ref.read(authControllerProvider.notifier).signOut();
             if (v == 'tour') ref.read(tourReplayProvider.notifier).state++;
             if (v == 'change_password' && user != null) showSelfPasswordChangeDialog(context, user);
+            if (v == 'my_pin' && user != null) showMyPinDialog(context, user);
             if (v == 'sos_trigger') _sosTrigger(context, ref);
             if (v == 'sos_cancel') _sosCancel(context, ref);
             if (v == 'sos_toggle') _sosToggleFeature(context, ref);
@@ -2214,6 +2216,15 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
                 Text('Change password', style: TextStyle(color: Colors.white70, fontSize: 13)),
               ]),
             ),
+            if (canHavePin(user))
+              const PopupMenuItem(
+                value: 'my_pin',
+                child: Row(children: [
+                  Icon(Icons.pin_outlined, size: 15, color: AppTheme.sidebarText),
+                  SizedBox(width: 8),
+                  Text('My PIN', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                ]),
+              ),
             ..._sosMenuItems(ref, user),
             const PopupMenuItem(
               value: 'tour',
