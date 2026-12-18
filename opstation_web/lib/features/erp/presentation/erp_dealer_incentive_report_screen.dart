@@ -110,7 +110,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       // "City" is the customer's sales route.
       final routes = await c.from('sales_routes').select('id, name').eq('org_id', orgId);
       final routeName = {for (final r in routes) '${r['id']}': '${r['name'] ?? ''}'.trim()};
-      final stops = await _all((a, b) => c.from('route_stops').select('id, route_id, customer_id').eq('org_id', orgId).order('id').range(a, b));
+      final stops = await _all((a, b) => c.from('route_stops').select('route_id, customer_id').eq('org_id', orgId).order('route_id').order('customer_id').range(a, b));
       final custRoutes = <String, Set<String>>{};
       for (final s in stops) {
         final n = routeName['${s['route_id']}'];
