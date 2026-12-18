@@ -106,12 +106,20 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
     _orgId = orgId;
     try {
       final c = Supabase.instance.client;
-      List<Map<String, dynamic>> custs;
-      try {
-        custs = await _all((a, b) => c.from('customers').select('id, shop_name, code, group_name, city').eq('org_id', orgId).order('id').range(a, b));
-      } catch (_) {
-        // the City column is added by SQL 532; until it is there, load without it
-        custs = await _all((a, b) => c.from('customers').select('id, shop_name, code, group_name').eq('org_id', orgId).order('id').range(a, b));
+      final custs = await _all((a, b) => c.from('customers').select('id, shop_name, code, group_name').eq('org_id', orgId).order('id').range(a, b));
+      // "City" is the customer's sales route.
+      final routes = await c.from('sales_routes').select('id, name').eq('org_id', orgId);
+      final routeName = {for (final r in routes) '${r['id']}': '${r['name'] ?? ''}'.trim()};
+      final stops = await _all((a, b) => c.from('route_stops').select('id, route_id, customer_id').eq('org_id', orgId).order('id').range(a, b));
+      final custRoutes = <String, Set<String>>{};
+      for (final s in stops) {
+        final n = routeName['${s['route_id']}'];
+        if (n == null || n.isEmpty) continue;
+        custRoutes.putIfAbsent('${s['customer_id']}', () => <String>{}).add(n);
+      }
+      for (final r in custs) {
+        final names = (custRoutes['${r['id']}'] ?? <String>{}).toList()..sort();
+        r['city'] = names.join(', ');
       }
       final prods = await _all((a, b) => c.from('products').select('id, name, product_main_group, product_group, product_sub_group').eq('org_id', orgId).order('id').range(a, b));
       final branches = await c.from('branches').select('id, name').eq('org_id', orgId).eq('is_active', true).order('name');
@@ -129,7 +137,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       if (!mounted) return;
       setState(() {
         _branches = List<Map<String, dynamic>>.from(branches);
-        _cityOpts = _distinct(custs.map((r) => r['city'] as String?));
+        _cityOpts = _distinct(routeName.values);
         _groupOpts = _distinct(custs.map((r) => r['group_name'] as String?));
         _custOpts = [for (final r in custs) MapEntry(r['id'] as String, '${r['shop_name'] ?? ''}${(r['code'] ?? '').toString().isEmpty ? '' : '  (${r['code']})'}')]
           ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
@@ -151,7 +159,10 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
     if (id == null) return false;
     final c = _customers[id];
     if (_cust.active && !_cust.keys.contains(id)) return false;
-    if (_city.active && !_city.keys.contains('${c?['city'] ?? ''}'.trim())) return false;
+    if (_city.active) {
+      final mine = '${c?['city'] ?? ''}'.split(', ').map((e) => e.trim());
+      if (!mine.any(_city.keys.contains)) return false;
+    }
     if (_group.active && !_group.keys.contains('${c?['group_name'] ?? ''}'.trim())) return false;
     return true;
   }
@@ -482,7 +493,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
             ),
           ]),
         ),
-        _scopeRow('City', Icons.location_city_outlined, 'Select City', _cityOpts, _city),
+        _scopeRow('City', Icons.location_city_outlined, 'Select Route', _cityOpts, _city),
         _scopeRow('Customer', Icons.person_outline, 'Select Customer', _custOpts, _cust),
         _scopeRow('Customer Group', Icons.groups_outlined, 'Select Customer Group', _groupOpts, _group),
         Padding(

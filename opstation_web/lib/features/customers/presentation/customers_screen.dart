@@ -1267,7 +1267,6 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     final contactCtrl = TextEditingController(text: customer?['contact_person'] ?? '');
     final phoneCtrl = TextEditingController(text: customer?['phone'] ?? '');
     final addressCtrl = TextEditingController(text: customer?['address'] ?? '');
-    final cityCtrl = TextEditingController(text: customer?['city'] ?? '');
     final latCtrl = TextEditingController(text: customer?['latitude']?.toString() ?? '');
     final lngCtrl = TextEditingController(text: customer?['longitude']?.toString() ?? '');
     final creditLimitCtrl = TextEditingController(text: customer?['credit_limit']?.toString() ?? '');
@@ -1407,8 +1406,6 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   child: Text('Address', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary))),
                 const SizedBox(height: 8),
                 TextField(controller: addressCtrl, decoration: const InputDecoration(labelText: 'Street Address'), maxLines: 2),
-                const SizedBox(height: 10),
-                TextField(controller: cityCtrl, decoration: const InputDecoration(labelText: 'City')),
                 const SizedBox(height: 16),
                 // Branch assignment
                 if ((allBranches).isNotEmpty)
@@ -1544,7 +1541,6 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   'contact_person': contactCtrl.text.trim(),
                   'phone': phoneCtrl.text.trim(),
                   'address': addressCtrl.text.trim(),
-                  'city': cityCtrl.text.trim().isEmpty ? null : cityCtrl.text.trim(),
                   'category': category,
                   'group_name': group,
                   'latitude': lat,
