@@ -67,7 +67,7 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('processor_tracker', 'Out for Processing', PermKind.report, '/erp/processor-tracker', module: 'production'),
     PermItem('processor_jobwork', 'Processor Job-work', PermKind.doc, '/erp/processor-jobwork', module: 'production'),
     PermItem('stock_adjustment', 'Stock Adjustment', PermKind.doc, '/erp/stock-adjustment'),
-    PermItem('stock_counts', 'Stock Counts', PermKind.doc, '/erp/stock-counts'),
+    PermItem('stock_counts', 'Stock Counts', PermKind.report, '/erp/stock-counts'),
     PermItem('item_lookup', 'Item Lookup (Scan)', PermKind.report, '/erp/item-lookup'),
     PermItem('demand_plan', 'Demand Planner', PermKind.report, '/erp/demand-plan'),
     PermItem('price_list', 'Price List Generator', PermKind.report, '/erp/price-list'),
@@ -105,6 +105,7 @@ const List<PermModule> kPermissionRegistry = [
     // Same key as before (moved from Reports & Ledgers) so existing grants carry over.
     PermItem('customer_balance_report', 'Customer Balance Report', PermKind.report, '/erp/customer-balance-report'),
     PermItem('sales_return_report', 'Sales Return Report', PermKind.report, '/erp/sales-return-report'),
+    PermItem('dealer_incentive_report', 'Dealer Incentive Report', PermKind.report, '/erp/dealer-incentive-report'),
     PermItem('dispatch_summary', 'Dispatch Summary', PermKind.report, '/erp/dispatch-summary'),
     PermItem('schemes', 'Schemes & Offers', PermKind.doc, '/erp/schemes'),
     PermItem('npl', 'New Product Launch (NPL)', PermKind.doc, '/erp/npl'),
