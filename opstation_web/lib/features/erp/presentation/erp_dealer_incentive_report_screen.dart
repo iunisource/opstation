@@ -293,19 +293,72 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
     final sheet = excel[sheetName];
     final def = excel.getDefaultSheet();
     if (def != null && def != sheetName) excel.delete(def);
-    xls.TextCellValue t(Object? v) => xls.TextCellValue('${v ?? ''}');
-    sheet.appendRow([t('$org - Dealer Incentive Report')]);
-    sheet.appendRow([t(_filterSummary)]);
-    sheet.appendRow([t('')]);
-    sheet.appendRow([for (final h in _heads) t(h)]);
-    for (final r in rows) {
-      sheet.appendRow([
-        t(r.code), t(r.party), t(r.city),
-        xls.DoubleCellValue(r.saleQty), xls.DoubleCellValue(r.sale),
-        xls.DoubleCellValue(r.retQty), xls.DoubleCellValue(r.ret), xls.DoubleCellValue(r.net),
-      ]);
+    xls.ExcelColor c(String hex) => xls.ExcelColor.fromHexString(hex);
+    xls.CellIndex at(int col, int row) => xls.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row);
+    final thin = xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: c('#CBD5E1'));
+    final head = xls.Border(borderStyle: xls.BorderStyle.Thin, borderColorHex: c('#1E3A8A'));
+    xls.CellStyle body({bool zebra = false, bool right = false, bool bold = false, String? fill, xls.NumFormat? fmt}) => xls.CellStyle(
+          fontSize: 10,
+          bold: bold,
+          backgroundColorHex: c(fill ?? (zebra ? '#F1F5F9' : '#FFFFFF')),
+          horizontalAlign: right ? xls.HorizontalAlign.Right : xls.HorizontalAlign.Left,
+          verticalAlign: xls.VerticalAlign.Center,
+          leftBorder: thin, rightBorder: thin, topBorder: thin, bottomBorder: thin,
+          numberFormat: fmt ?? xls.NumFormat.standard_0,
+        );
+    const last = 7;
+    var r = 0;
+    void banner(String text, xls.CellStyle st) {
+      sheet.merge(at(0, r), at(last, r), customValue: xls.TextCellValue(text));
+      sheet.cell(at(0, r)).cellStyle = st;
+      r++;
     }
-    sheet.appendRow([t('Total'), t(''), t(''), for (final v in tot) xls.DoubleCellValue(v)]);
+    banner(org, xls.CellStyle(bold: true, fontSize: 11, fontColorHex: c('#475569')));
+    banner('Dealer Incentive Report', xls.CellStyle(bold: true, fontSize: 18, fontColorHex: c('#1E3A8A')));
+    banner(_filterSummary, xls.CellStyle(italic: true, fontSize: 9, fontColorHex: c('#64748B')));
+    r++;
+    final hdr = xls.CellStyle(
+      bold: true, fontSize: 10, fontColorHex: c('#FFFFFF'), backgroundColorHex: c('#1E3A8A'),
+      horizontalAlign: xls.HorizontalAlign.Center, verticalAlign: xls.VerticalAlign.Center,
+      leftBorder: head, rightBorder: head, topBorder: head, bottomBorder: head,
+    );
+    for (var i = 0; i < 8; i++) {
+      sheet.cell(at(i, r))
+        ..value = xls.TextCellValue(_heads[i])
+        ..cellStyle = hdr;
+    }
+    sheet.setRowHeight(r, 24);
+    r++;
+    final qtyFmt = xls.NumFormat.custom(formatCode: '#,##0.##');
+    final moneyFmt = xls.NumFormat.custom(formatCode: '#,##0');
+    void put(int col, xls.CellValue v, xls.CellStyle st) {
+      sheet.cell(at(col, r))
+        ..value = v
+        ..cellStyle = st;
+    }
+    for (var k = 0; k < rows.length; k++) {
+      final x = rows[k], z = k.isOdd;
+      put(0, xls.TextCellValue(x.code), body(zebra: z));
+      put(1, xls.TextCellValue(x.party), body(zebra: z));
+      put(2, xls.TextCellValue(x.city), body(zebra: z));
+      put(3, xls.DoubleCellValue(x.saleQty), body(zebra: z, right: true, fmt: qtyFmt));
+      put(4, xls.DoubleCellValue(x.sale), body(zebra: z, right: true, fmt: moneyFmt));
+      put(5, xls.DoubleCellValue(x.retQty), body(zebra: z, right: true, fmt: qtyFmt));
+      put(6, xls.DoubleCellValue(x.ret), body(zebra: z, right: true, fmt: moneyFmt));
+      put(7, xls.DoubleCellValue(x.net), body(zebra: z, right: true, bold: true, fmt: moneyFmt));
+      r++;
+    }
+    const tf = '#E2E8F0';
+    put(0, xls.TextCellValue('Total'), body(bold: true, fill: tf));
+    put(1, xls.TextCellValue(''), body(fill: tf));
+    put(2, xls.TextCellValue(''), body(fill: tf));
+    for (var i = 0; i < 5; i++) {
+      put(3 + i, xls.DoubleCellValue(tot[i]), body(bold: true, right: true, fill: tf, fmt: (i == 0 || i == 2) ? qtyFmt : moneyFmt));
+    }
+    const widths = [14.0, 36.0, 20.0, 12.0, 15.0, 15.0, 15.0, 16.0];
+    for (var i = 0; i < 8; i++) {
+      sheet.setColumnWidth(i, widths[i]);
+    }
     excel.save(fileName: 'dealer-incentive-${_ymd(_range.start)}-to-${_ymd(_range.end)}.xlsx');
   }
 
