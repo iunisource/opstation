@@ -421,6 +421,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
   int _blockAgingDays = 0; // 0 = no aging check; else 30/60/90/120
   bool _blockOverLimit = false;
   bool _overridable = true;
+  bool _exclIncentive = false; // lines using this scheme do not count toward dealer incentive
   final Set<String> _overrideUserIds = {};
 
   @override
@@ -450,6 +451,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
       _blockAgingDays = (s['block_aging_days'] as num?)?.toInt() ?? 0;
       _blockOverLimit = s['block_over_limit'] as bool? ?? false;
       _overridable = s['overridable'] as bool? ?? true;
+      _exclIncentive = s['excl_incentive'] as bool? ?? false;
       for (final id in ((s['override_user_ids'] as String?) ?? '').split(',').map((x) => x.trim()).where((x) => x.isNotEmpty)) {
         _overrideUserIds.add(id);
       }
@@ -625,6 +627,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
         'block_aging_days': _blockAgingDays == 0 ? null : _blockAgingDays,
         'block_over_limit': _blockOverLimit,
         'overridable': _overridable,
+        'excl_incentive': _exclIncentive,
         'override_user_ids': _overrideUserIds.isEmpty ? null : _overrideUserIds.join(','),
         'updated_at': now,
         if (!isEdit) 'created_by': widget.createdBy,
@@ -806,6 +809,23 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
                 controlAffinity: ListTileControlAffinity.leading,
               ),
               const SizedBox(height: 4),
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+                decoration: BoxDecoration(
+                  color: _exclIncentive ? const Color(0xFFE6EEFF) : Colors.transparent,
+                  border: Border.all(color: _exclIncentive ? AppTheme.primary : AppTheme.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: _exclIncentive,
+                  onChanged: (v) => setState(() => _exclIncentive = v),
+                  title: const Text('Dealer incentive: not counted on lines using this scheme', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: const Text('The offer is the benefit, so the lines it applies to leave the dealer incentive. Other lines on the same order still count.', style: TextStyle(fontSize: 11)),
+                ),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,

@@ -19,6 +19,7 @@ import '../../../core/layout/main_layout.dart';
 import '../../../core/layout/collapsible_list_pane.dart';
 import '../../auth/auth_controller.dart';
 import '../services/customer_discounts.dart';
+import '../services/scheme_incentive.dart';
 import '../services/voucher_pdf.dart';
 import '../services/voucher_meta.dart';
 import '../services/batch_tracking.dart';
@@ -1250,6 +1251,20 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
           'meta': {'free_items': items, 'description': s['description'], 'free_text': s['free_text']},
         }, onConflict: 'org_id,voucher_type,voucher_id,scheme_id');
         try {
+          // Dealer incentive: lines this scheme touched are not counted when the scheme says so.
+          final scope = await loadSchemeScope('${s['scheme_id']}');
+          if (scope.excl) {
+            final type = '${s['type'] ?? 'foc'}';
+            final ids = <String>[
+              for (final it in _items)
+                if (it['is_foc'] != true && scope.qualifiesFoc(type, it['product_id'] as String?, (it['quantity'] as num?)?.toDouble() ?? 0)) it['id'] as String
+            ];
+            await tagSchemeLines('sales_order_items', ids, '${s['scheme_id']}', '${s['name']}');
+            await tagSchemeFocLines('sales_order_items', 'sales_order_id', '${_detail['id']}',
+                [for (final fi in items) if (fi['free_product_id'] is String) fi['free_product_id'] as String], '${s['scheme_id']}', '${s['name']}');
+          }
+        } catch (_) {}
+        try {
           await _logAudit(_detail['id'] as String, 'SO', 'scheme_applied',
               'Applied "${s['name']}"${totalFree > 0 ? ' — free goods ${_plain4(totalFree)}' : ''}');
         } catch (_) {}
@@ -1292,6 +1307,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
             .eq('sales_order_id', _detail['id']).eq('is_foc', true).inFilter('product_id', freeIds.toList());
       }
       await client.from('scheme_redemptions').delete().eq('id', r['id']);
+      await clearSchemeTags('sales_order_items', 'sales_order_id', '${_detail['id']}', '${r['scheme_id']}');
       try { await _logAudit(_detail['id'] as String, 'SO', 'scheme_removed', 'Removed "$name"${freeIds.isEmpty ? '' : ' and its free goods'}'); } catch (_) {}
       await _loadDetail(_detail['id'] as String);
     } catch (e) { _showSnack(friendlyError('Could not remove the scheme', e)); }
@@ -1750,6 +1766,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                           Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                           if (item['products']?['sku'] != null)
                             Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                          if (schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: _canEditLines
@@ -3208,6 +3225,16 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       // line discount %; staff can still change it before saving the invoice.
       final custDisc = await loadCustomerDiscounts(_detail['customer_id'] as String?);
       double discountTotal = 0;
+      // Scheme tags travel from the order line to the invoice line (dealer incentive).
+      final soTags = <String, Map<String, dynamic>>{};
+      try {
+        final soItemIds = [for (final it in _items) if (it['so_item_id'] is String) it['so_item_id'] as String];
+        if (soItemIds.isNotEmpty) {
+          final tr = await Supabase.instance.client.from('sales_order_items')
+              .select('id, scheme_id, scheme_name, incentive_excluded').inFilter('id', soItemIds).eq('incentive_excluded', true);
+          for (final r in tr as List) { soTags['${r['id']}'] = Map<String, dynamic>.from(r as Map); }
+        }
+      } catch (_) {}
       final siItems = _items.asMap().entries.map((e) {
         final i = e.key; final item = e.value;
         final qty = (item['qty_delivered'] as num?)?.toDouble() ?? 0;
@@ -3221,7 +3248,12 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         discountTotal += discAmt;
         return {'id': 'sii_${DateTime.now().millisecondsSinceEpoch}_$i', 'product_id': item['product_id'],
             'uom_id': item['uom_id'], 'qty_delivered': qty, 'unit_price': price, 'discount': discPct, 'line_total': lineTotal,
-            'is_foc': isFoc};
+            'is_foc': isFoc,
+            if (soTags[item['so_item_id']] != null) ...{
+              'scheme_id': soTags[item['so_item_id']]!['scheme_id'],
+              'scheme_name': soTags[item['so_item_id']]!['scheme_name'],
+              'incentive_excluded': true,
+            }};
       }).toList();
       await Supabase.instance.client.from('sales_invoices').insert({
         'id': siId, 'org_id': orgId, 'branch_id': branchId,
@@ -4602,6 +4634,23 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
       for (final r in redemptions) {
         await client.from('scheme_redemptions').upsert(r, onConflict: 'org_id,voucher_type,voucher_id,scheme_id');
       }
+      // Dealer incentive: lines touched by a scheme that says "not for incentive".
+      try {
+        for (final s in schemes) {
+          final scope = await loadSchemeScope('${s['scheme_id']}');
+          if (!scope.excl) continue;
+          final type = s['type'] as String?;
+          final pids = <String>{
+            if (type == 'qty_slab') for (final di in (s['discount_items'] as List? ?? const [])) if (di is Map && ((di['discount_percent'] as num?) ?? 0) > 0) '${di['product_id']}',
+            if (type == 'promo_price') for (final pi in (s['promo_items'] as List? ?? const [])) if (pi is Map) '${pi['product_id']}',
+          };
+          final ids = <String>[
+            for (final it in _items)
+              if (it['is_foc'] != true && (type == 'invoice_discount' || pids.contains('${it['product_id']}'))) it['id'] as String
+          ];
+          await tagSchemeLines('sales_invoice_items', ids, '${s['scheme_id']}', '${s['name']}');
+        }
+      } catch (_) {}
       try {
         await _logAudit(_detail['id'] as String, 'scheme_applied',
             'Applied ${redemptions.map((r) => '"${r['scheme_name']}"').join(', ')}');
@@ -5379,6 +5428,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                       ],
                     ]),
                     if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                    if (schemeTagChip(item) != null) schemeTagChip(item)!,
                   ]);
                   if (narrow) {
                     return Column(children: [

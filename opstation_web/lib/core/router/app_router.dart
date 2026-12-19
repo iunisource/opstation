@@ -191,6 +191,7 @@ import '../../features/reimbursements/reimbursements_screen.dart' deferred as _s
 import '../../features/operations/presentation/app_versions_screen.dart' deferred as _s172;
 import '../../features/reimbursements/reimb_claim_public_screen.dart' deferred as _s173;
 import '../../features/erp/presentation/erp_dealer_incentive_report_screen.dart' deferred as _sDealerInc;
+import '../../features/erp/presentation/erp_incentive_schemes_screen.dart' deferred as _sIncSch;
 
 class AuthNotifier extends ChangeNotifier {
   AuthNotifier(this._ref) {
@@ -633,6 +634,7 @@ final webRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/erp/retailer-orders', builder: (_, state) => _deferred('_s095', _s095.loadLibrary, () => _s095.ErpRetailerOrdersScreen(focusId: state.uri.queryParameters['focus']))),
           GoRoute(path: '/erp/sales-report', builder: (_, __) => _deferred('_s096', _s096.loadLibrary, () => _s096.ErpSalesReportScreen())),
           GoRoute(path: '/erp/sale-vs-recovery', builder: (_, __) => _deferred('_s142', _s142.loadLibrary, () => _s142.ErpSaleVsRecoveryScreen())),
+          GoRoute(path: '/erp/incentive-schemes', builder: (_, __) => _deferred('_sIncSch', _sIncSch.loadLibrary, () => _sIncSch.ErpIncentiveSchemesScreen())),
           GoRoute(path: '/erp/dealer-incentive-report', builder: (_, __) => _deferred('_sDealerInc', _sDealerInc.loadLibrary, () => _sDealerInc.ErpDealerIncentiveReportScreen())),
           GoRoute(path: '/erp/sales-return-report', builder: (_, __) => _deferred('_s097', _s097.loadLibrary, () => _s097.ErpSalesReturnReportScreen())),
           GoRoute(path: '/erp/sales-dashboard', builder: (_, __) => _deferred('_s098', _s098.loadLibrary, () => _s098.ErpSalesDashboardScreen())),
@@ -1024,6 +1026,7 @@ final Map<String, Future<void> Function()> _allScreens = {
   '_s173': _s173.loadLibrary,
   '_s174': _s174.loadLibrary,
   '_sDealerInc': _sDealerInc.loadLibrary,
+  '_sIncSch': _sIncSch.loadLibrary,
 };
 
 /// Once the first screen is up, download the other screens' code one by one
