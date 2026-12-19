@@ -345,6 +345,147 @@ void _openDoc(BuildContext context, WidgetRef ref, String route, String label, S
   context.go('$route?focus=$id');
 }
 
+/// Returns true to proceed with DO creation, false if the user cancels at the
+/// credit-limit / overdue-aging alert. Reuses the Customer Aging RPCs so the
+/// figures match the Customer Aging screen exactly. Controlled by the
+/// org-level toggles in Admin Settings (app_config).
+Future<bool> passesCreditAndAgingCheck(
+    BuildContext dctx, String orgId, String? customerId, String customerName) async {
+  if (customerId == null) return true; // walk-in / no customer
+  final client = Supabase.instance.client;
+
+  // 1) Read the org toggles.
+  bool creditOn = false, agingOn = false;
+  int agingDays = 0;
+  try {
+    final cfg = await client
+        .from('app_config')
+        .select('key, value')
+        .eq('org_id', orgId);
+    final map = {
+      for (final r in cfg as List)
+        r['key'] as String: (r['value'] as String? ?? '')
+    };
+    creditOn = map['org.credit_limit_alert'] == 'true';
+    agingOn = map['org.aging_alert'] == 'true';
+    agingDays = int.tryParse(map['org.aging_alert_days'] ?? '') ?? 0;
+  } catch (_) {}
+  if (!creditOn && !agingOn) return true;
+
+  final fmt = NumberFormat('#,##0');
+  final asOf = DateFormat('yyyy-MM-dd').format(DateTime.now());
+  final params = {'p_org_id': orgId, 'p_as_of': asOf};
+  final issues = <_CreditIssue>[];
+
+  // 2) Credit limit: outstanding (GL-true 1210 balance) vs customers.credit_limit.
+  if (creditOn) {
+    double creditLimit = 0;
+    try {
+      final c = await client
+          .from('customers')
+          .select('credit_limit')
+          .eq('id', customerId)
+          .maybeSingle();
+      creditLimit = (c?['credit_limit'] as num?)?.toDouble() ?? 0;
+    } catch (_) {}
+    if (creditLimit > 0) {
+      double balance = 0;
+      try {
+        final agg = await client.rpc('rpc_customer_aging', params: params) as List;
+        for (final a in agg) {
+          if ((a as Map)['customer_id'] == customerId) {
+            balance = (a['total'] as num?)?.toDouble() ?? 0;
+            break;
+          }
+        }
+      } catch (_) {}
+      if (balance > creditLimit) {
+        issues.add(_CreditIssue(
+          'Credit limit exceeded',
+          'Limit ${fmt.format(creditLimit)}  •  Outstanding ${fmt.format(balance)}  •  '
+              'Over by ${fmt.format(balance - creditLimit)}',
+        ));
+      }
+    }
+  }
+
+  // 3) Aging: any open invoice aged at/beyond the threshold.
+  if (agingOn && agingDays > 0) {
+    double agedAmt = 0;
+    int agedCount = 0, oldest = 0;
+    try {
+      final det = await client.rpc('rpc_customer_aging_detail', params: params) as List;
+      for (final d in det) {
+        final m = d as Map;
+        if (m['customer_id'] != customerId) continue;
+        final age = (m['age_days'] as num?)?.toInt() ?? 0;
+        final amt = (m['open_amt'] as num?)?.toDouble() ?? 0;
+        if (age >= agingDays && amt > 0) {
+          agedAmt += amt;
+          agedCount++;
+          if (age > oldest) oldest = age;
+        }
+      }
+    } catch (_) {}
+    if (agedCount > 0) {
+      issues.add(_CreditIssue(
+        'Overdue aging',
+        '$agedCount invoice(s) totaling ${fmt.format(agedAmt)} aged $agingDays+ days  •  '
+            'oldest $oldest days',
+      ));
+    }
+  }
+
+  if (issues.isEmpty) return true;
+  if (!dctx.mounted) return false;
+
+  // 4) Overridable alert.
+  final proceed = await showDialog<bool>(
+    context: dctx,
+    barrierDismissible: false,
+    builder: (adCtx) => AlertDialog(
+      title: Row(children: const [
+        Icon(Icons.warning_amber_rounded, color: AppTheme.danger),
+        SizedBox(width: 10),
+        Text('Credit / Aging Alert'),
+      ]),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(customerName,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          const SizedBox(height: 12),
+          for (final iss in issues) ...[
+            Text(iss.title,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: AppTheme.danger)),
+            const SizedBox(height: 2),
+            Text(iss.detail,
+                style: const TextStyle(
+                    fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35)),
+            const SizedBox(height: 12),
+          ],
+          const Text('Create this Delivery Order anyway?',
+              style: TextStyle(fontSize: 12.5)),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(false),
+            child: const Text('Cancel')),
+        ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
+            onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(true),
+            child: const Text('Proceed anyway')),
+      ],
+    ),
+  );
+  return proceed ?? false;
+}
+
 class ErpSalesScreen extends ConsumerStatefulWidget {
   const ErpSalesScreen({super.key, this.focusId});
   final String? focusId;
@@ -1563,6 +1704,68 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     );
   }
 
+  bool _doCreateBusy = false;
+
+  /// A saved (confirmed) order with no Delivery Order yet: the Delivery Order step can create one.
+  bool get _canMakeDoFromSo {
+    final st = _detail['status'] as String? ?? 'draft';
+    return _linkedDoId == null && (st == 'confirmed' || st == 'partially_delivered') && _detail['id'] != null;
+  }
+
+  Future<void> _createDoFromSo() async {
+    if (_doCreateBusy || !_canMakeDoFromSo) return;
+    final orgId = _orgId;
+    final soId = _detail['id'] as String?;
+    final branchId = _detail['branch_id'] as String? ?? _branchId;
+    if (orgId == null || soId == null || branchId == null) { _showSnack('Select a branch first'); return; }
+    // Same access rule as opening a Delivery Order.
+    final role = ref.read(currentUserProvider)?.role;
+    var allowed = role == WebUserRole.admin || role == WebUserRole.masterAdmin || role == WebUserRole.superAdmin;
+    if (!allowed) {
+      final access = ref.read(accessSyncProvider);
+      allowed = access != null && access.canAccessRouteAt('/erp/delivery-orders', branchId);
+    }
+    if (!allowed) { _showSnack("You don't have access to Delivery Orders."); return; }
+    final custName = (_detail['customers']?['shop_name'] as String?) ?? 'this customer';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Create Delivery Order?'),
+        content: Text('${_detail['voucher_number']} for $custName has no Delivery Order yet.\n\nCreate a draft Delivery Order for it now and open it?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(true), child: const Text('Create and open')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _doCreateBusy = true);
+    try {
+      // The same credit-limit / overdue check as creating a Delivery Order from its own screen.
+      final pass = await passesCreditAndAgingCheck(context, orgId, _detail['customer_id'] as String?, custName);
+      if (!pass || !mounted) return;
+      final client = Supabase.instance.client;
+      final voucherNum = await client.rpc('next_voucher_number',
+          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': DateTime.now().year});
+      final id = 'do_${DateTime.now().millisecondsSinceEpoch}';
+      await client.from('delivery_orders').insert({
+        'id': id, 'org_id': orgId, 'branch_id': branchId,
+        'voucher_number': voucherNum,
+        'voucher_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        'so_id': soId, 'customer_id': _detail['customer_id'],
+        'remarks': _detail['remarks'],
+        'status': 'saved', 'is_locked': false,
+        'created_by': ref.read(currentUserProvider)?.id,
+      });
+      if (!mounted) return;
+      _openDoc(context, ref, '/erp/delivery-orders', 'Delivery Orders', id);
+    } catch (e) {
+      _showSnack(friendlyError('Could not create the Delivery Order', e));
+    } finally {
+      if (mounted) setState(() => _doCreateBusy = false);
+    }
+  }
+
   Widget _buildDetail() => ErpLook.page(_buildDetailBody());
 
   Widget _buildDetailBody() {
@@ -1657,8 +1860,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
             subtitle: joinNn([_detail['customers']?['shop_name'] as String?, soHeroDate, _detail['branches']?['name'] as String?]),
             steps: [
               ErpFlowStep('Sales Order', voucherNum, ErpStepState.current),
-              ErpFlowStep('Delivery Order', _linkedDoId != null ? 'Created' : 'Not created yet', _linkedDoId != null ? ErpStepState.done : ErpStepState.todo,
-                  onTap: _linkedDoId == null ? null : () => _openDoc(context, ref, '/erp/delivery-orders', 'Delivery Orders', _linkedDoId)),
+              ErpFlowStep('Delivery Order', _linkedDoId != null ? 'Created' : (_canMakeDoFromSo ? 'Click to create' : 'Not created yet'), _linkedDoId != null ? ErpStepState.done : ErpStepState.todo,
+                  onTap: _linkedDoId != null
+                      ? () => _openDoc(context, ref, '/erp/delivery-orders', 'Delivery Orders', _linkedDoId)
+                      : (_canMakeDoFromSo ? _createDoFromSo : null)),
               ErpFlowStep('Sales Invoice', _linkedSoSiId != null ? 'Created' : 'After delivery', _linkedSoSiId != null ? ErpStepState.done : ErpStepState.todo,
                   onTap: _linkedSoSiId == null ? null : () => _openDoc(context, ref, '/erp/sales-invoices', 'Sales Invoices', _linkedSoSiId)),
             ],
@@ -2391,146 +2596,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     );
   }
 
-  /// Returns true to proceed with DO creation, false if the user cancels at the
-  /// credit-limit / overdue-aging alert. Reuses the Customer Aging RPCs so the
-  /// figures match the Customer Aging screen exactly. Controlled by the
-  /// org-level toggles in Admin Settings (app_config).
-  Future<bool> _passesCreditAndAgingCheck(
-      BuildContext dctx, String orgId, String? customerId, String customerName) async {
-    if (customerId == null) return true; // walk-in / no customer
-    final client = Supabase.instance.client;
-
-    // 1) Read the org toggles.
-    bool creditOn = false, agingOn = false;
-    int agingDays = 0;
-    try {
-      final cfg = await client
-          .from('app_config')
-          .select('key, value')
-          .eq('org_id', orgId);
-      final map = {
-        for (final r in cfg as List)
-          r['key'] as String: (r['value'] as String? ?? '')
-      };
-      creditOn = map['org.credit_limit_alert'] == 'true';
-      agingOn = map['org.aging_alert'] == 'true';
-      agingDays = int.tryParse(map['org.aging_alert_days'] ?? '') ?? 0;
-    } catch (_) {}
-    if (!creditOn && !agingOn) return true;
-
-    final fmt = NumberFormat('#,##0');
-    final asOf = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final params = {'p_org_id': orgId, 'p_as_of': asOf};
-    final issues = <_CreditIssue>[];
-
-    // 2) Credit limit: outstanding (GL-true 1210 balance) vs customers.credit_limit.
-    if (creditOn) {
-      double creditLimit = 0;
-      try {
-        final c = await client
-            .from('customers')
-            .select('credit_limit')
-            .eq('id', customerId)
-            .maybeSingle();
-        creditLimit = (c?['credit_limit'] as num?)?.toDouble() ?? 0;
-      } catch (_) {}
-      if (creditLimit > 0) {
-        double balance = 0;
-        try {
-          final agg = await client.rpc('rpc_customer_aging', params: params) as List;
-          for (final a in agg) {
-            if ((a as Map)['customer_id'] == customerId) {
-              balance = (a['total'] as num?)?.toDouble() ?? 0;
-              break;
-            }
-          }
-        } catch (_) {}
-        if (balance > creditLimit) {
-          issues.add(_CreditIssue(
-            'Credit limit exceeded',
-            'Limit ${fmt.format(creditLimit)}  •  Outstanding ${fmt.format(balance)}  •  '
-                'Over by ${fmt.format(balance - creditLimit)}',
-          ));
-        }
-      }
-    }
-
-    // 3) Aging: any open invoice aged at/beyond the threshold.
-    if (agingOn && agingDays > 0) {
-      double agedAmt = 0;
-      int agedCount = 0, oldest = 0;
-      try {
-        final det = await client.rpc('rpc_customer_aging_detail', params: params) as List;
-        for (final d in det) {
-          final m = d as Map;
-          if (m['customer_id'] != customerId) continue;
-          final age = (m['age_days'] as num?)?.toInt() ?? 0;
-          final amt = (m['open_amt'] as num?)?.toDouble() ?? 0;
-          if (age >= agingDays && amt > 0) {
-            agedAmt += amt;
-            agedCount++;
-            if (age > oldest) oldest = age;
-          }
-        }
-      } catch (_) {}
-      if (agedCount > 0) {
-        issues.add(_CreditIssue(
-          'Overdue aging',
-          '$agedCount invoice(s) totaling ${fmt.format(agedAmt)} aged $agingDays+ days  •  '
-              'oldest $oldest days',
-        ));
-      }
-    }
-
-    if (issues.isEmpty) return true;
-    if (!dctx.mounted) return false;
-
-    // 4) Overridable alert.
-    final proceed = await showDialog<bool>(
-      context: dctx,
-      barrierDismissible: false,
-      builder: (adCtx) => AlertDialog(
-        title: Row(children: const [
-          Icon(Icons.warning_amber_rounded, color: AppTheme.danger),
-          SizedBox(width: 10),
-          Text('Credit / Aging Alert'),
-        ]),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(customerName,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-            const SizedBox(height: 12),
-            for (final iss in issues) ...[
-              Text(iss.title,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      color: AppTheme.danger)),
-              const SizedBox(height: 2),
-              Text(iss.detail,
-                  style: const TextStyle(
-                      fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35)),
-              const SizedBox(height: 12),
-            ],
-            const Text('Create this Delivery Order anyway?',
-                style: TextStyle(fontSize: 12.5)),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(false),
-              child: const Text('Cancel')),
-          ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
-              onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(true),
-              child: const Text('Proceed anyway')),
-        ],
-      ),
-    );
-    return proceed ?? false;
-  }
 
   Future<void> _createNew() async {
     final orgId = _orgId; final branchId = _branchId;
@@ -2634,7 +2699,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       }
                     } catch (_) {}
                     final custName = (so['customers']?['shop_name'] as String?) ?? 'this customer';
-                    final ok = await _passesCreditAndAgingCheck(
+                    final ok = await passesCreditAndAgingCheck(
                         ctx, orgId, so['customer_id'] as String?, custName);
                     if (!ok) { creating = false; if (ctx.mounted) setS(() {}); return; } // user cancelled at the credit/aging alert
                     if (!ctx.mounted) return;
@@ -3671,7 +3736,17 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       child: Row(children: [
                         Expanded(flex: 4, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                          Row(children: [
+                            Flexible(child: Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+                            if (item['is_foc'] == true) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(color: Colors.teal.withOpacity(0.12), borderRadius: BorderRadius.circular(3)),
+                                child: const Text('FOC', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.teal)),
+                              ),
+                            ],
+                          ]),
                           if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
@@ -3791,12 +3866,21 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                           Expanded(flex: 4, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Row(children: [
                               Flexible(child: Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+                              if (item['is_foc'] == true) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(color: Colors.teal.withOpacity(0.12), borderRadius: BorderRadius.circular(3)),
+                                child: const Text('FOC', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.teal)),
+                              ),
+                              ],
                               if (full) ...[
                                 const SizedBox(width: 6),
                                 const Icon(Icons.check_circle, size: 14, color: AppTheme.success),
                               ],
                             ]),
                             if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                            if (schemeTagChip(item) != null) schemeTagChip(item)!,
                             if (_scanMode && '${item['products']?['barcode'] ?? ''}'.trim().isEmpty)
                               const Text('No barcode — type the quantity', style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
                           ])),

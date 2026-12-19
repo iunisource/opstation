@@ -1690,7 +1690,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
         if (salesReturns.isNotEmpty) _menuLabel('Returns'),
         ...salesReturns,
         if (salesLedgersReports.isNotEmpty)
-          _subMenu(context, 'Ledgers & Reports', Icons.insights_outlined, location, salesLedgersReports, const [
+          _CollapsibleMenuGroup(label: 'Ledgers & Reports', icon: Icons.insights_outlined, location: location, items: salesLedgersReports, paths: const [
             '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sales-report', '/erp/sale-vs-recovery',
             '/erp/incentive-schemes', '/erp/dealer-incentive-report', '/erp/sales-return-report', '/erp/dispatch-summary',
             '/erp/schemes-report', '/erp/scheme-vouchers-report',
@@ -3259,6 +3259,52 @@ Widget _subMenu(
     menuChildren: items,
     child: Text(label, style: TextStyle(fontSize: 13, fontWeight: isActive ? FontWeight.w600 : FontWeight.w400)),
   );
+}
+
+/// A menu entry that opens and closes its items in place when clicked (no hover fly-out, so it works
+/// with a touchpad and never closes while the pointer travels to it).
+class _CollapsibleMenuGroup extends StatefulWidget {
+  final String label;
+  final IconData icon;
+  final String location;
+  final List<Widget> items;
+  final List<String> paths;
+  const _CollapsibleMenuGroup({required this.label, required this.icon, required this.location, required this.items, required this.paths});
+  @override
+  State<_CollapsibleMenuGroup> createState() => _CollapsibleMenuGroupState();
+}
+
+class _CollapsibleMenuGroupState extends State<_CollapsibleMenuGroup> {
+  late bool _open = widget.paths.contains(widget.location);
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.paths.contains(widget.location);
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      MenuItemButton(
+        closeOnActivate: false,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (active && !_open) return AppTheme.primary.withOpacity(0.2);
+            if (states.contains(WidgetState.hovered)) return Colors.white.withOpacity(0.08);
+            return Colors.transparent;
+          }),
+          foregroundColor: WidgetStatePropertyAll(active ? Colors.white : Colors.white70),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
+          minimumSize: const WidgetStatePropertyAll(Size(220, 38)),
+        ),
+        leadingIcon: Icon(widget.icon, size: 15, color: active ? Colors.white : Colors.white54),
+        trailingIcon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: Colors.white54),
+        onPressed: () => setState(() => _open = !_open),
+        child: Text(widget.label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : FontWeight.w400)),
+      ),
+      if (_open)
+        Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.items),
+        ),
+    ]);
+  }
 }
 
 bool _hasItems(List<Widget> items) => items.any((w) => w is! Divider);
