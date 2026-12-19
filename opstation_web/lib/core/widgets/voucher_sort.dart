@@ -104,14 +104,19 @@ class VoucherSort {
 class VoucherSortedList extends StatelessWidget {
   final List items;
   final Widget Function(List<Map<String, dynamic>> rows) builder;
-  const VoucherSortedList({super.key, required this.items, required this.builder});
+  /// Push voided vouchers to the end of the list (the chosen order still applies inside each part).
+  final bool voidedLast;
+  const VoucherSortedList({super.key, required this.items, required this.builder, this.voidedLast = false});
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<VoucherSortState>(
       valueListenable: VoucherSort.state,
       builder: (context, s, _) {
-        final rows = VoucherSort.sort(items, s);
+        var rows = VoucherSort.sort(items, s);
+        if (voidedLast) {
+          rows = [...rows.where((r) => r['is_voided'] != true), ...rows.where((r) => r['is_voided'] == true)];
+        }
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           VoucherSortBar(state: s),
           Expanded(child: builder(rows)),

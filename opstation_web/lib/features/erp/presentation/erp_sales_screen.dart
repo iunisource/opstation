@@ -3480,7 +3480,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                   ? const Center(child: BrandSpinner())
                   : _filteredOrders.isEmpty
                       ? const Center(child: BranchEmptyHint('No DOs', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)))
-                      : VoucherSortedList(items: _filteredOrders, builder: (vsRows) => ListView.separated(
+                      : VoucherSortedList(items: _filteredOrders, voidedLast: true, builder: (vsRows) => ListView.separated(
                           itemCount: vsRows.length,
                           separatorBuilder: (_, __) => ErpLook.listDivider(),
                           itemBuilder: (_, i) {
@@ -5142,7 +5142,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                   ? const Center(child: BrandSpinner())
                   : _filteredInvoices.isEmpty
                       ? const Center(child: BranchEmptyHint('No invoices', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)))
-                      : VoucherSortedList(items: _filteredInvoices, builder: (vsRows) => ListView.separated(
+                      : VoucherSortedList(items: _filteredInvoices, voidedLast: true, builder: (vsRows) => ListView.separated(
                           itemCount: vsRows.length,
                           separatorBuilder: (_, __) => ErpLook.listDivider(),
                           itemBuilder: (_, i) {
