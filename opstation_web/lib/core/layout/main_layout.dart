@@ -1689,8 +1689,12 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
         ...salesDocs,
         if (salesReturns.isNotEmpty) _menuLabel('Returns'),
         ...salesReturns,
-        if (salesLedgersReports.isNotEmpty) _menuLabel('Ledgers & Reports'),
-        ...salesLedgersReports,
+        if (salesLedgersReports.isNotEmpty)
+          _subMenu(context, 'Ledgers & Reports', Icons.insights_outlined, location, salesLedgersReports, const [
+            '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sales-report', '/erp/sale-vs-recovery',
+            '/erp/incentive-schemes', '/erp/dealer-incentive-report', '/erp/sales-return-report', '/erp/dispatch-summary',
+            '/erp/schemes-report', '/erp/scheme-vouchers-report',
+          ]),
       ],
     ];
 
