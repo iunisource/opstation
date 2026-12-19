@@ -24,8 +24,18 @@ class ErpDealerIncentiveReportScreen extends ConsumerStatefulWidget {
 class _Row {
   final String code, party, city;
   double saleQty = 0, sale = 0, retQty = 0, ret = 0;
+  double eligible = 0, notCounted = 0, incentive = 0; // incentive base (net of returns), scheme-excluded sales, incentive amount
+  final Set<String> schemes = {};
   _Row(this.code, this.party, this.city);
   double get net => sale - ret;
+  double get pct => eligible > 0 ? incentive / eligible * 100 : 0;
+}
+
+/// One invoice (or return, negative) line that may earn incentive.
+class _Ln {
+  final String cid, pid, date;
+  final double amt;
+  _Ln(this.cid, this.pid, this.amt, this.date);
 }
 
 /// One "All / Multi" filter: the chosen keys, and whether Multi is switched on.
@@ -62,7 +72,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
   // result
   List<_Row> _rows = [];
   final _searchCtrl = TextEditingController();
-  int _sortCol = 5; // 0 code, 1 party, 2 city, 3 sale qty, 4 sale, 5 net (see _cols)
+  int _sortCol = 12; // column index in _heads; starts on Incentive
   bool _asc = false;
 
   @override
@@ -112,7 +122,9 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       final routeName = {for (final r in routes) '${r['id']}': '${r['name'] ?? ''}'.trim()};
       final stops = await _all((a, b) => c.from('route_stops').select('route_id, customer_id').eq('org_id', orgId).order('route_id').order('customer_id').range(a, b));
       final custRoutes = <String, Set<String>>{};
+      final custRouteIds = <String, Set<String>>{};
       for (final s in stops) {
+        custRouteIds.putIfAbsent('${s['customer_id']}', () => <String>{}).add('${s['route_id']}');
         final n = routeName['${s['route_id']}'];
         if (n == null || n.isEmpty) continue;
         custRoutes.putIfAbsent('${s['customer_id']}', () => <String>{}).add(n);
@@ -120,6 +132,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       for (final r in custs) {
         final names = (custRoutes['${r['id']}'] ?? <String>{}).toList()..sort();
         r['city'] = names.join(', ');
+        r['route_ids'] = custRouteIds['${r['id']}'] ?? <String>{};
       }
       final prods = await _all((a, b) => c.from('products').select('id, name, product_main_group, product_group, product_sub_group').eq('org_id', orgId).order('id').range(a, b));
       final branches = await c.from('branches').select('id, name').eq('org_id', orgId).eq('is_active', true).order('name');
@@ -193,25 +206,93 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       });
     }
 
+    final lines = <_Ln>[];
     Future<void> pull(String head, String items, String qtyField, bool isReturn) async {
       final invs = await _all((a, b) {
-        var q = c.from(head).select('id, customer_id').eq('org_id', _orgId!).eq('is_voided', false).gte('voucher_date', from).lte('voucher_date', to);
+        var q = c.from(head).select('id, customer_id, voucher_date').eq('org_id', _orgId!).eq('is_voided', false).gte('voucher_date', from).lte('voucher_date', to);
         if (_branch != 'accum') q = q.eq('branch_id', _branch);
         return q.order('id').range(a, b);
       });
-      final docCust = <String, String>{};
+      final docCust = <String, String>{}, docDate = <String, String>{};
       for (final i in invs) {
         final cid = i['customer_id'] as String?;
-        if (_custOk(cid)) docCust['${i['id']}'] = cid!;
+        if (_custOk(cid)) { docCust['${i['id']}'] = cid!; docDate['${i['id']}'] = '${i['voucher_date']}'; }
       }
+      final cols = isReturn ? 'id, invoice_id, product_id, $qtyField, line_total' : 'id, invoice_id, product_id, $qtyField, line_total, incentive_excluded, is_foc';
       for (final part in _chunk(docCust.keys.toList(), 100)) {
-        final its = await _all((a, b) => c.from(items).select('id, invoice_id, product_id, $qtyField, line_total').inFilter('invoice_id', part).order('id').range(a, b));
+        final its = await _all((a, b) => c.from(items).select(cols).inFilter('invoice_id', part).order('id').range(a, b));
         for (final it in its) {
           final cid = docCust['${it['invoice_id']}'];
           if (cid == null || !_prodOk(it['product_id'] as String?)) continue;
           final r = rowFor(cid);
-          if (isReturn) { r.retQty += _d(it[qtyField]); r.ret += _d(it['line_total']); }
-          else { r.saleQty += _d(it[qtyField]); r.sale += _d(it['line_total']); }
+          final amt = _d(it['line_total']);
+          if (isReturn) {
+            r.retQty += _d(it[qtyField]); r.ret += amt;
+            lines.add(_Ln(cid, '${it['product_id']}', -amt, docDate['${it['invoice_id']}']!)); // a return reduces what earns incentive
+          } else {
+            r.saleQty += _d(it[qtyField]); r.sale += amt;
+            if (it['incentive_excluded'] == true) { r.notCounted += amt; }
+            else if (it['is_foc'] != true) { lines.add(_Ln(cid, '${it['product_id']}', amt, docDate['${it['invoice_id']}']!)); }
+          }
+        }
+      }
+    }
+
+    // Incentive schemes: which lines fall under which scheme, then the % (fixed, or the slab reached).
+    Future<void> applyIncentives() async {
+      final sch = await c.from('incentive_schemes').select('*').eq('org_id', _orgId!).eq('is_active', true).order('created_at', ascending: false);
+      final slabRows = await _all((a, b) => c.from('incentive_scheme_slabs').select('*').eq('org_id', _orgId!).order('id').range(a, b));
+      final scopeRows = await _all((a, b) => c.from('incentive_scheme_scopes').select('*').eq('org_id', _orgId!).order('id').range(a, b));
+      final slabsBy = <String, List<Map<String, dynamic>>>{}, scopesBy = <String, Map<String, Set<String>>>{};
+      for (final r in slabRows) { (slabsBy['${r['scheme_id']}'] ??= []).add(r); }
+      for (final r in scopeRows) { ((scopesBy['${r['scheme_id']}'] ??= {})['${r['scope_type']}'] ??= {}).add('${r['scope_key']}'); }
+      for (final l in slabsBy.values) { l.sort((x, y) => _d(x['from_amount']).compareTo(_d(y['from_amount']))); }
+      final schemes = List<Map<String, dynamic>>.from(sch as List);
+
+      bool matches(Map<String, dynamic> sc, _Ln l) {
+        final vf = sc['valid_from'] as String?, vt = sc['valid_to'] as String?;
+        if (vf != null && vf.isNotEmpty && l.date.compareTo(vf) < 0) return false;
+        if (vt != null && vt.isNotEmpty && l.date.compareTo(vt) > 0) return false;
+        final scopes = scopesBy['${sc['id']}'] ?? const <String, Set<String>>{};
+        final cu = _customers[l.cid], pr = _products[l.pid];
+        bool ok(String type, bool Function(Set<String>) test) { final k = scopes[type]; return k == null || k.isEmpty || test(k); }
+        return ok('customer_group', (k) => k.contains('${cu?['group_name'] ?? ''}'.trim())) &&
+            ok('route', (k) => ((cu?['route_ids'] as Set<String>?) ?? <String>{}).any(k.contains)) &&
+            ok('customer', (k) => k.contains(l.cid)) &&
+            ok('main_group', (k) => k.contains(pr?['mg'] ?? '')) &&
+            ok('product', (k) => k.contains(l.pid));
+      }
+      int specificity(Map<String, dynamic> sc) => (scopesBy['${sc['id']}'] ?? const <String, Set<String>>{}).values.where((v) => v.isNotEmpty).length;
+
+      // each line goes to the single most specific matching scheme (newest wins a tie)
+      final base = <String, Map<String, double>>{}; // customer -> scheme -> amount
+      for (final l in lines) {
+        Map<String, dynamic>? best;
+        for (final sc in schemes) {
+          if (!matches(sc, l)) continue;
+          if (best == null || specificity(sc) > specificity(best)) best = sc;
+        }
+        final r = agg[l.cid];
+        if (r == null) continue;
+        r.eligible += l.amt;
+        if (best != null) { (base[l.cid] ??= {})['${best['id']}'] = ((base[l.cid]?['${best['id']}']) ?? 0) + l.amt; }
+      }
+      for (final e in base.entries) {
+        final r = agg[e.key]!;
+        for (final se in e.value.entries) {
+          final sc = schemes.firstWhere((x) => '${x['id']}' == se.key);
+          final total = se.value;
+          if (total <= 0) continue;
+          double pct = 0;
+          if (sc['scheme_type'] == 'fixed') {
+            pct = _d(sc['fixed_percent']);
+          } else {
+            for (final sl in slabsBy[se.key] ?? const <Map<String, dynamic>>[]) {
+              final to = sl['to_amount'];
+              if (total >= _d(sl['from_amount']) && (to == null || total <= _d(to))) pct = _d(sl['percent']);
+            }
+          }
+          if (pct > 0) { r.incentive += total * pct / 100; r.schemes.add('${sc['name'] ?? ''} (${pct.toStringAsFixed(pct % 1 == 0 ? 0 : 2)}%)'); }
         }
       }
     }
@@ -219,6 +300,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
     try {
       await pull('sales_invoices', 'sales_invoice_items', 'qty_delivered', false);
       await pull('sales_return_invoices', 'sales_return_invoice_items', 'quantity', true);
+      await applyIncentives();
       if (!mounted) return;
       setState(() {
         _rows = agg.values.toList();
@@ -244,10 +326,11 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       });
 
   // ── table ──────────────────────────────────────────────────────────────────
-  static const _heads = ['Code', 'Party', 'City', 'Sale Qty', 'Sale', 'Sale Return Qty', 'Sale Return', 'Net Sales'];
-  static const _flex = [2, 5, 3, 2, 2, 2, 2, 2];
+  static const _heads = ['Code', 'Party', 'City', 'Sale Qty', 'Sale', 'Sale Return Qty', 'Sale Return', 'Net Sales', 'Incentive Eligible Sales', 'Not Counted (Scheme)', 'Incentive Scheme', 'Incentive %', 'Incentive'];
+  static const _flex = [2, 5, 3, 2, 2, 2, 2, 2, 3, 3, 4, 2, 3];
+  static const _nCols = 13;
 
-  Object _val(_Row r, int i) => [r.code, r.party, r.city, r.saleQty, r.sale, r.retQty, r.ret, r.net][i];
+  Object _val(_Row r, int i) => [r.code, r.party, r.city, r.saleQty, r.sale, r.retQty, r.ret, r.net, r.eligible, r.notCounted, r.schemes.join(', '), r.pct, r.incentive][i];
 
   List<_Row> get _visible {
     final q = _searchCtrl.text.trim();
@@ -263,11 +346,14 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
   List<double> _totals(List<_Row> l) => [
         l.fold(0.0, (s, r) => s + r.saleQty), l.fold(0.0, (s, r) => s + r.sale),
         l.fold(0.0, (s, r) => s + r.retQty), l.fold(0.0, (s, r) => s + r.ret), l.fold(0.0, (s, r) => s + r.net),
+        l.fold(0.0, (s, r) => s + r.eligible), l.fold(0.0, (s, r) => s + r.notCounted), l.fold(0.0, (s, r) => s + r.incentive),
       ];
+  String _pctText(double v) => v == 0 ? '-' : '${v.toStringAsFixed(2)}%';
 
   String _cell(_Row r, int i) {
     final v = _val(r, i);
     if (v is! num) return '$v';
+    if (i == 11) return _pctText(v.toDouble());
     return (i == 3 || i == 5) ? _qtyFmt.format(v) : _money.format(v);
   }
 
@@ -306,7 +392,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
           leftBorder: thin, rightBorder: thin, topBorder: thin, bottomBorder: thin,
           numberFormat: fmt ?? xls.NumFormat.standard_0,
         );
-    const last = 7;
+    const last = _nCols - 1;
     var r = 0;
     void banner(String text, xls.CellStyle st) {
       sheet.merge(at(0, r), at(last, r), customValue: xls.TextCellValue(text));
@@ -322,7 +408,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       horizontalAlign: xls.HorizontalAlign.Center, verticalAlign: xls.VerticalAlign.Center,
       leftBorder: head, rightBorder: head, topBorder: head, bottomBorder: head,
     );
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < _nCols; i++) {
       sheet.cell(at(i, r))
         ..value = xls.TextCellValue(_heads[i])
         ..cellStyle = hdr;
@@ -331,6 +417,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
     r++;
     final qtyFmt = xls.NumFormat.custom(formatCode: '#,##0.##');
     final moneyFmt = xls.NumFormat.custom(formatCode: '#,##0');
+    final pctFmt = xls.NumFormat.custom(formatCode: '0.00"%"');
     void put(int col, xls.CellValue v, xls.CellStyle st) {
       sheet.cell(at(col, r))
         ..value = v
@@ -346,6 +433,11 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       put(5, xls.DoubleCellValue(x.retQty), body(zebra: z, right: true, fmt: qtyFmt));
       put(6, xls.DoubleCellValue(x.ret), body(zebra: z, right: true, fmt: moneyFmt));
       put(7, xls.DoubleCellValue(x.net), body(zebra: z, right: true, bold: true, fmt: moneyFmt));
+      put(8, xls.DoubleCellValue(x.eligible), body(zebra: z, right: true, fmt: moneyFmt));
+      put(9, xls.DoubleCellValue(x.notCounted), body(zebra: z, right: true, fmt: moneyFmt));
+      put(10, xls.TextCellValue(x.schemes.join(', ')), body(zebra: z));
+      put(11, xls.DoubleCellValue(double.parse(x.pct.toStringAsFixed(2))), body(zebra: z, right: true, fmt: pctFmt));
+      put(12, xls.DoubleCellValue(x.incentive), body(zebra: z, right: true, bold: true, fmt: moneyFmt));
       r++;
     }
     const tf = '#E2E8F0';
@@ -355,8 +447,13 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
     for (var i = 0; i < 5; i++) {
       put(3 + i, xls.DoubleCellValue(tot[i]), body(bold: true, right: true, fill: tf, fmt: (i == 0 || i == 2) ? qtyFmt : moneyFmt));
     }
-    const widths = [14.0, 36.0, 20.0, 12.0, 15.0, 15.0, 15.0, 16.0];
-    for (var i = 0; i < 8; i++) {
+    put(8, xls.DoubleCellValue(tot[5]), body(bold: true, right: true, fill: tf, fmt: moneyFmt));
+    put(9, xls.DoubleCellValue(tot[6]), body(bold: true, right: true, fill: tf, fmt: moneyFmt));
+    put(10, xls.TextCellValue(''), body(fill: tf));
+    put(11, xls.DoubleCellValue(tot[5] > 0 ? double.parse((tot[7] / tot[5] * 100).toStringAsFixed(2)) : 0), body(bold: true, right: true, fill: tf, fmt: pctFmt));
+    put(12, xls.DoubleCellValue(tot[7]), body(bold: true, right: true, fill: tf, fmt: moneyFmt));
+    const widths = [14.0, 36.0, 20.0, 12.0, 15.0, 15.0, 15.0, 16.0, 18.0, 18.0, 34.0, 12.0, 15.0];
+    for (var i = 0; i < _nCols; i++) {
       sheet.setColumnWidth(i, widths[i]);
     }
     excel.save(fileName: 'dealer-incentive-${_ymd(_range.start)}-to-${_ymd(_range.end)}.xlsx');
@@ -381,15 +478,16 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
         pw.TableHelper.fromTextArray(
           headers: _heads,
           data: [
-            for (final r in rows) [for (var i = 0; i < 8; i++) _cell(r, i)],
-            ['Total', '', '', _qtyFmt.format(tot[0]), _money.format(tot[1]), _qtyFmt.format(tot[2]), _money.format(tot[3]), _money.format(tot[4])],
+            for (final r in rows) [for (var i = 0; i < _nCols; i++) _cell(r, i)],
+            ['Total', '', '', _qtyFmt.format(tot[0]), _money.format(tot[1]), _qtyFmt.format(tot[2]), _money.format(tot[3]), _money.format(tot[4]),
+              _money.format(tot[5]), _money.format(tot[6]), '', _pctText(tot[5] > 0 ? tot[7] / tot[5] * 100 : 0), _money.format(tot[7])],
           ],
-          headerStyle: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
-          cellStyle: const pw.TextStyle(fontSize: 9),
+          headerStyle: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+          cellStyle: const pw.TextStyle(fontSize: 7.5),
           headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-          columnWidths: {0: const pw.FlexColumnWidth(2), 1: const pw.FlexColumnWidth(5), 2: const pw.FlexColumnWidth(3), for (var i = 3; i < 8; i++) i: const pw.FlexColumnWidth(2)},
-          cellAlignments: {for (var i = 3; i < 8; i++) i: pw.Alignment.centerRight},
-          headerAlignments: {for (var i = 3; i < 8; i++) i: pw.Alignment.centerRight},
+          columnWidths: {for (var i = 0; i < _nCols; i++) i: pw.FlexColumnWidth(_flex[i].toDouble())},
+          cellAlignments: {for (var i = 3; i < _nCols; i++) if (i != 10) i: pw.Alignment.centerRight},
+          headerAlignments: {for (var i = 3; i < _nCols; i++) if (i != 10) i: pw.Alignment.centerRight},
           rowDecoration: const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5))),
         ),
       ],
@@ -612,7 +710,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
 
   Widget _cellText(String t, int col, {bool bold = false, Color? color}) => Expanded(
         flex: _flex[col],
-        child: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: col >= 3 ? TextAlign.right : TextAlign.left,
+        child: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: (col >= 3 && col != 10) ? TextAlign.right : TextAlign.left,
             style: TextStyle(fontSize: 13, fontWeight: bold ? FontWeight.w700 : null, color: color)),
       );
 
@@ -620,15 +718,15 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
         color: _blue,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         child: Row(children: [
-          for (var i = 0; i < 8; i++)
+          for (var i = 0; i < _nCols; i++)
             Expanded(
               flex: _flex[i],
               child: InkWell(
                 onTap: () => setState(() {
-                  if (_sortCol == i) { _asc = !_asc; } else { _sortCol = i; _asc = i < 3; }
+                  if (_sortCol == i) { _asc = !_asc; } else { _sortCol = i; _asc = i < 3 || i == 10; }
                 }),
-                child: Row(mainAxisAlignment: i >= 3 ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
-                  Flexible(child: Text(_heads[i], maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5))),
+                child: Row(mainAxisAlignment: (i >= 3 && i != 10) ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
+                  Flexible(child: Text(_heads[i], maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: (i >= 3 && i != 10) ? TextAlign.right : TextAlign.left, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
                   if (_sortCol == i) Icon(_asc ? Icons.arrow_upward : Icons.arrow_downward, size: 13, color: Colors.white70),
                 ]),
               ),
@@ -676,7 +774,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
                       color: i.isOdd ? const Color(0xFFFAFBFD) : Colors.white,
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                       child: Row(children: [
-                        for (var c = 0; c < 8; c++) _cellText(_cell(r, c), c, bold: c == 7, color: c == 6 && r.ret > 0 ? Colors.orange.shade800 : null),
+                        for (var c = 0; c < _nCols; c++) _cellText(_cell(r, c), c, bold: c == 7 || c == 12, color: c == 6 && r.ret > 0 ? Colors.orange.shade800 : (c == 9 && r.notCounted > 0 ? Colors.orange.shade800 : (c == 12 && r.incentive > 0 ? Colors.green.shade800 : null))),
                       ]),
                     );
                   },
@@ -695,6 +793,11 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
           _cellText(_qtyFmt.format(tot[2]), 5, bold: true),
           _cellText(_money.format(tot[3]), 6, bold: true),
           _cellText(_money.format(tot[4]), 7, bold: true),
+          _cellText(_money.format(tot[5]), 8, bold: true),
+          _cellText(_money.format(tot[6]), 9, bold: true),
+          _cellText('', 10),
+          _cellText(_pctText(tot[5] > 0 ? tot[7] / tot[5] * 100 : 0), 11, bold: true),
+          _cellText(_money.format(tot[7]), 12, bold: true),
         ]),
       ),
     ]);
