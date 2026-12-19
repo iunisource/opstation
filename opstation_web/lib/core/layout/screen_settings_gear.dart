@@ -55,7 +55,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
   '/erp/schemes': _ScreenSettings('Schemes & Offers', ['org.schemes_enabled']),
   '/erp/sales-returns': _ScreenSettings('Sales Return Note', ['org.srn_date_editable']),
   '/erp/sales-return-invoices': _ScreenSettings('Sales Return Invoice', [
-    'org.sri_price_edit', 'org.sri_date_editable', 'org.sri_supervise_flow',
+    'org.sri_price_edit', 'org.sri_date_editable', 'org.sri_supervise_flow', 'org.sri_reason_required',
   ]),
   '/erp/pos': _pos,
   '/erp/pos-config': _ScreenSettings('POS', ['org.batch_tracking'], ['serious.block_negative_stock']),

@@ -695,6 +695,13 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.do_supervisor_users', 'Extra users allowed to supervise Delivery Orders'),
   ),
   _AdminToggle(
+    'org.sri_reason_required',
+    'Reason mandatory on Sales Return Invoices',
+    'When ON, a Sales Return Invoice cannot be issued until a reason is written '
+        'in its Remarks box. The reason prints on the invoice and shows in the '
+        'customer ledger. When OFF, the reason stays optional.',
+  ),
+  _AdminToggle(
     'org.sri_supervise_flow',
     'Supervision for Sales Return Invoices',
     'When ON, admins get a "Supervise" action on each Sales Return Invoice as an '
@@ -1207,6 +1214,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.si_supervise_flow',
     'org.do_supervise_flow',
     'org.sri_supervise_flow',
+    'org.sri_reason_required',
     'org.customer_supervise_flow',
     'org.customer_edit_supervise_flow',
     'org.field_location_capture',

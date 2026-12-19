@@ -44,7 +44,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
   bool _superviseBusy = false;
   final Set<String> _supSelected = {}; // SRI ids ticked for selected-bulk supervise
 
-  @override void initState() { super.initState(); _loadList(); _loadPriceEditPolicy(); _loadDateEditPolicy(); _loadSuperviseFlow(); WidgetsBinding.instance.addPostFrameCallback((_) => _openFocus()); }
+  @override void initState() { super.initState(); _loadList(); _loadPriceEditPolicy(); _loadDateEditPolicy(); _loadSuperviseFlow(); _loadReasonRequired(); WidgetsBinding.instance.addPostFrameCallback((_) => _openFocus()); }
 
   String? _focusDone;
   @override
@@ -94,6 +94,18 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
   bool get _canDelete { final r = ref.read(currentUserProvider)?.role; return r == WebUserRole.masterAdmin || r == WebUserRole.admin; }
   bool get _canUnlock { final r = ref.read(currentUserProvider)?.role; return r == WebUserRole.masterAdmin || r == WebUserRole.admin; }
   bool get _isAdmin { final r = ref.read(currentUserProvider)?.role; return r == WebUserRole.masterAdmin || r == WebUserRole.admin; }
+
+  // Admin toggle org.sri_reason_required: when ON, a reason (Remarks) must be written before issuing.
+  bool _reasonRequired = false;
+  Future<void> _loadReasonRequired() async {
+    final orgId = _orgId; if (orgId == null) return;
+    try {
+      final c = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', orgId).eq('key', 'org.sri_reason_required').maybeSingle();
+      final on = (c?['value'] as String?) == 'true';
+      if (mounted && on != _reasonRequired) setState(() => _reasonRequired = on);
+    } catch (_) {}
+  }
 
   Future<void> _loadSuperviseFlow() async {
     final orgId = _orgId; if (orgId == null) return;
@@ -488,6 +500,11 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
 
   Future<void> _issueInvoice() async {
     if (_items.isEmpty) { _showSnack('No items'); return; }
+    await _loadReasonRequired(); // pick up a toggle changed since this screen opened
+    if (_reasonRequired) {
+      final reason = _remarksCtrl.text.trim().isNotEmpty ? _remarksCtrl.text.trim() : ((_detail['remarks'] as String?) ?? '').trim();
+      if (reason.isEmpty) { _showSnack('Write the reason for the return in Remarks before issuing'); return; }
+    }
     // Only flush edited prices when this user is allowed to edit them —
     // otherwise the guard inside _saveItemPrice would snack once per line.
     if (_canEditPrices) {
@@ -905,7 +922,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
             Row(children: [
               const Icon(Icons.notes, size: 16, color: AppTheme.textSecondary),
               const SizedBox(width: 6),
-              const Expanded(child: Text('Remarks', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+              Expanded(child: Text(_reasonRequired ? 'Reason for return *' : 'Remarks', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
               if (_canEditRemarks)
                 TextButton.icon(
                   onPressed: _remarksSaving ? null : () => _saveRemarks(),
@@ -921,9 +938,9 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
                 controller: _remarksCtrl,
                 minLines: 1, maxLines: 3,
                 style: const TextStyle(fontSize: 13),
-                decoration: const InputDecoration(
-                  hintText: 'e.g. reason for the return — shown on the print and in the customer ledger',
-                  isDense: true, border: OutlineInputBorder()),
+                decoration: InputDecoration(
+                  hintText: _reasonRequired ? 'Reason for the return (required) — shown on the print and in the customer ledger' : 'e.g. reason for the return — shown on the print and in the customer ledger',
+                  isDense: true, border: const OutlineInputBorder()),
               )
             else
               Text(((_detail['remarks'] as String?) ?? '').trim().isEmpty ? '—' : (_detail['remarks'] as String).trim(),
