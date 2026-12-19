@@ -5226,7 +5226,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
               tooltip: _isLocked ? 'Unlock' : 'Lock',
               onPressed: _toggleLock,
             ),
-          if (_superviseFlow && _canSupervise && !(_detail['is_voided'] as bool? ?? false)) ...[
+          if (_superviseFlow && _canSupervise && _isLocked && !(_detail['is_voided'] as bool? ?? false)) ...[
             if (_detail['supervised_at'] == null)
               OutlinedButton.icon(
                 icon: _superviseBusy
@@ -5352,7 +5352,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
               tooltip: _isLocked ? 'Unlock' : 'Lock',
               onPressed: _toggleLock,
             ),
-          if (_superviseFlow && _canSupervise && !(_detail['is_voided'] as bool? ?? false)) ...[
+          if (_superviseFlow && _canSupervise && _isLocked && !(_detail['is_voided'] as bool? ?? false)) ...[
             if (_detail['supervised_at'] == null)
               OutlinedButton.icon(
                 icon: _superviseBusy
@@ -5652,7 +5652,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                   : null,
             ),
             const SizedBox(height: 16),
-            if (_superviseFlow && !(_detail['is_voided'] as bool? ?? false)) ...[
+            if (_superviseFlow && _isLocked && !(_detail['is_voided'] as bool? ?? false)) ...[
               Container(margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
                   color: (_detail['supervised_at'] != null ? AppTheme.success : Colors.orange).withOpacity(0.07),
