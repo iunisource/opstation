@@ -695,6 +695,14 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.do_supervisor_users', 'Extra users allowed to supervise Delivery Orders'),
   ),
   _AdminToggle(
+    'org.si_print_choice',
+    'Sales Invoice print: ask Standard or Internal',
+    'When ON, printing or sharing a saved Sales Invoice first asks which version you want. '
+        'Standard invoice: product prices from the price list with no discount applied. '
+        'Internal invoice: the discounted prices as saved. This only changes the printout; '
+        'the invoice itself is saved with its discounts exactly as before.',
+  ),
+  _AdminToggle(
     'org.sri_reason_required',
     'Reason mandatory on Sales Return Invoices',
     'When ON, a Sales Return Invoice cannot be issued until a reason is written '
@@ -1214,6 +1222,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.si_supervise_flow',
     'org.do_supervise_flow',
     'org.sri_supervise_flow',
+    'org.si_print_choice',
     'org.sri_reason_required',
     'org.customer_supervise_flow',
     'org.customer_edit_supervise_flow',

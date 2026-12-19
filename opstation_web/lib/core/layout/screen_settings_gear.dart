@@ -48,7 +48,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
     'org.do_supervise_flow', 'org.batch_tracking', ..._salesPrint,
   ], ['footer.org.footer_note_do', 'footer.org.voucher_footer_note', 'serious.block_negative_stock']),
   '/erp/sales-invoices': _ScreenSettings('Sales Invoice', [
-    'org.si_price_editable', 'org.doc_review_flow_si', 'org.si_supervise_flow',
+    'org.si_price_editable', 'org.doc_review_flow_si', 'org.si_supervise_flow', 'org.si_print_choice',
     'org.schemes_enabled', ..._salesPrint,
   ], ['footer.org.footer_note_si', 'footer.org.voucher_footer_note']),
   '/erp/npl': _ScreenSettings('New Product Launch', ['org.npl_enabled']),

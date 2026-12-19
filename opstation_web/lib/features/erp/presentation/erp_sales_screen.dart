@@ -4470,14 +4470,62 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
 
-  Future<void> _printSI({bool share = false}) async {
+  Widget _printChoiceTile(BuildContext ctx, String value, IconData icon, String title, String sub) => InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => Navigator.of(ctx, rootNavigator: true).pop(value),
+        child: Container(
+          width: 340,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            Icon(icon, color: AppTheme.primary),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              const SizedBox(height: 2),
+              Text(sub, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+            ])),
+          ]),
+        ),
+      );
+
+  Future<void> _printSI({bool share = false, bool? standard}) async {
+    // Admin toggle org.si_print_choice: ask which version to print. Print-level only, nothing is saved.
+    if (standard == null && _isLocked) {
+      bool ask = false;
+      try {
+        final c = await Supabase.instance.client.from('app_config').select('value')
+            .eq('org_id', _orgId ?? '').eq('key', 'org.si_print_choice').maybeSingle();
+        ask = (c?['value'] as String?) == 'true';
+      } catch (_) {}
+      if (ask) {
+        if (!mounted) return;
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(share ? 'Share which invoice?' : 'Print which invoice?'),
+            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _printChoiceTile(ctx, 'standard', Icons.receipt_long_outlined, 'Standard invoice',
+                  'Product prices from the price list, no discount applied.'),
+              const SizedBox(height: 8),
+              _printChoiceTile(ctx, 'internal', Icons.local_offer_outlined, 'Internal invoice',
+                  'Shows the discounted prices, as saved.'),
+            ]),
+            actions: [TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(), child: const Text('Cancel'))],
+          ),
+        );
+        if (choice == null) return;
+        return _printSI(share: share, standard: choice == 'standard');
+      }
+    }
+    final std = standard ?? false; // standard = list price, no discount (print only)
     final user = ref.read(currentUserProvider);
     // Before the invoice is saved (locked) its print carries no items and no totals.
     final saved = _isLocked;
     final lines = (saved ? _items : <Map<String, dynamic>>[]).where((it) => it['is_foc'] != true).map((it) {
       final qty = (it['qty_delivered'] as num?)?.toDouble() ?? 0;
       final price = (it['unit_price'] as num?)?.toDouble() ?? 0;
-      final discPct = (double.tryParse(_discountCtrl[it['id'] as String]?.text ?? '0') ?? 0).clamp(0.0, 100.0);
+      final discPct = std ? 0.0 : (double.tryParse(_discountCtrl[it['id'] as String]?.text ?? '0') ?? 0).clamp(0.0, 100.0);
       final lineTotal = (qty * price) * (1 - discPct / 100);
       return VoucherLine(
         product: it['products']?['name'] as String? ?? '-',
