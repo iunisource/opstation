@@ -5610,6 +5610,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                     _TotalsRow(label: 'Grand Total', value: _n4(grandTotal), bold: true),
                   ]),
                 ),
+                incentiveSummary(_items),
               ]),
             ),
 
