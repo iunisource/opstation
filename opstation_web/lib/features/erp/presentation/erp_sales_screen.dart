@@ -2248,6 +2248,18 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       final items = core[0] as List;
       final soItems = core[1] as List;
       final so = core[2] as Map<String, dynamic>;
+      // Saved DO lines carry no scheme tags of their own: read them from the order lines they came from.
+      {
+        final tagBySo = {for (final si in soItems) '${si['id']}': si};
+        for (final it in items) {
+          final src = tagBySo['${it['so_item_id']}'];
+          if (src != null && src['incentive_excluded'] == true) {
+            it['incentive_excluded'] = true;
+            it['scheme_id'] = src['scheme_id'];
+            it['scheme_name'] = src['scheme_name'];
+          }
+        }
+      }
 
       // Fetch current branch stock for all SO products
       final productIds = soItems.map((i) => i['product_id'] as String).toSet().toList();
@@ -3747,6 +3759,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                             ],
                           ]),
                           if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                          if (schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: Text(item['qty_ordered'] != null ? _n4(item['qty_ordered'] as num) : '-', style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -5558,6 +5571,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                             ],
                           ]),
                           if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                          if (schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
