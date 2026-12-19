@@ -3314,11 +3314,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         return {'id': 'sii_${DateTime.now().millisecondsSinceEpoch}_$i', 'product_id': item['product_id'],
             'uom_id': item['uom_id'], 'qty_delivered': qty, 'unit_price': price, 'discount': discPct, 'line_total': lineTotal,
             'is_foc': isFoc,
-            if (soTags[item['so_item_id']] != null) ...{
-              'scheme_id': soTags[item['so_item_id']]!['scheme_id'],
-              'scheme_name': soTags[item['so_item_id']]!['scheme_name'],
-              'incentive_excluded': true,
-            }};
+            // Every row carries the same keys: in a bulk insert a key missing from some rows is sent as null.
+            'scheme_id': soTags[item['so_item_id']]?['scheme_id'],
+            'scheme_name': soTags[item['so_item_id']]?['scheme_name'],
+            'incentive_excluded': soTags[item['so_item_id']] != null};
       }).toList();
       await Supabase.instance.client.from('sales_invoices').insert({
         'id': siId, 'org_id': orgId, 'branch_id': branchId,
