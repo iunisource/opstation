@@ -4472,7 +4472,9 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
 
   Future<void> _printSI({bool share = false}) async {
     final user = ref.read(currentUserProvider);
-    final lines = _items.where((it) => it['is_foc'] != true).map((it) {
+    // Before the invoice is saved (locked) its print carries no items and no totals.
+    final saved = _isLocked;
+    final lines = (saved ? _items : <Map<String, dynamic>>[]).where((it) => it['is_foc'] != true).map((it) {
       final qty = (it['qty_delivered'] as num?)?.toDouble() ?? 0;
       final price = (it['unit_price'] as num?)?.toDouble() ?? 0;
       final discPct = (double.tryParse(_discountCtrl[it['id'] as String]?.text ?? '0') ?? 0).clamp(0.0, 100.0);
@@ -4487,7 +4489,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
         lineTotal: lineTotal,
       );
     }).toList();
-    final focLines = _items.where((it) => it['is_foc'] == true).map((it) => VoucherLine(
+    final focLines = (saved ? _items : <Map<String, dynamic>>[]).where((it) => it['is_foc'] == true).map((it) => VoucherLine(
       product: it['products']?['name'] as String? ?? '-',
       sku: it['products']?['sku'] as String?,
       uom: it['uoms']?['abbreviation'] as String?,
