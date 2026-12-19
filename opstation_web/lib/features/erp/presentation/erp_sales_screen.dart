@@ -3438,7 +3438,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       ('saved', 'Saved', true),
                       ('partially_delivered', 'Partial', true),
                       ('invoiced', 'Invoiced', false),
-                      ('cancelled', 'Cancelled', false),
+                      ('voided', 'Voided', false),
                     ])
                       VoucherFilterPill(
                         label: p.$2,

@@ -6,7 +6,7 @@ import '../search/text_search.dart';
 class DoListFilter {
   const DoListFilter({this.status = 'all', this.search = '', this.supFlow = false, this.sup = 'all'});
 
-  /// all | saved | partially_delivered | invoiced | cancelled
+  /// all | saved | partially_delivered | invoiced | voided
   final String status;
   final String search;
 
@@ -28,11 +28,20 @@ class DoListFilter {
     return true;
   }
 
-  bool matches(Map<String, dynamic> o) => passesBase(o) && (status == 'all' || o['status'] == status);
+  /// A voided DO keeps its old status (usually 'saved') and is marked is_voided, so it is told apart here.
+  static bool isVoided(Map<String, dynamic> o) => o['is_voided'] == true || o['status'] == 'cancelled';
+
+  static bool _inPill(Map<String, dynamic> o, String pill) {
+    if (pill == 'all') return true;
+    if (pill == 'voided') return isVoided(o);
+    return !isVoided(o) && o['status'] == pill; // voided DOs no longer count under Saved / Partial / Invoiced
+  }
+
+  bool matches(Map<String, dynamic> o) => passesBase(o) && _inPill(o, status);
 
   List<Map<String, dynamic>> apply(List<Map<String, dynamic>> rows) => rows.where(matches).toList();
 
   /// How many rows the list would show if the status pill [value] were chosen.
   int countFor(List<Map<String, dynamic>> rows, String value) =>
-      rows.where((o) => passesBase(o) && (value == 'all' || o['status'] == value)).length;
+      rows.where((o) => passesBase(o) && _inPill(o, value)).length;
 }
