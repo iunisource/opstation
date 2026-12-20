@@ -988,11 +988,14 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     final prod = _products.firstWhere((p) => p['id'] == _addProductId, orElse: () => {});
     final uom = _uoms.firstWhere((u) => u['id'] == _addUomId, orElse: () => {});
     try {
+      // Instant-incentive customer: the line is tagged when the order is made, so history stays fixed.
+      final instant = await isInstantIncentiveCustomer(_detail['customer_id'] as String?);
       await Supabase.instance.client.from('sales_order_items').insert({
         'id': itemId,
         'sales_order_id': _detail['id'],
         'product_id': _addProductId, 'uom_id': _addUomId,
         'quantity': qty, 'unit_price': 0, 'discount': 0, 'qty_delivered': 0,
+        if (instant) ...{'scheme_name': kInstantIncentiveLabel, 'incentive_excluded': true},
       });
       await _logAudit(_detail['id'] as String, 'SO', 'line_added',
           'Added ${prod['name'] ?? 'item'} × ${_plain4(qty)} ${uom['abbreviation'] ?? ''}'.trim());
@@ -3312,6 +3315,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
           for (final r in tr as List) { soTags['${r['id']}'] = Map<String, dynamic>.from(r as Map); }
         }
       } catch (_) {}
+      // Instant-incentive customer: every invoice line is tagged (covers orders made before the switch was on).
+      final instantCust = await isInstantIncentiveCustomer(_detail['customer_id'] as String?);
       final siItems = _items.asMap().entries.map((e) {
         final i = e.key; final item = e.value;
         final qty = (item['qty_delivered'] as num?)?.toDouble() ?? 0;
@@ -3328,8 +3333,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             'is_foc': isFoc,
             // Every row carries the same keys: in a bulk insert a key missing from some rows is sent as null.
             'scheme_id': soTags[item['so_item_id']]?['scheme_id'],
-            'scheme_name': soTags[item['so_item_id']]?['scheme_name'],
-            'incentive_excluded': soTags[item['so_item_id']] != null};
+            'scheme_name': soTags[item['so_item_id']]?['scheme_name'] ?? (instantCust ? kInstantIncentiveLabel : null),
+            'incentive_excluded': soTags[item['so_item_id']] != null || instantCust};
       }).toList();
       await Supabase.instance.client.from('sales_invoices').insert({
         'id': siId, 'org_id': orgId, 'branch_id': branchId,

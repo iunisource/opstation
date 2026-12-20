@@ -46,6 +46,22 @@ Future<SchemeScope> loadSchemeScope(String schemeId) async {
   return SchemeScope(excl, allP, buy, prods, combo);
 }
 
+/// Label shown on lines of a customer who gets the incentive instantly on the invoice.
+const kInstantIncentiveLabel = 'Instant incentive customer';
+
+/// Is this customer marked "Instant incentive customer" (Customer 360, Price List tab)?
+/// Such customers are not eligible for the month-end incentive.
+Future<bool> isInstantIncentiveCustomer(String? customerId) async {
+  if (customerId == null || customerId.isEmpty) return false;
+  try {
+    final r = await Supabase.instance.client.from('customer_incentive_prefs')
+        .select('instant_incentive').eq('customer_id', customerId).maybeSingle();
+    return r?['instant_incentive'] == true;
+  } catch (_) {
+    return false; // table not there yet (SQL 535)
+  }
+}
+
 /// Tag lines of a scheme that is flagged "not for dealer incentive".
 Future<void> tagSchemeLines(String table, List<String> lineIds, String schemeId, String schemeName) async {
   if (lineIds.isEmpty) return;

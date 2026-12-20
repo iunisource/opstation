@@ -107,6 +107,7 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('sales_return_report', 'Sales Return Report', PermKind.report, '/erp/sales-return-report'),
     PermItem('incentive_schemes', 'Incentive Schemes', PermKind.doc, '/erp/incentive-schemes'),
     PermItem('dealer_incentive_report', 'Dealer Incentive Report', PermKind.report, '/erp/dealer-incentive-report'),
+    PermItem('post_incentives', 'Post Incentives', PermKind.doc, '/erp/post-incentives'),
     PermItem('dispatch_summary', 'Dispatch Summary', PermKind.report, '/erp/dispatch-summary'),
     PermItem('schemes', 'Schemes & Offers', PermKind.doc, '/erp/schemes'),
     PermItem('npl', 'New Product Launch (NPL)', PermKind.doc, '/erp/npl'),

@@ -79,6 +79,8 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
   final _priceSearchCtrl = TextEditingController();
   String _priceQuery = '';
   bool _useOnInvoice = false; // apply this price list to the customer's invoices
+  bool _instantIncentive = false; // gets the incentive on the invoice, so not eligible for the month-end incentive
+  String _instantInfo = ''; // who changed it, and when
 
   // Manufacturing jobs — only shown when the Production module is enabled.
   bool _showJobs = false;
@@ -373,6 +375,13 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             .select('use_on_invoice').eq('org_id', orgId).eq('customer_id', _customerId).maybeSingle();
         _useOnInvoice = (pref?['use_on_invoice'] as bool?) ?? false;
       } catch (_) {/* prefs table may predate migration 266 */}
+      try {
+        final ip = await client.from('customer_incentive_prefs')
+            .select('instant_incentive, updated_by_name, updated_at').eq('customer_id', _customerId).maybeSingle();
+        _instantIncentive = (ip?['instant_incentive'] as bool?) ?? false;
+        final at = DateTime.tryParse('${ip?['updated_at'] ?? ''}')?.toLocal();
+        _instantInfo = ip == null || at == null ? '' : 'Last changed by ${ip['updated_by_name'] ?? 'someone'} on ${DateFormat('dd MMM yyyy, HH:mm').format(at)}';
+      } catch (_) {/* needs SQL 535 */}
       // Product catalog (for names + the picker). Loaded once.
       if (_priceProducts.isEmpty) {
         final prods = await client.from('products')
@@ -455,6 +464,28 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     } catch (e) {
       if (!mounted) return;
       setState(() => _useOnInvoice = prev); // revert on failure
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save setting: $e')));
+    }
+  }
+
+  Future<void> _saveInstantIncentive(bool v) async {
+    final u = ref.read(currentUserProvider);
+    if (u?.orgId == null) return;
+    final prev = _instantIncentive, prevInfo = _instantInfo;
+    final now = DateTime.now();
+    setState(() {
+      _instantIncentive = v;
+      _instantInfo = 'Last changed by ${u!.name} on ${DateFormat('dd MMM yyyy, HH:mm').format(now)}';
+    });
+    try {
+      await Supabase.instance.client.from('customer_incentive_prefs').upsert({
+        'org_id': u!.orgId, 'customer_id': _customerId, 'instant_incentive': v,
+        'updated_at': now.toUtc().toIso8601String(),
+        'updated_by': u.id, 'updated_by_name': u.name,
+      }, onConflict: 'customer_id');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _instantIncentive = prev; _instantInfo = prevInfo; });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save setting: $e')));
     }
   }
@@ -672,6 +703,21 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
           subtitle: const Text(
               'When on, a new invoice line for this customer auto-fills the agreed price (still editable).',
               style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+        child: SwitchListTile(
+          value: _instantIncentive,
+          onChanged: _saveInstantIncentive,
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+          title: const Text('Instant incentive customer',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          subtitle: Text(
+              'This customer gets their incentive on the invoice, so they are not eligible for the month-end incentive.'
+              '${_instantInfo.isEmpty ? '' : '\n$_instantInfo'}',
+              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
         ),
       ),
       if (_prices.isNotEmpty)
