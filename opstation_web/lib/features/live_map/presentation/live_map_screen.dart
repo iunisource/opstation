@@ -1,22 +1,129 @@
 import 'dart:async';
+import 'dart:html' as html;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import '../../../core/widgets/map_tiles.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/format/time_format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/visit_outcome.dart';
+import '../../../core/widgets/map_tiles.dart';
 import '../../auth/auth_controller.dart';
-import '../../../core/format/time_format.dart';
+
+// ── Look ────────────────────────────────────────────────────────────────
+
+const _cOrder = Color(0xFF16A34A); // visited, order taken
+const _cNoOrder = Color(0xFFF59E0B); // visited, no order
+const _cPlanned = Color(0xFF94A3B8); // planned, not visited yet
+const _cOutside = Color(0xFFEA580C);
+const _cNotVerified = Color(0xFFDC2626);
+const _cSkipped = Color(0xFF64748B);
+
+/// One colour per salesperson (never green, amber or red, which belong to visit results).
+const _spPalette = <Color>[
+  Color(0xFF2563EB), Color(0xFFDB2777), Color(0xFF7C3AED), Color(0xFF0891B2),
+  Color(0xFF1E3A8A), Color(0xFFBE185D), Color(0xFF6366F1), Color(0xFF0EA5E9),
+  Color(0xFFA21CAF), Color(0xFF475569), Color(0xFF0369A1), Color(0xFF7E22CE),
+];
+
+const _groupPalette = <Color>[
+  Color(0xFF2F6FED), Color(0xFFEF4444), Color(0xFF16A34A), Color(0xFFF59E0B),
+  Color(0xFF9333EA), Color(0xFF0891B2), Color(0xFFDB2777), Color(0xFF65A30D),
+  Color(0xFF7C3AED), Color(0xFFEA580C), Color(0xFF0D9488), Color(0xFF334155),
+];
+const _noGroupColor = Color(0xFF94A3B8);
+
+enum _Reason { outside, notVerified, skipped }
+
+Color _reasonColor(_Reason r) => r == _Reason.outside ? _cOutside : (r == _Reason.skipped ? _cSkipped : _cNotVerified);
+String _reasonLabel(_Reason r) => r == _Reason.outside ? 'Outside the shop' : (r == _Reason.skipped ? 'Skipped' : 'Not verified');
+
+enum _St { onRoute, notStarted, closed }
+
+// ── Data ────────────────────────────────────────────────────────────────
+
+class _Shop {
+  final String id, name, code, group;
+  final LatLng p;
+  const _Shop(this.id, this.name, this.code, this.group, this.p);
+}
+
+class _Sp {
+  final String id, name;
+  final Color color;
+  const _Sp(this.id, this.name, this.color);
+  String get initials {
+    final w = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (w.isEmpty) return '?';
+    if (w.length == 1) return w.first.substring(0, 1).toUpperCase();
+    return (w.first.substring(0, 1) + w.last.substring(0, 1)).toUpperCase();
+  }
+  String get first => name.trim().split(RegExp(r'\s+')).first;
+}
+
+class _Trip {
+  final String id, userId, routeId, routeName;
+  final LatLng? start, end;
+  final DateTime? startedAt, endedAt;
+  const _Trip(this.id, this.userId, this.routeId, this.routeName, this.start, this.end, this.startedAt, this.endedAt);
+}
+
+class _Vis {
+  final String id, tripId, userId, customerId, status, notes, skipReason;
+  final DateTime? at;
+  final LatLng? p;
+  final double? dist;
+  final num amount;
+  const _Vis(this.id, this.tripId, this.userId, this.customerId, this.status, this.at, this.p, this.dist, this.amount, this.notes, this.skipReason);
+}
+
+class _Flag {
+  final _Vis v;
+  final _Reason reason;
+  final String detail;
+  const _Flag(this.v, this.reason, this.detail);
+}
+
+/// One stop in a salesperson's day, with its result in words.
+class _Stop {
+  final _Vis v;
+  final String shop, result;
+  final Color color;
+  const _Stop(this.v, this.shop, this.result, this.color);
+}
+
+class _Card {
+  final _Sp sp;
+  _St status = _St.notStarted;
+  String routeName = '';
+  DateTime? lastSeen, startedAt, endedAt;
+  LatLng? lastPos;
+  final Set<String> planned = {}, visited = {};
+  int orders = 0;
+  double amount = 0, km = 0;
+  final List<_Flag> flags = [];
+  final List<_Stop> stops = [];
+  final List<(LatLng, DateTime)> path = [];
+  _Card(this.sp);
+  int get plannedVisited => visited.where(planned.contains).length;
+}
+
+/// A shop on the map with its state for the day.
+class _Pin {
+  final _Shop shop;
+  final int state; // 0 planned, 1 visited no order, 2 order taken, 3 to check
+  final _Reason? reason;
+  final Set<String> owners;
+  const _Pin(this.shop, this.state, this.reason, this.owners);
+}
 
 class LiveMapScreen extends ConsumerStatefulWidget {
-  /// Opens with this trip (route run) highlighted: start, visits in order, end.
-  /// Push-notification deep link: /live-map?trip=<trip id>.
+  /// Opens with this trip (route run) picked. Push-notification deep link: /live-map?trip=<trip id>.
   final String? tripId;
   const LiveMapScreen({super.key, this.tripId});
   @override
@@ -24,27 +131,531 @@ class LiveMapScreen extends ConsumerStatefulWidget {
 }
 
 class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
-  // Replay of the opened route run: the icon moves start → visits → end,
-  // keeping the real timing (a long stop or gap takes longer to play).
+  final _mapController = MapController();
+  final _hm = DateFormat('h:mm a');
+
+  // data
+  bool _loading = true;
+  String? _error;
+  int _loadSeq = 0;
+  DateTime _day = _todayDate();
+  DateTime? _updated;
+  final Map<String, _Shop> _shops = {};
+  final Map<String, Color> _groupColors = {};
+  List<_Sp> _sps = [];
+  List<_Trip> _trips = [];
+  List<_Vis> _visits = [];
+  final Map<String, double> _orderAmt = {}; // 'user|customer' -> amount
+  final Map<String, int> _orderCnt = {};
+  final Map<String, String> _routeNames = {};
+  final Map<String, List<String>> _assigned = {}; // user -> route ids
+  final Map<String, List<String>> _routeShops = {}; // route -> customer ids
+  double _radiusM = 100;
+
+  // filters
+  String? _fRoute, _fUser, _fGroup;
+  bool _byGroup = false; // colour shops by: false = visit result, true = main group
+
+  // derived
+  List<_Card> _cards = [];
+  List<_Pin> _pins = [];
+  List<String> _routeOpts = [], _groupOpts = [];
+  int _tPlanned = 0, _tVisited = 0, _tOrders = 0, _tOut = 0, _tTrips = 0, _tClosed = 0, _tSpsWithRoute = 0;
+  double _tAmount = 0;
+  List<_Flag> _allFlags = [];
+
+  // ui
+  int _tab = 0; // 0 team, 1 to check
+  _Reason? _chip;
+  String? _selUser;
+  bool _showTracks = true, _showRouteShops = true, _showOther = false;
+  double _zoom = 11;
+  _Pin? _cardPin;
+  _Flag? _cardFlag;
+  final _searchCtrl = TextEditingController();
+
+  // replay
   Timer? _playTimer;
   bool _playing = false;
-  double _playT = 0; // 0 … 1
+  double _playT = 0;
   double _speed = 1;
-  static const _playSeconds = 30.0; // whole day at 1×
+  static const _playSeconds = 30.0;
 
-  /// (point, time) in time order; entries without a time are spaced evenly.
-  List<(LatLng, DateTime)> _playPts(_FocusTrip t) {
-    final out = <(LatLng, DateTime)>[];
-    if (t.start != null && t.startedAt != null) out.add((t.start!, t.startedAt!));
-    for (final v in t.visits) {
-      if (v.point != null && v.at != null) out.add((v.point!, v.at!));
+  Timer? _poll, _debounce;
+  RealtimeChannel? _channel;
+  String? _pendingTrip;
+
+  static DateTime _todayDate() {
+    final n = DateTime.now();
+    return DateTime(n.year, n.month, n.day);
+  }
+
+  bool get _isToday => _day == _todayDate();
+  String get _dayStartIso => _day.toUtc().toIso8601String();
+  String get _dayEndIso => _day.add(const Duration(days: 1)).toUtc().toIso8601String();
+  static double? _num(dynamic v) => v == null ? null : (v is num ? v.toDouble() : double.tryParse('$v'));
+  static LatLng? _pt(Map t, String lat, String lng) {
+    final a = _num(t[lat]), b = _num(t[lng]);
+    if (a == null || b == null || (a == 0 && b == 0)) return null;
+    return LatLng(a, b);
+  }
+
+  static DateTime? _ts(dynamic v) => v == null ? null : DateTime.tryParse('$v')?.toLocal();
+  String _t(DateTime? d) => d == null ? '' : DateFormat(orgTime('h:mm a')).format(d);
+  String _money(num v) => 'Rs ${NumberFormat('#,##0').format(v)}';
+
+  @override
+  void initState() {
+    super.initState();
+    _pendingTrip = (widget.tripId ?? '').isEmpty ? null : widget.tripId;
+    _boot();
+    _subscribe();
+    _poll = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (mounted && _isToday && !_loading && html.document.hidden != true) _load(quiet: true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant LiveMapScreen old) {
+    super.didUpdateWidget(old);
+    final id = widget.tripId;
+    if (id != old.tripId && (id ?? '').isNotEmpty) {
+      _pendingTrip = id;
+      _boot();
     }
-    if (t.end != null && t.endedAt != null) out.add((t.end!, t.endedAt!));
-    out.sort((a, b) => a.$2.compareTo(b.$2));
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _debounce?.cancel();
+    _playTimer?.cancel();
+    _channel?.unsubscribe();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _subscribe() {
+    _channel = Supabase.instance.client
+        .channel('livemap_realtime')
+        .onPostgresChanges(event: PostgresChangeEvent.insert, schema: 'public', table: 'visits', callback: (_) => _scheduleReload())
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'trips', callback: (_) => _scheduleReload())
+        .subscribe();
+  }
+
+  void _scheduleReload() {
+    _debounce?.cancel();
+    if (!_isToday) return;
+    _debounce = Timer(const Duration(milliseconds: 800), () {
+      if (mounted && _isToday && html.document.hidden != true) _load(quiet: true);
+    });
+  }
+
+  /// A deep link opens on the day of that route run.
+  Future<void> _boot() async {
+    final id = _pendingTrip;
+    if (id != null) {
+      try {
+        final t = await Supabase.instance.client.from('trips').select('started_at').eq('id', id).maybeSingle();
+        final d = _ts(t?['started_at']);
+        if (d != null) _day = DateTime(d.year, d.month, d.day);
+      } catch (_) {}
+    }
+    await _load();
+  }
+
+  // ── Loading ───────────────────────────────────────────────────────────
+
+  Future<List<Map<String, dynamic>>> _paged(Future Function(int a, int b) page) async {
+    final out = <Map<String, dynamic>>[];
+    for (var from = 0; from < 200000; from += 1000) {
+      final r = await page(from, from + 999) as List;
+      for (final e in r) { out.add(Map<String, dynamic>.from(e as Map)); }
+      if (r.length < 1000) break;
+    }
     return out;
   }
 
-  /// Where the icon is and the clock time at progress [p].
+  List<List<T>> _chunks<T>(List<T> l, int n) => [for (var i = 0; i < l.length; i += n) l.sublist(i, math.min(i + n, l.length))];
+
+  Future<void> _load({bool quiet = false}) async {
+    final orgId = ref.read(currentUserProvider)?.orgId;
+    if (orgId == null) return;
+    final seq = ++_loadSeq;
+    if (!quiet) setState(() { _loading = true; _error = null; });
+    try {
+      final c = Supabase.instance.client;
+      final users = await c.from('users').select('id, name, role').eq('org_id', orgId).or('role.is.null,role.neq.retailer');
+      final sps = [
+        for (final u in users as List)
+          if (u['role'] == 'salesperson') u
+      ]..sort((a, b) => '${a['id']}'.compareTo('${b['id']}'));
+      final spList = <_Sp>[
+        for (var i = 0; i < sps.length; i++) _Sp('${sps[i]['id']}', '${sps[i]['name'] ?? ''}', _spPalette[i % _spPalette.length])
+      ];
+      final ids = [for (final s in spList) s.id];
+
+      // Shops (slim: id, name, code, group, location): loaded once and kept.
+      if (_shops.isEmpty) {
+        final rows = await _paged((a, b) => c.from('customers').select('id, shop_name, code, group_name, latitude, longitude').eq('org_id', orgId).eq('is_active', true).order('id').range(a, b));
+        for (final r in rows) {
+          final p = _pt(r, 'latitude', 'longitude');
+          if (p == null) continue;
+          _shops['${r['id']}'] = _Shop('${r['id']}', '${r['shop_name'] ?? '(no name)'}', '${r['code'] ?? ''}', '${r['group_name'] ?? ''}'.trim(), p);
+        }
+        final groups = <String>{for (final s in _shops.values) if (s.group.isNotEmpty) s.group}.toList()..sort();
+        _groupColors.clear();
+        for (var i = 0; i < groups.length; i++) { _groupColors[groups[i]] = _groupPalette[i % _groupPalette.length]; }
+        try {
+          final cfg = await c.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.geofence_radius_m').maybeSingle();
+          final r = double.tryParse('${cfg?['value'] ?? ''}');
+          if (r != null && r > 0) _radiusM = r;
+        } catch (_) {}
+      }
+
+      final tripRows = await _paged((a, b) => c.from('trips').select().eq('org_id', orgId).gte('started_at', _dayStartIso).lt('started_at', _dayEndIso).order('started_at').range(a, b));
+      final trips = <_Trip>[
+        for (final t in tripRows)
+          if (ids.contains('${t['user_id']}'))
+            _Trip('${t['id']}', '${t['user_id']}', '${t['route_id'] ?? ''}', '${t['route_name'] ?? ''}', _pt(t, 'start_lat', 'start_lng'), _pt(t, 'end_lat', 'end_lng'), _ts(t['started_at']), _ts(t['ended_at']))
+      ];
+
+      final visits = <_Vis>[];
+      for (final part in _chunks(ids, 60)) {
+        final rows = await _paged((a, b) => c
+            .from('visits')
+            .select('id, trip_id, user_id, customer_id, status, timestamp, captured_lat, captured_lng, distance_meters, amount, notes, skip_reason')
+            .inFilter('user_id', part)
+            .gte('timestamp', _dayStartIso)
+            .lt('timestamp', _dayEndIso)
+            .order('timestamp')
+            .range(a, b));
+        for (final v in rows) {
+          visits.add(_Vis('${v['id']}', '${v['trip_id'] ?? ''}', '${v['user_id']}', '${v['customer_id'] ?? ''}', '${v['status'] ?? ''}', _ts(v['timestamp']),
+              _pt(v, 'captured_lat', 'captured_lng'), _num(v['distance_meters']), (v['amount'] as num?) ?? 0, '${v['notes'] ?? ''}', '${v['skip_reason'] ?? ''}'));
+        }
+      }
+
+      // Routes: names, who is assigned, and each route's shops (the plan).
+      final routeNames = <String, String>{};
+      try {
+        final rr = await c.from('sales_routes').select('id, name').eq('org_id', orgId);
+        for (final r in rr as List) { routeNames['${r['id']}'] = '${r['name'] ?? ''}'; }
+      } catch (_) {}
+      final assigned = <String, List<String>>{};
+      if (_day == _todayDate()) {
+        try {
+          for (final part in _chunks(ids, 80)) {
+            final ra = await c.from('route_assignments').select('user_id, route_id').inFilter('user_id', part);
+            for (final r in ra as List) { (assigned['${r['user_id']}'] ??= []).add('${r['route_id']}'); }
+          }
+        } catch (_) {}
+      }
+      final routeIds = <String>{for (final t in trips) if (t.routeId.isNotEmpty) t.routeId, for (final l in assigned.values) ...l}.toList();
+      final routeShops = <String, List<String>>{};
+      for (final part in _chunks(routeIds, 40)) {
+        try {
+          final rows = await _paged((a, b) => c.from('route_stops').select('route_id, customer_id, position').inFilter('route_id', part).order('route_id').order('position').range(a, b));
+          for (final r in rows) { (routeShops['${r['route_id']}'] ??= []).add('${r['customer_id']}'); }
+        } catch (_) {}
+      }
+
+      // Orders taken today, per salesperson and shop.
+      final oAmt = <String, double>{}, oCnt = <String, int>{};
+      try {
+        final orders = await _paged((a, b) => c.from('field_orders').select('id, customer_id, salesperson_id, status').eq('org_id', orgId).gte('created_at', _dayStartIso).lt('created_at', _dayEndIso).order('id').range(a, b));
+        final live = [for (final o in orders) if (o['salesperson_id'] != null && !{'cancelled', 'rejected', 'void'}.contains('${o['status']}'.toLowerCase())) o];
+        final tot = <String, double>{};
+        for (final part in _chunks([for (final o in live) '${o['id']}'], 100)) {
+          final its = await _paged((a, b) => c.from('field_order_items').select('id, field_order_id, quantity, price_at_submit').inFilter('field_order_id', part).order('id').range(a, b));
+          for (final i in its) {
+            tot['${i['field_order_id']}'] = (tot['${i['field_order_id']}'] ?? 0) + (_num(i['quantity']) ?? 0) * (_num(i['price_at_submit']) ?? 0);
+          }
+        }
+        for (final o in live) {
+          final k = '${o['salesperson_id']}|${o['customer_id']}';
+          oAmt[k] = (oAmt[k] ?? 0) + (tot['${o['id']}'] ?? 0);
+          oCnt[k] = (oCnt[k] ?? 0) + 1;
+        }
+      } catch (_) {}
+
+      if (!mounted || seq != _loadSeq) return;
+      _sps = spList;
+      _trips = trips;
+      _visits = visits;
+      _routeNames..clear()..addAll(routeNames);
+      _assigned..clear()..addAll(assigned);
+      _routeShops..clear()..addAll(routeShops);
+      _orderAmt..clear()..addAll(oAmt);
+      _orderCnt..clear()..addAll(oCnt);
+      _updated = DateTime.now();
+      _recompute();
+      final pend = _pendingTrip;
+      _pendingTrip = null;
+      var pick = _selUser;
+      if (pend != null) {
+        for (final t in trips) { if (t.id == pend) pick = t.userId; }
+      }
+      setState(() {
+        _loading = false;
+        _selUser = pick != null && _cards.any((x) => x.sp.id == pick) ? pick : (_selUser != null && _cards.any((x) => x.sp.id == _selUser) ? _selUser : null);
+      });
+      if (_selUser != null && pend != null) _zoomToUser(_selUser!);
+    } catch (e) {
+      if (!mounted || seq != _loadSeq) return;
+      setState(() { _loading = false; _error = 'Could not load the map: $e'; });
+    }
+  }
+
+  // ── Work out cards, tiles, pins from the loaded data ──────────────────
+
+  bool _groupOk(String customerId) => _fGroup == null || _shops[customerId]?.group == _fGroup;
+
+  _Reason? _reasonOf(_Vis v) {
+    if (v.customerId.isEmpty) return null; // a free stop has no shop to check
+    final label = visitOutcomeLabel(v.status, v.amount, hasGps: v.p != null);
+    if (label == 'Outside geofence') return _Reason.outside;
+    if (label == 'Skipped') return _Reason.skipped;
+    if (label == 'Not verified' || label == 'No Location' || label == 'No GPS') return _Reason.notVerified;
+    return null;
+  }
+
+  String _detailOf(_Vis v, _Reason r) {
+    switch (r) {
+      case _Reason.outside:
+      case _Reason.notVerified:
+        if (v.status == 'noLocation' || v.status == 'no_location') return 'This shop has no saved location, so the visit could not be checked';
+        final d = v.dist;
+        return d != null && d > 0 ? 'Visit saved ${d >= 1000 ? '${(d / 1000).toStringAsFixed(1)} km' : '${d.round()} m'} from the shop' : 'Visit saved away from the shop';
+      case _Reason.skipped:
+        final s = v.skipReason.trim();
+        final ok = s.isNotEmpty && s != 'free' && s != 'adhoc';
+        return ok ? 'Reason given: $s' : (v.notes.trim().isNotEmpty ? 'Reason given: ${v.notes.trim()}' : 'No reason given');
+    }
+  }
+
+  void _recompute() {
+    final spById = {for (final s in _sps) s.id: s};
+    final tripsBy = <String, List<_Trip>>{};
+    for (final t in _trips) { (tripsBy[t.userId] ??= []).add(t); }
+    final visBy = <String, List<_Vis>>{};
+    for (final v in _visits) { (visBy[v.userId] ??= []).add(v); }
+
+    final routeOpts = <String>{};
+    final cards = <_Card>[];
+    final allUsers = <String>{...tripsBy.keys, ...visBy.keys, ..._assigned.keys};
+    for (final uid in allUsers) {
+      final sp = spById[uid];
+      if (sp == null) continue;
+      final trips = tripsBy[uid] ?? const <_Trip>[];
+      final routes = <String>[
+        for (final t in trips) if (t.routeId.isNotEmpty) t.routeId,
+        if (trips.isEmpty) ...(_assigned[uid] ?? const <String>[]),
+      ].toSet().toList();
+      for (final r in routes) { routeOpts.add(r); }
+      if (_fUser != null && _fUser != uid) continue;
+      if (_fRoute != null && !routes.contains(_fRoute)) continue;
+      final vis = (visBy[uid] ?? const <_Vis>[]);
+      if (trips.isEmpty && vis.isEmpty && routes.isEmpty) continue;
+
+      final cd = _Card(sp);
+      final names = <String>[
+        for (final r in routes) (_routeNames[r] ?? '').isNotEmpty ? _routeNames[r]! : '',
+        for (final t in trips) if (t.routeName.isNotEmpty && (_routeNames[t.routeId] ?? '').isEmpty) t.routeName,
+      ].where((e) => e.isNotEmpty).toSet().toList();
+      cd.routeName = names.join(', ');
+      final scopeRoutes = _fRoute != null ? [_fRoute!] : routes;
+      for (final r in scopeRoutes) {
+        for (final id in _routeShops[r] ?? const <String>[]) { if (_groupOk(id) && _shops.containsKey(id)) cd.planned.add(id); }
+      }
+      // status
+      if (trips.isEmpty) {
+        cd.status = vis.isEmpty ? _St.notStarted : _St.onRoute;
+      } else if (trips.any((t) => t.endedAt == null)) {
+        cd.status = _St.onRoute;
+      } else {
+        cd.status = _St.closed;
+      }
+      cd.startedAt = trips.isEmpty ? null : trips.first.startedAt;
+      cd.endedAt = cd.status == _St.closed ? trips.last.endedAt : null;
+
+      // points in time order (track, last position, distance)
+      final pts = <(LatLng, DateTime)>[];
+      DateTime? seen = cd.startedAt;
+      for (final t in trips) {
+        if (t.start != null && t.startedAt != null) pts.add((t.start!, t.startedAt!));
+        if (t.end != null && t.endedAt != null) pts.add((t.end!, t.endedAt!));
+        if (t.endedAt != null && (seen == null || t.endedAt!.isAfter(seen))) seen = t.endedAt;
+      }
+      final sorted = [...vis]..sort((a, b) => (a.at ?? DateTime(2000)).compareTo(b.at ?? DateTime(2000)));
+      for (final v in sorted) {
+        if (!_groupOk(v.customerId) && v.customerId.isNotEmpty) continue;
+        if (v.p != null && v.at != null) pts.add((v.p!, v.at!));
+        if (v.at != null && (seen == null || v.at!.isAfter(seen))) seen = v.at;
+        final isSkip = v.status == 'skipped';
+        final shop = v.customerId.isEmpty ? 'Free stop' : (_shops[v.customerId]?.name ?? 'Shop');
+        if (v.customerId.isNotEmpty && !isSkip) cd.visited.add(v.customerId);
+        final key = '$uid|${v.customerId}';
+        final reason = _reasonOf(v);
+        String result;
+        Color col;
+        if (reason != null) {
+          final f = _Flag(v, reason, _detailOf(v, reason));
+          cd.flags.add(f);
+          result = '${_reasonLabel(reason)}: ${f.detail}';
+          col = _reasonColor(reason);
+        } else if ((_orderCnt[key] ?? 0) > 0) {
+          result = 'Order ${_money(_orderAmt[key] ?? 0)}';
+          col = _cOrder;
+        } else {
+          result = 'Visited, no order';
+          col = _cNoOrder;
+        }
+        if (reason == null && v.amount > 0) result += ' · collected ${_money(v.amount)}';
+        cd.stops.add(_Stop(v, shop, result, col));
+      }
+      pts.sort((a, b) => a.$2.compareTo(b.$2));
+      cd.path.addAll(pts);
+      cd.lastSeen = seen;
+      cd.lastPos = pts.isEmpty ? null : pts.last.$1;
+      for (var i = 1; i < pts.length; i++) {
+        cd.km += const Distance().as(LengthUnit.Meter, pts[i - 1].$1, pts[i].$1) / 1000;
+      }
+      // orders by this person (only shops in the group filter)
+      _orderCnt.forEach((k, n) {
+        if (!k.startsWith('$uid|')) return;
+        final cid = k.substring(uid.length + 1);
+        if (cid.isNotEmpty && !_groupOk(cid)) return;
+        cd.orders += n;
+        cd.amount += _orderAmt[k] ?? 0;
+      });
+      cards.add(cd);
+    }
+    const rank = {_St.onRoute: 0, _St.notStarted: 1, _St.closed: 2};
+    cards.sort((a, b) {
+      final c = rank[a.status]!.compareTo(rank[b.status]!);
+      return c != 0 ? c : a.sp.name.toLowerCase().compareTo(b.sp.name.toLowerCase());
+    });
+    _cards = cards;
+    _routeOpts = routeOpts.where((r) => (_routeNames[r] ?? '').isNotEmpty).toList()..sort((a, b) => _routeNames[a]!.toLowerCase().compareTo(_routeNames[b]!.toLowerCase()));
+    _groupOpts = _groupColors.keys.toList()..sort();
+
+    _tPlanned = 0; _tVisited = 0; _tOrders = 0; _tAmount = 0; _tOut = 0; _tTrips = 0; _tClosed = 0; _tSpsWithRoute = 0;
+    _allFlags = [];
+    for (final cd in cards) {
+      _tPlanned += cd.planned.length;
+      _tVisited += cd.plannedVisited;
+      _tOrders += cd.orders;
+      _tAmount += cd.amount;
+      if (cd.status == _St.onRoute) _tOut++;
+      if (cd.status != _St.notStarted) _tSpsWithRoute++;
+      _allFlags.addAll(cd.flags);
+    }
+    final shown = {for (final cd in cards) cd.sp.id};
+    for (final t in _trips) {
+      if (!shown.contains(t.userId)) continue;
+      if (_fRoute != null && t.routeId != _fRoute) continue;
+      _tTrips++;
+      if (t.endedAt != null) _tClosed++;
+    }
+    _allFlags.sort((a, b) => (a.v.at ?? DateTime(2000)).compareTo(b.v.at ?? DateTime(2000)));
+    _buildPins();
+  }
+
+  void _buildPins() {
+    final state = <String, int>{};
+    final reason = <String, _Reason>{};
+    final owners = <String, Set<String>>{};
+    for (final cd in _cards) {
+      for (final id in cd.planned) { (owners[id] ??= {}).add(cd.sp.id); state.putIfAbsent(id, () => 0); }
+      for (final s in cd.stops) {
+        final id = s.v.customerId;
+        if (id.isEmpty || !_shops.containsKey(id)) continue;
+        (owners[id] ??= {}).add(cd.sp.id);
+        final key = '${cd.sp.id}|$id';
+        var st = s.v.status == 'skipped' ? 0 : ((_orderCnt[key] ?? 0) > 0 ? 2 : 1);
+        final rs = _reasonOf(s.v);
+        if (rs != null) { st = 3; reason[id] = rs; }
+        if (st > (state[id] ?? 0)) state[id] = st;
+      }
+    }
+    _pins = [
+      for (final e in state.entries)
+        if (_shops[e.key] != null) _Pin(_shops[e.key]!, e.value, reason[e.key], owners[e.key] ?? {})
+    ];
+  }
+
+  // ── Actions ───────────────────────────────────────────────────────────
+
+  void _setDay(DateTime d) {
+    final nd = DateTime(d.year, d.month, d.day);
+    if (nd == _day) return;
+    _stopPlay();
+    setState(() { _day = nd; _selUser = null; _cardPin = null; _cardFlag = null; });
+    _load();
+  }
+
+  void _refilter() {
+    _recompute();
+    setState(() {
+      if (_selUser != null && !_cards.any((c) => c.sp.id == _selUser)) _selUser = null;
+    });
+  }
+
+  void _pickUser(String? id) {
+    _stopPlay();
+    setState(() { _selUser = id; _cardPin = null; _cardFlag = null; });
+    if (id != null) { _zoomToUser(id); } else { _fitTeam(); }
+  }
+
+  void _fitPoints(List<LatLng> pts, {double pad = 70}) {
+    if (pts.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        if (pts.length == 1) { _mapController.move(pts.first, 15); return; }
+        final lats = pts.map((p) => p.latitude).toList()..sort();
+        final lngs = pts.map((p) => p.longitude).toList()..sort();
+        _mapController.fitCamera(CameraFit.bounds(bounds: LatLngBounds(LatLng(lats.first, lngs.first), LatLng(lats.last, lngs.last)), padding: EdgeInsets.all(pad)));
+      } catch (_) {}
+    });
+  }
+
+  void _zoomToUser(String id) {
+    final cd = _cards.where((c) => c.sp.id == id).toList();
+    if (cd.isEmpty) return;
+    _fitPoints([for (final p in cd.first.path) p.$1]);
+  }
+
+  void _fitTeam() {
+    final pts = <LatLng>[
+      for (final c in _cards) ...[for (final p in c.path) p.$1],
+      if (_showRouteShops) for (final p in _pins) p.shop.p,
+    ];
+    _fitPoints(pts);
+  }
+
+  void _focusShop(_Shop s, {_Pin? pin}) {
+    setState(() { _cardFlag = null; _cardPin = pin ?? _pins.where((p) => p.shop.id == s.id).firstOrNull ?? _Pin(s, 0, null, {}); });
+    _mapController.move(s.p, math.max(_zoom, 16));
+  }
+
+  void _showFlag(_Flag f) {
+    _stopPlay();
+    final shop = _shops[f.v.customerId];
+    final at = shop?.p ?? f.v.p;
+    setState(() { _cardPin = null; _cardFlag = f; _tab = 1; });
+    if (at != null) _mapController.move(at, math.max(_zoom, 16));
+  }
+
+  // replay
+  List<(LatLng, DateTime)> get _replayPts {
+    final cd = _selCard;
+    return cd == null ? const [] : cd.path;
+  }
+
+  _Card? get _selCard => _selUser == null ? null : _cards.where((c) => c.sp.id == _selUser).firstOrNull;
+
   (LatLng, DateTime)? _playAt(List<(LatLng, DateTime)> pts, double p) {
     if (pts.isEmpty) return null;
     if (pts.length == 1) return pts.first;
@@ -57,26 +668,21 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         final a = pts[i - 1], b = pts[i];
         final seg = b.$2.difference(a.$2).inMilliseconds;
         final f = seg <= 0 ? 1.0 : now.difference(a.$2).inMilliseconds / seg;
-        return (LatLng(a.$1.latitude + (b.$1.latitude - a.$1.latitude) * f,
-            a.$1.longitude + (b.$1.longitude - a.$1.longitude) * f), now);
+        return (LatLng(a.$1.latitude + (b.$1.latitude - a.$1.latitude) * f, a.$1.longitude + (b.$1.longitude - a.$1.longitude) * f), now);
       }
     }
     return pts.last;
   }
 
   void _togglePlay() {
-    if (_playing) {
-      _playTimer?.cancel();
-      setState(() => _playing = false);
-      return;
-    }
+    if (_playing) { _playTimer?.cancel(); setState(() => _playing = false); return; }
     if (_playT >= 1) _playT = 0;
     setState(() => _playing = true);
     _playTimer?.cancel();
-    _playTimer = Timer.periodic(const Duration(milliseconds: 50), (tm) {
-      if (!mounted || _focusTrip == null) { tm.cancel(); return; }
+    _playTimer = Timer.periodic(const Duration(milliseconds: 60), (tm) {
+      if (!mounted || _selUser == null) { tm.cancel(); return; }
       setState(() {
-        _playT = (_playT + 0.05 * _speed / _playSeconds).clamp(0.0, 1.0);
+        _playT = (_playT + 0.06 * _speed / _playSeconds).clamp(0.0, 1.0);
         if (_playT >= 1) { _playing = false; tm.cancel(); }
       });
     });
@@ -88,1305 +694,63 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     _playT = 0;
   }
 
-  bool _loading = true;
-  List<_UserLoc> _users = [];
-
-  // The day on show. Today = live (realtime updates, freshness colours);
-  // a past day = that day's last positions, route runs, tracks and visits.
-  DateTime _day = _todayDate();
-  static DateTime _todayDate() {
-    final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day);
-  }
-  bool get _isToday => _day == _todayDate();
-  String get _dayStartIso => _day.toUtc().toIso8601String();
-  String get _dayEndIso => _day.add(const Duration(days: 1)).toUtc().toIso8601String();
-  int _loadSeq = 0;
-
-  // Visits that were outside the geofence / not verified / skipped on the day,
-  // pinned where the salesperson actually was (works for shops with no saved
-  // location too — the pin is the salesperson's own GPS).
-  bool _showFlagged = true;
-  List<_FlagVisit> _flagged = [];
-
-  // One salesperson picked: only they are drawn (their position, route run
-  // start / end, numbered visits, track and visits to check).
-  String? _selUserId;
-  bool _reselectAfterLoad = false;
-
-  _UserLoc? get _selUser {
-    if (_selUserId == null) return null;
-    for (final u in _users) {
-      if (u.userId == _selUserId) return u;
-    }
-    return null;
-  }
-
-  List<_UserLoc> get _visibleUsers =>
-      _selUserId == null ? _users : _users.where((u) => u.userId == _selUserId).toList();
-
-  List<_FlagVisit> get _visibleFlagged =>
-      _selUserId == null ? _flagged : _flagged.where((f) => f.userId == _selUserId).toList();
-
-  Iterable<_TripEnds> get _visibleTripEnds {
-    if (_focusTrip != null) return _tripEnds.where((x) => x.tripId == _focusTrip!.tripId);
-    if (_selUserId != null) return _tripEnds.where((x) => x.userId == _selUserId);
-    return _tripEnds;
-  }
-
-  List<_TripEnds> _tripsOf(String userId) => _tripEnds.where((t) => t.userId == userId).toList();
-
-  String get _selName {
-    final u = _selUser;
-    if (u != null) return u.userName;
-    if (_focusTrip != null) return _focusTrip!.userName;
-    for (final t in _tripEnds) {
-      if (t.userId == _selUserId) return t.userName;
-    }
-    return 'Salesperson';
-  }
-
-  /// Pick one salesperson: hide everyone else, open their route run for the day.
-  void _selectUser(_UserLoc u) {
-    setState(() => _selUserId = u.userId);
-    final runs = _tripsOf(u.userId);
-    if (runs.isNotEmpty) {
-      _openTrip(runs.last.tripId);
-    } else {
-      setState(() {
-        _stopPlay();
-        _focusTrip = null;
-        _focusRequested = null;
-        _focusLoading = false;
-      });
-      _mapController.move(LatLng(u.lat, u.lng), 15);
-    }
-  }
-
-  /// Back to everyone.
-  void _clearSelection() {
-    setState(() {
-      _stopPlay();
-      _focusTrip = null;
-      _focusRequested = null;
-      _focusLoading = false;
-      _selUserId = null;
-    });
-    _fitAll();
-  }
-
-  void _fitAll() {
-    final pts = [for (final u in _users) LatLng(u.lat, u.lng)];
-    if (pts.isEmpty) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (pts.length == 1) {
-        _mapController.move(pts.first, 14);
-        return;
-      }
-      final lats = pts.map((p) => p.latitude).toList()..sort();
-      final lngs = pts.map((p) => p.longitude).toList()..sort();
-      _mapController.fitCamera(CameraFit.bounds(
-        bounds: LatLngBounds(LatLng(lats.first, lngs.first), LatLng(lats.last, lngs.last)),
-        padding: const EdgeInsets.all(80),
-      ));
-    });
-  }
-
-  Widget _selChip() => Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: InputChip(
-          avatar: CircleAvatar(backgroundColor: _userColor(_selUserId ?? ''), radius: 6),
-          label: Text('Only $_selName', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          deleteIcon: const Icon(Icons.close, size: 16),
-          deleteButtonTooltipMessage: 'Show everyone',
-          onDeleted: _clearSelection,
-          visualDensity: VisualDensity.compact,
-        ),
-      );
-  final _mapController = MapController();
-  DateTime? _lastRefresh;
-  bool _showTracks = false;
-  bool _tracksLoading = false;
-  List<_UserTrack> _tracks = [];
-  RealtimeChannel? _channel;
-  Timer? _debounce;
-
-  // Today's route runs (trips): where each salesperson started / ended.
-  List<_TripEnds> _tripEnds = [];
-  // A single trip opened from a notification (or tapped on the map).
-  _FocusTrip? _focusTrip;
-  bool _focusLoading = false;
-  String? _focusRequested;
-
-  // Customers on the map
-  bool _showCustomers = false;
-  bool _customersLoading = false;
-  List<_Cust> _customers = [];
-
-  // Route selection
-  List<Map<String, dynamic>> _routes = [];
-  String? _selectedRouteId;
-  bool _routeLoading = false;
-  List<_Cust> _routeStops = []; // selected route's customers, in stop order
-
-  // Colour per customer main group (group_name)
-  final Map<String, Color> _groupColors = {};
-  bool _custListExpanded = false;
-  // When set, only customers in this main group are drawn on the map and listed
-  // in the right panel. Toggled by clicking a group in the MAIN GROUPS legend.
-  String? _selectedGroup;
-  // Search inside the collapsible customer list (right panel).
-  final TextEditingController _custSearchCtrl = TextEditingController();
-  static const _groupPalette = <Color>[
-    Color(0xFF2F6FED), Color(0xFFEF4444), Color(0xFF16A34A), Color(0xFFF59E0B),
-    Color(0xFF9333EA), Color(0xFF0891B2), Color(0xFFDB2777), Color(0xFF65A30D),
-    Color(0xFF7C3AED), Color(0xFFEA580C), Color(0xFF0D9488), Color(0xFF334155),
-  ];
-  static const _noGroupColor = Color(0xFF94A3B8);
-
-  Color _groupColor(String group) =>
-      group.isEmpty ? _noGroupColor : (_groupColors[group] ?? _noGroupColor);
-
-  void _rebuildGroupColors() {
-    final groups = <String>{
-      for (final c in _customers) if (c.group.isNotEmpty) c.group,
-      for (final c in _routeStops) if (c.group.isNotEmpty) c.group,
-    }.toList()..sort();
-    _groupColors.clear();
-    for (var i = 0; i < groups.length; i++) {
-      _groupColors[groups[i]] = _groupPalette[i % _groupPalette.length];
-    }
-  }
-
-  bool _matchesGroup(_Cust c) =>
-      _selectedGroup == null || c.group == _selectedGroup;
-
-  // Whether the right panel has a list to show at all (before the search box
-  // narrows it) — so an empty search result never hides the search field.
-  bool get _hasListableCustomers =>
-      _selectedRouteId != null ? _routeStops.isNotEmpty : (_showCustomers && _customers.isNotEmpty);
-
-  // Customers currently shown on the map: a selected route's stops (in order),
-  // else every located customer when "show customers" is on. A selected main
-  // group narrows either set to that group.
-  List<_Cust> get _shownCustomers {
-    final base =
-        _selectedRouteId != null ? _routeStops : (_showCustomers ? _customers : const <_Cust>[]);
-    if (_selectedGroup == null) return base;
-    return base.where(_matchesGroup).toList();
-  }
-
-  // The list shown in the right-hand collapsible panel: a route's stops stay in
-  // stop order; the "all customers" list is sorted by name. Narrowed by the
-  // selected group and the search box.
-  List<_Cust> get _panelCustomers {
-    List<_Cust> l;
-    if (_selectedRouteId != null) {
-      l = List<_Cust>.from(_routeStops);
-    } else if (_showCustomers) {
-      l = List<_Cust>.from(_customers)
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    } else {
-      return const [];
-    }
-    if (_selectedGroup != null) l = l.where(_matchesGroup).toList();
-    final q = _custSearchCtrl.text.trim().toLowerCase();
-    if (q.isNotEmpty) {
-      l = l
-          .where((c) =>
-              c.name.toLowerCase().contains(q) ||
-              c.code.toLowerCase().contains(q))
-          .toList();
-    }
-    return l;
-  }
+  // ── Build ─────────────────────────────────────────────────────────────
 
   @override
-  void initState() {
-    super.initState();
-    _load();
-    _subscribeToChanges();
-    _poll = Timer.periodic(const Duration(seconds: 45), (_) {
-      if (mounted && _isToday && !_loading) _load(quiet: true);
-    });
-    if ((widget.tripId ?? '').isNotEmpty) _openTrip(widget.tripId!);
-  }
-
-  @override
-  void didUpdateWidget(covariant LiveMapScreen old) {
-    super.didUpdateWidget(old);
-    final id = widget.tripId;
-    if (id != old.tripId && (id ?? '').isNotEmpty) _openTrip(id!);
-  }
-
-  static double? _num(dynamic v) =>
-      v == null ? null : (v is num ? v.toDouble() : double.tryParse('$v'));
-
-  static LatLng? _pt(Map t, String lat, String lng) {
-    final a = _num(t[lat]), b = _num(t[lng]);
-    if (a == null || b == null || (a == 0 && b == 0)) return null;
-    return LatLng(a, b);
-  }
-
-  static DateTime? _ts(dynamic v) =>
-      v == null ? null : DateTime.tryParse('$v')?.toLocal();
-
-  /// Today's trips for the org → start / end flags on the map.
-  Future<void> _loadTripEnds(String orgId, Map<String, String> names) async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('trips')
-          .select()
-          .eq('org_id', orgId)
-          .gte('started_at', _dayStartIso)
-          .lt('started_at', _dayEndIso)
-          .order('started_at', ascending: true);
-      final list = <_TripEnds>[];
-      for (final t in (rows as List).cast<Map<String, dynamic>>()) {
-        final uid = '${t['user_id'] ?? ''}';
-        list.add(_TripEnds(
-          tripId: '${t['id']}',
-          userId: uid,
-          userName: names[uid] ?? (t['user_name'] as String?) ?? 'Salesperson',
-          routeName: (t['route_name'] as String?) ?? '',
-          start: _pt(t, 'start_lat', 'start_lng'),
-          end: _pt(t, 'end_lat', 'end_lng'),
-          startedAt: _ts(t['started_at']),
-          endedAt: _ts(t['ended_at']),
-        ));
-      }
-      if (mounted) setState(() => _tripEnds = list);
-    } catch (_) {}
-  }
-
-  /// Loads one trip with its visits and fits the map to it.
-  Future<void> _openTrip(String tripId) async {
-    _focusRequested = tripId;
-    setState(() => _focusLoading = true);
-    try {
-      final client = Supabase.instance.client;
-      final t = await client.from('trips').select().eq('id', tripId).maybeSingle();
-      if (t == null || _focusRequested != tripId) {
-        if (mounted) setState(() => _focusLoading = false);
-        return;
-      }
-      String name = (t['user_name'] as String?) ?? 'Salesperson';
-      try {
-        final u = await client.from('users').select('name').eq('id', '${t['user_id']}').maybeSingle();
-        if (u != null && (u['name'] as String?)?.isNotEmpty == true) name = u['name'] as String;
-      } catch (_) {}
-      String route = (t['route_name'] as String?) ?? '';
-      if (route.isEmpty && t['route_id'] != null) {
-        try {
-          final r = await client.from('sales_routes').select('name').eq('id', '${t['route_id']}').maybeSingle();
-          route = (r?['name'] as String?) ?? '';
-        } catch (_) {}
-      }
-      final visits = List<Map<String, dynamic>>.from(await client
-          .from('visits')
-          .select('*, customers(shop_name, code)')
-          .eq('trip_id', tripId)
-          .order('timestamp', ascending: true));
-      // Every visit keeps its number in visiting order (1, 2, 3 …), even when
-      // it has no GPS point and so can't be drawn.
-      final visitList = <_FocusVisit>[];
-      num sales = 0;
-      for (var i = 0; i < visits.length; i++) {
-        final v = visits[i];
-        sales += (v['amount'] as num?) ?? 0;
-        final cust = v['customers'] as Map?;
-        visitList.add(_FocusVisit(
-          no: i + 1,
-          point: _pt(v, 'captured_lat', 'captured_lng'),
-          at: _ts(v['timestamp']),
-          shop: '${cust?['shop_name'] ?? 'Shop'}',
-          code: '${cust?['code'] ?? ''}',
-          status: '${v['status'] ?? ''}',
-          amount: (v['amount'] as num?) ?? 0,
-          receipt: '${v['receipt_number'] ?? ''}',
-          notes: '${v['notes'] ?? ''}',
-          distance: (v['distance_meters'] as num?)?.toDouble(),
-          place: '${v['location_name'] ?? ''}',
-        ));
-      }
-      final stops = [for (final v in visitList) if (v.point != null) v.point!];
-      final ft = _FocusTrip(
-        tripId: tripId,
-        userId: '${t['user_id'] ?? ''}',
-        userName: name,
-        routeName: route,
-        start: _pt(t, 'start_lat', 'start_lng'),
-        end: _pt(t, 'end_lat', 'end_lng'),
-        startedAt: _ts(t['started_at']),
-        endedAt: _ts(t['ended_at']),
-        stops: stops,
-        visits: visitList,
-        visitCount: visits.length,
-        sales: sales,
-        cutoff: '${t['close_reason'] ?? ''}' == 'cutoff',
-      );
-      if (!mounted || _focusRequested != tripId) return;
-      setState(() {
-        _stopPlay();
-        _focusTrip = ft;
-        _focusLoading = false;
-        _selUserId = ft.userId; // a route run shows only its salesperson
-      });
-      final pts = ft.path;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || pts.isEmpty) return;
-        if (pts.length == 1) {
-          _mapController.move(pts.first, 15);
-        } else {
-          final lats = pts.map((p) => p.latitude).toList()..sort();
-          final lngs = pts.map((p) => p.longitude).toList()..sort();
-          _mapController.fitCamera(CameraFit.bounds(
-            bounds: LatLngBounds(LatLng(lats.first, lngs.first), LatLng(lats.last, lngs.last)),
-            padding: const EdgeInsets.all(90),
-          ));
-        }
-      });
-    } catch (e) {
-      if (mounted) setState(() => _focusLoading = false);
-    }
-  }
-
-  void _closeTrip() => _clearSelection();
-
-  Widget _endPin({required bool start, bool big = false}) {
-    final c = start ? const Color(0xFF16A34A) : const Color(0xFFDC2626);
+  Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: c,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
-      ),
-      alignment: Alignment.center,
-      child: Icon(start ? Icons.play_arrow_rounded : Icons.flag_rounded,
-          color: Colors.white, size: big ? 18 : 14),
-    );
-  }
-
-  void _showEndSheet(_TripEnds t, {required bool start}) {
-    final fmt = DateFormat(orgTime('h:mm a'));
-    final when = start ? t.startedAt : t.endedAt;
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (sheetCtx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            SizedBox(width: 36, height: 36, child: _endPin(start: start, big: true)),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${start ? 'Route started' : 'Route ended'} · ${t.userName}',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-              Text(
-                  [if (t.routeName.isNotEmpty) t.routeName, if (when != null) fmt.format(when)].join(' · '),
-                  style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
-            ])),
-          ]),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.timeline, size: 16),
-              label: const Text('Show this route run'),
-              onPressed: () {
-                Navigator.of(sheetCtx).pop();
-                _openTrip(t.tripId);
-              },
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _focusCard(_FocusTrip t) {
-    final fmt = DateFormat(orgTime('h:mm a'));
-    String dur = '';
-    if (t.startedAt != null && t.endedAt != null) {
-      final m = t.endedAt!.difference(t.startedAt!).inMinutes;
-      dur = ' (${m ~/ 60}h ${m % 60}m)';
-    }
-    final missing = [
-      if (t.start == null) 'start',
-      if (t.endedAt != null && t.end == null) 'end',
-    ];
-    // Visit results for this run.
-    final outcome = <String, int>{};
-    for (final v in t.visits) {
-      final l = visitOutcomeLabel(v.status, v.amount, hasGps: v.point != null);
-      outcome[l] = (outcome[l] ?? 0) + 1;
-    }
-    Color outColor(String l) {
-      switch (l) {
-        case 'Visited': return AppTheme.success;
-        case 'Outside geofence': return const Color(0xFFEA580C);
-        case 'Not verified': return const Color(0xFFDC2626);
-        case 'No GPS':
-        case 'No Location': return const Color(0xFFDC2626);
-        default: return AppTheme.textSecondary;
-      }
-    }
-    // Straight-line distance start → visits → end (a rough guide, not road km).
-    double km = 0;
-    final path = t.path;
-    for (var i = 1; i < path.length; i++) {
-      km += const Distance().as(LengthUnit.Meter, path[i - 1], path[i]) / 1000;
-    }
-    final runs = _tripsOf(t.userId);
-    final me = _selUser;
-    return Card(
-      elevation: 5,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            Container(width: 10, height: 10, decoration: BoxDecoration(color: _userColor(t.userId), shape: BoxShape.circle)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text('${t.userName}${t.routeName.isEmpty ? '' : ' · ${t.routeName}'}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.close, size: 18),
-              tooltip: 'Show everyone',
-              onPressed: _closeTrip,
-            ),
-          ]),
-          if (t.startedAt != null && !_isSameDay(t.startedAt!, _todayDate()))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(DateFormat('EEE d MMM y').format(t.startedAt!),
-                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-            ),
-          if (runs.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6, right: 8),
-              child: Wrap(spacing: 6, runSpacing: 4, children: [
-                for (var i = 0; i < runs.length; i++)
-                  ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('Run ${i + 1}${runs[i].startedAt == null ? '' : ' · ${fmt.format(runs[i].startedAt!)}'}',
-                        style: const TextStyle(fontSize: 11.5)),
-                    selected: runs[i].tripId == t.tripId,
-                    onSelected: (_) => _openTrip(runs[i].tripId),
-                  ),
-              ]),
-            ),
-          Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              SizedBox(width: 16, height: 16, child: _endPin(start: true)),
-              const SizedBox(width: 4),
-              Text(t.startedAt == null ? 'Start' : fmt.format(t.startedAt!), style: const TextStyle(fontSize: 12)),
-            ]),
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              SizedBox(width: 16, height: 16, child: _endPin(start: false)),
-              const SizedBox(width: 4),
-              Text(t.endedAt == null ? 'Still running' : '${t.cutoff ? 'Cut-off ' : ''}${fmt.format(t.endedAt!)}$dur',
-                  style: const TextStyle(fontSize: 12)),
-            ]),
-            Text('${t.visitCount} visit${t.visitCount == 1 ? '' : 's'} · Collected ${NumberFormat('#,##0').format(t.sales)}'
-                '${km >= 0.1 ? ' · ~${km.toStringAsFixed(1)} km' : ''}',
-                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-          ]),
-          if (outcome.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6, right: 8),
-              child: Wrap(spacing: 6, runSpacing: 4, children: [
-                for (final e in outcome.entries)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(color: outColor(e.key).withOpacity(0.10), borderRadius: BorderRadius.circular(10)),
-                    child: Text('${e.key} ${e.value}',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: outColor(e.key))),
-                  ),
-              ]),
-            ),
-          Wrap(spacing: 4, children: [
-            if (t.visits.isNotEmpty)
-              TextButton.icon(
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 4)),
-                icon: const Icon(Icons.list_alt, size: 16),
-                label: const Text('All visits', style: TextStyle(fontSize: 12)),
-                onPressed: () => _showVisitSheet(t.visits),
+      color: AppTheme.background,
+      child: LayoutBuilder(builder: (context, bc) {
+        final wide = bc.maxWidth >= 980;
+        final inner = bc.maxWidth - 32;
+        if (wide) {
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _toolbar(),
+              const SizedBox(height: 10),
+              _tiles(inner, true),
+              const SizedBox(height: 12),
+              Expanded(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(width: 360, child: _panel()),
+                  const SizedBox(width: 12),
+                  Expanded(child: _mapColumn()),
+                ]),
               ),
-            if (me != null && me.userId == t.userId)
-              TextButton.icon(
-                style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 4)),
-                icon: const Icon(Icons.my_location, size: 16),
-                label: const Text('Last position', style: TextStyle(fontSize: 12)),
-                onPressed: () {
-                  _mapController.move(LatLng(me.lat, me.lng), 16);
-                  _showDetails(me);
-                },
-              ),
-          ]),
-          if (_playPts(t).length >= 2) _playControls(t),
-          if (t.visits.any((v) => v.point == null))
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                  'Not on the map (no GPS): ${t.visits.where((v) => v.point == null).map((v) => '#${v.no} ${v.shop}').join(', ')}',
-                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-            ),
-          if (t.cutoff)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('Not ended by the salesperson — the system auto-closed it at the cut-off time, so there is no end location.',
-                  style: TextStyle(fontSize: 11, color: AppTheme.warning)),
-            )
-          else if (missing.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('No GPS was recorded for the ${missing.join(' and ')} location of this route.',
-                  style: const TextStyle(fontSize: 11, color: AppTheme.warning)),
-            ),
-        ]),
-      ),
-    );
-  }
-
-  static bool _isSameDay(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
-
-  /// Picked salesperson with no route run on the day: their last position.
-  Widget _userCard(_UserLoc u) {
-    final fmt = DateFormat(orgTime('h:mm a · d MMM'));
-    final flagged = _visibleFlagged;
-    return Card(
-      elevation: 5,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            Container(width: 10, height: 10, decoration: BoxDecoration(color: _userColor(u.userId), shape: BoxShape.circle)),
-            const SizedBox(width: 8),
-            Expanded(child: Text(u.userName, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800))),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.close, size: 18),
-              tooltip: 'Show everyone',
-              onPressed: _clearSelection,
-            ),
-          ]),
-          Text('No route run started ${_isToday ? 'today' : 'on this day'}.',
-              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-          const SizedBox(height: 4),
-          Text('Last position: ${fmt.format(u.timestamp)}'
-              '${u.customerName == null ? '' : ' · ${u.customerName}'}',
-              style: const TextStyle(fontSize: 12)),
-          if (flagged.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('${flagged.length} visit${flagged.length == 1 ? '' : 's'} to check',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFEA580C))),
-            ),
-          TextButton.icon(
-            style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 4)),
-            icon: const Icon(Icons.info_outline, size: 16),
-            label: const Text('Details', style: TextStyle(fontSize: 12)),
-            onPressed: () => _showDetails(u),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  void _scheduleReload() {
-    _debounce?.cancel();
-    if (!_isToday) return; // a past day doesn't change
-    _debounce = Timer(const Duration(milliseconds: 800), () {
-      if (mounted && _isToday) _load();
-    });
-  }
-
-  void _subscribeToChanges() {
-    _channel = Supabase.instance.client
-        .channel('livemap_realtime')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'visits',
-          callback: (_) => _scheduleReload(),
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'delivery_stops',
-          callback: (_) => _scheduleReload(),
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'trips',
-          callback: (_) => _scheduleReload(),
-        )
-        .subscribe();
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    _playTimer?.cancel();
-    _debounce?.cancel();
-    _custSearchCtrl.dispose();
-    if (_channel != null) Supabase.instance.client.removeChannel(_channel!);
-    super.dispose();
-  }
-
-  Timer? _poll;
-
-  Future<void> _load({bool quiet = false}) async {
-    final orgId = ref.read(currentUserProvider)?.orgId;
-    if (orgId == null) return;
-    final seq = ++_loadSeq;
-    if (!quiet) setState(() => _loading = true);
-
-    try {
-      final client = Supabase.instance.client;
-      // Fetch all org users; filter by role in Dart (avoids PostgREST .inFilter quirks).
-      final allUsers = await client
-          .from('users')
-          .select('id, name, role')
-          .eq('org_id', orgId).or('role.is.null,role.neq.retailer');
-      final users = (allUsers as List)
-          .where((u) => u['role'] == 'salesperson' || u['role'] == 'driver')
-          .toList();
-      final names = {
-        for (final u in allUsers as List) '${u['id']}': (u['name'] as String?) ?? '',
-      };
-      final tripEndsFut = _loadTripEnds(orgId, names);
-      final flaggedFut = _loadFlagged([
-        for (final u in users)
-          if (u['role'] == 'salesperson') u['id'] as String
-      ], names);
-      // ignore: avoid_print
-      print('LIVEMAP: ${users.length} drivers/salespeople in org');
-
-      final List<_UserLoc> result = [];
-
-      for (final u in users) {
-        final userId = u['id'] as String;
-        final role = u['role'] as String;
-        final name = u['name'] as String;
-
-        if (role == 'salesperson') {
-          // Pull recent visits, filter null-GPS in Dart for safety.
-          var vq = client
-              .from('visits')
-              .select('id, captured_lat, captured_lng, timestamp, status, amount, customer_id')
-              .eq('user_id', userId);
-          if (!_isToday) vq = vq.gte('timestamp', _dayStartIso).lt('timestamp', _dayEndIso);
-          final raw = await vq.order('timestamp', ascending: false).limit(20);
-          final withGps = (raw as List)
-              .where((r) => r['captured_lat'] != null && r['captured_lng'] != null)
-              .toList();
-          // ignore: avoid_print
-          print('LIVEMAP: $name (salesperson) - ${raw.length} recent visits, ${withGps.length} with GPS');
-          if (withGps.isEmpty) continue;
-          final visit = withGps.first as Map<String, dynamic>;
-          String? cName;
-          String? cCode;
-          final cId = visit['customer_id'] as String?;
-          if (cId != null) {
-            final cs = await client
-                .from('customers')
-                .select('shop_name, code')
-                .eq('id', cId)
-                .limit(1);
-            if (cs.isNotEmpty) {
-              cName = cs.first['shop_name'] as String?;
-              cCode = cs.first['code'] as String?;
-            }
-          }
-          result.add(_UserLoc(
-            userId: userId,
-            userName: name,
-            role: role,
-            lat: (visit['captured_lat'] as num).toDouble(),
-            lng: (visit['captured_lng'] as num).toDouble(),
-            timestamp: DateTime.parse(visit['timestamp'] as String).toLocal(),
-            status: visit['status'] as String?,
-            amount: visit['amount'] as int?,
-            customerName: cName,
-            customerCode: cCode,
-          ));
-        } else if (role == 'driver') {
-          var dq = client
-              .from('deliveries')
-              .select('id')
-              .eq('driver_id', userId);
-          if (!_isToday) dq = dq.gte('created_at', _dayStartIso).lt('created_at', _dayEndIso);
-          final dels = await dq.order('created_at', ascending: false).limit(20);
-          // ignore: avoid_print
-          print('LIVEMAP: $name (driver) - ${(dels as List).length} recent deliveries');
-          if (dels.isEmpty) continue;
-          final dIds = dels.map((d) => d['id'] as String).toList();
-          final stops = await client
-              .from('delivery_stops')
-              .select()
-              .inFilter('delivery_id', dIds)
-              .not('captured_lat', 'is', null)
-              .order('id', ascending: false)
-              .limit(1);
-          if (stops.isEmpty) continue;
-          final s = stops.first;
-          DateTime ts = DateTime.now();
-          for (final col in ['completed_at', 'arrived_at', 'timestamp', 'created_at']) {
-            if (s[col] != null) {
-              ts = DateTime.parse(s[col] as String).toLocal();
-              break;
-            }
-          }
-          result.add(_UserLoc(
-            userId: userId,
-            userName: name,
-            role: role,
-            lat: (s['captured_lat'] as num).toDouble(),
-            lng: (s['captured_lng'] as num).toDouble(),
-            timestamp: ts,
-            status: s['status'] as String?,
-            amount: null,
-            customerName: s['customer_name'] as String?,
-            customerCode: s['customer_code'] as String?,
-          ));
-        }
-      }
-
-      await tripEndsFut;
-      await flaggedFut;
-      if (!mounted || seq != _loadSeq) return; // a newer day was picked
-      if (_showTracks) _loadTracks();
-
-      // Routes for the selector (cheap; names only).
-      List<Map<String, dynamic>> routes = _routes;
-      try {
-        final r = await client.from('sales_routes')
-            .select('id, name').eq('org_id', orgId).eq('is_active', true).order('name');
-        routes = (r as List).cast<Map<String, dynamic>>();
-      } catch (_) {}
-
-      if (!mounted || seq != _loadSeq) return;
-      setState(() {
-        _users = result;
-        _routes = routes;
-        _loading = false;
-        _lastRefresh = DateTime.now();
-      });
-
-      if (_reselectAfterLoad && _selUserId != null) {
-        _reselectAfterLoad = false;
-        final u = _selUser;
-        final runs = _tripsOf(_selUserId!);
-        if (runs.isNotEmpty) {
-          _openTrip(runs.last.tripId);
-        } else if (u != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _mapController.move(LatLng(u.lat, u.lng), 15));
-        }
-      } else if (_focusTrip != null || _focusRequested != null || _selUserId != null) {
-        // A route run / salesperson is open — keep the map on it.
-      } else if (quiet) {
-        // Background refresh: don't move the map under the user's hands.
-      } else if (result.length == 1) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _mapController.move(LatLng(result.first.lat, result.first.lng), 14);
-        });
-      } else if (result.length > 1) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          final lats = result.map((u) => u.lat).toList()..sort();
-          final lngs = result.map((u) => u.lng).toList()..sort();
-          final bounds = LatLngBounds(
-            LatLng(lats.first, lngs.first),
-            LatLng(lats.last, lngs.last),
+            ]),
           );
-          _mapController.fitCamera(CameraFit.bounds(
-            bounds: bounds,
-            padding: const EdgeInsets.all(80),
-          ));
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to load: ${e.toString().split('\n').first}')),
-      );
-    }
-  }
-
-  static Color _userColor(String userId) {
-    final hash = userId.hashCode.abs();
-    final hue = (hash % 360).toDouble();
-    return HSLColor.fromAHSL(1.0, hue, 0.7, 0.45).toColor();
-  }
-
-  Future<void> _loadTracks() async {
-    final orgId = ref.read(currentUserProvider)?.orgId;
-    if (orgId == null) return;
-    setState(() => _tracksLoading = true);
-
-    try {
-      final client = Supabase.instance.client;
-      final allUsers = await client
-          .from('users')
-          .select('id, name, role')
-          .eq('org_id', orgId).or('role.is.null,role.neq.retailer');
-      final users = (allUsers as List)
-          .where((u) => u['role'] == 'salesperson' || u['role'] == 'driver')
-          .toList();
-
-      final dayStart = _dayStartIso;
-      final dayEnd = _dayEndIso;
-
-      final List<_UserTrack> tracks = [];
-
-      for (final u in users) {
-        final userId = u['id'] as String;
-        final role = u['role'] as String;
-        final name = u['name'] as String;
-
-        List<LatLng> points = [];
-
-        if (role == 'salesperson') {
-          final raw = await client
-              .from('visits')
-              .select('captured_lat, captured_lng, timestamp')
-              .eq('user_id', userId)
-              .gte('timestamp', dayStart)
-              .lt('timestamp', dayEnd)
-              .order('timestamp', ascending: true);
-          points = (raw as List)
-              .where((r) => r['captured_lat'] != null && r['captured_lng'] != null)
-              .map((r) => LatLng(
-                    (r['captured_lat'] as num).toDouble(),
-                    (r['captured_lng'] as num).toDouble(),
-                  ))
-              .toList();
-          // Begin the line where the route was started and finish it where it
-          // was ended (today's first start / last end for this salesperson).
-          final mine = _tripEnds.where((t) => t.userId == userId).toList();
-          if (mine.isNotEmpty) {
-            final s0 = mine.first.start;
-            final eN = mine.last.end;
-            if (s0 != null) points.insert(0, s0);
-            if (eN != null) points.add(eN);
-          }
-        } else if (role == 'driver') {
-          final dels = await client
-              .from('deliveries')
-              .select('id')
-              .eq('driver_id', userId)
-              .gte('created_at', dayStart)
-              .lt('created_at', dayEnd);
-          final dIds = (dels as List).map((d) => d['id'] as String).toList();
-          if (dIds.isNotEmpty) {
-            final stops = await client
-                .from('delivery_stops')
-                .select()
-                .inFilter('delivery_id', dIds);
-            final filtered = (stops as List)
-                .where((s) => s['captured_lat'] != null && s['captured_lng'] != null)
-                .toList();
-            filtered.sort((a, b) {
-              String? aTs;
-              String? bTs;
-              for (final col in ['completed_at', 'arrived_at', 'timestamp', 'created_at']) {
-                aTs ??= a[col] as String?;
-                bTs ??= b[col] as String?;
-              }
-              if (aTs == null && bTs == null) return 0;
-              if (aTs == null) return 1;
-              if (bTs == null) return -1;
-              return DateTime.parse(aTs).compareTo(DateTime.parse(bTs));
-            });
-            points = filtered.map((s) => LatLng(
-                  (s['captured_lat'] as num).toDouble(),
-                  (s['captured_lng'] as num).toDouble(),
-                )).toList();
-          }
         }
-
-        if (points.length >= 2) {
-          tracks.add(_UserTrack(
-            userId: userId,
-            userName: name,
-            role: role,
-            color: _userColor(userId),
-            points: points,
-          ));
-        }
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _tracks = tracks;
-        _tracksLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _tracksLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tracks failed: ${e.toString().split('\n').first}')),
-      );
-    }
-  }
-
-  Future<void> _toggleTracks() async {
-    final newState = !_showTracks;
-    setState(() => _showTracks = newState);
-    if (newState && _tracks.isEmpty) {
-      await _loadTracks();
-    }
-  }
-
-  // ── Customers ───────────────────────────────────────────────────────────────
-  Future<void> _loadCustomers() async {
-    final orgId = ref.read(currentUserProvider)?.orgId;
-    if (orgId == null) return;
-    setState(() => _customersLoading = true);
-    try {
-      final rows = await Supabase.instance.client.from('customers')
-          .select('id, shop_name, code, group_name, latitude, longitude')
-          .eq('org_id', orgId).eq('is_active', true).limit(20000);
-      final list = <_Cust>[];
-      for (final c in (rows as List)) {
-        final lat = c['latitude'], lng = c['longitude'];
-        if (lat == null || lng == null) continue;
-        list.add(_Cust(
-          id: c['id'] as String,
-          name: (c['shop_name'] as String?) ?? '(no name)',
-          code: (c['code'] as String?) ?? '',
-          group: (c['group_name'] as String?)?.trim() ?? '',
-          lat: (lat as num).toDouble(),
-          lng: (lng as num).toDouble(),
-        ));
-      }
-      if (mounted) setState(() { _customers = list; _customersLoading = false; _rebuildGroupColors(); });
-    } catch (e) {
-      if (mounted) setState(() => _customersLoading = false);
-    }
-  }
-
-  Future<void> _toggleCustomers() async {
-    final on = !_showCustomers;
-    setState(() {
-      _showCustomers = on;
-      if (!on) {
-        _selectedGroup = null;
-        _custSearchCtrl.clear();
-      }
-    });
-    if (on && _customers.isEmpty) await _loadCustomers();
-  }
-
-  // ── Route selection ─────────────────────────────────────────────────────────
-  Future<void> _selectRoute(String? routeId) async {
-    // Clear any group filter so a new route's stops aren't hidden by a stale
-    // selection from the previous view.
-    setState(() { _selectedRouteId = routeId; _routeStops = []; _selectedGroup = null; });
-    if (routeId == null) return;
-    setState(() => _routeLoading = true);
-    try {
-      final client = Supabase.instance.client;
-      final stops = await client.from('route_stops')
-          .select('customer_id, position, customers(id, shop_name, code, group_name, latitude, longitude)')
-          .eq('route_id', routeId).order('position');
-      final list = <_Cust>[];
-      for (final s in (stops as List)) {
-        final c = s['customers'] as Map<String, dynamic>?;
-        if (c == null) continue;
-        final lat = c['latitude'], lng = c['longitude'];
-        if (lat == null || lng == null) continue;
-        list.add(_Cust(
-          id: c['id'] as String,
-          name: (c['shop_name'] as String?) ?? '(no name)',
-          code: (c['code'] as String?) ?? '',
-          group: (c['group_name'] as String?)?.trim() ?? '',
-          lat: (lat as num).toDouble(),
-          lng: (lng as num).toDouble(),
-        ));
-      }
-      if (!mounted) return;
-      setState(() { _routeStops = list; _routeLoading = false; _rebuildGroupColors(); });
-      // Fit the map to the route.
-      if (list.length == 1) {
-        _mapController.move(LatLng(list.first.lat, list.first.lng), 14);
-      } else if (list.length > 1) {
-        final lats = list.map((c) => c.lat).toList()..sort();
-        final lngs = list.map((c) => c.lng).toList()..sort();
-        _mapController.fitCamera(CameraFit.bounds(
-          bounds: LatLngBounds(LatLng(lats.first, lngs.first), LatLng(lats.last, lngs.last)),
-          padding: const EdgeInsets.all(80),
-        ));
-      }
-    } catch (e) {
-      if (mounted) setState(() => _routeLoading = false);
-    }
-  }
-
-  Color _freshnessColor(DateTime ts) {
-    if (!_isToday) return AppTheme.textSecondary;
-    final mins = DateTime.now().difference(ts).inMinutes;
-    if (mins < 30) return AppTheme.success;
-    if (mins < 120) return AppTheme.warning;
-    if (mins < 480) return Colors.orange;
-    return AppTheme.textSecondary;
-  }
-
-  String _freshnessLabel(DateTime ts) {
-    if (!_isToday) return DateFormat(orgTime('h:mm a')).format(ts);
-    final diff = DateTime.now().difference(ts);
-    if (diff.inMinutes < 1) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
-    if (diff.inHours < 24) return '${diff.inHours} h ago';
-    return '${diff.inDays} d ago';
-  }
-
-  void _focusUser(_UserLoc u) {
-    if (_selUserId == u.userId) {
-      _clearSelection(); // tapping the picked one again = everyone
-    } else {
-      _selectUser(u);
-    }
-  }
-
-  void _showDetails(_UserLoc u) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (_) => _DetailsSheet(
-        user: u,
-        freshness: _freshnessLabel(u.timestamp),
-        freshnessColor: _freshnessColor(u.timestamp),
-      ),
-    );
-  }
-
-  Widget _customerDot(Color c) => Container(
-        decoration: BoxDecoration(
-          color: c,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 2),
-          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 2)],
-        ),
-      );
-
-  Widget _routeStopPin(int n, Color c) => Container(
-        decoration: BoxDecoration(
-          color: c,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 2),
-          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 3)],
-        ),
-        alignment: Alignment.center,
-        child: Text('$n', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
-      );
-
-  Widget _playControls(_FocusTrip t) {
-    final at = _playAt(_playPts(t), _playT);
-    // The next visit not reached yet.
-    _FocusVisit? next;
-    if (at != null) {
-      for (final v in t.visits) {
-        if (v.at != null && v.point != null && v.at!.isAfter(at.$2)) { next = v; break; }
-      }
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(children: [
-        IconButton(
-          visualDensity: VisualDensity.compact,
-          tooltip: _playing ? 'Pause' : 'Replay the day',
-          icon: Icon(_playing ? Icons.pause_circle_filled : Icons.play_circle_fill,
-              color: _userColor(t.userId), size: 30),
-          onPressed: _togglePlay,
-        ),
-        PopupMenuButton<double>(
-          tooltip: 'Speed',
-          initialValue: _speed,
-          onSelected: (v) => setState(() => _speed = v),
-          itemBuilder: (_) => [
-            for (final v in const [0.5, 1.0, 2.0, 4.0])
-              PopupMenuItem(value: v, child: Text('${v == v.roundToDouble() ? v.toInt() : v}×')),
-          ],
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            child: Text('${_speed == _speed.roundToDouble() ? _speed.toInt() : _speed}×',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-          ),
-        ),
-        Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(trackHeight: 3,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6)),
-            child: Slider(
-              value: _playT,
-              activeColor: _userColor(t.userId),
-              onChanged: (v) => setState(() => _playT = v),
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 118,
-          child: Text(
-            at == null ? '' : '${DateFormat(orgTime('h:mm a')).format(at.$2)}${next == null ? '' : ' → #${next.no}'}',
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-          ),
-        ),
-      ]),
-    );
-  }
-
-  Widget _visitPin(String label, Color c) => Container(
-        height: 24,
-        constraints: const BoxConstraints(minWidth: 24),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        decoration: BoxDecoration(
-          color: c,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: Colors.white, width: 2),
-          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 3)],
-        ),
-        // widthFactor 1 keeps the pin just as wide as its number.
-        child: Center(widthFactor: 1, child: Text(label, maxLines: 1,
-            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800))),
-      );
-
-  void _showVisitSheet(List<_FocusVisit> all, {_FocusVisit? first}) {
-    // The tapped visit first, then any others at the same spot.
-    final g = first == null ? all : [first, ...all.where((v) => v != first)];
-    final fmt = DateFormat(orgTime('h:mm a'));
-    final nf = NumberFormat('#,##0');
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          children: [
-            if (g.length > 1)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text('${g.length} visits at this same spot',
-                    style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
-              ),
-            for (final v in g) ...[
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Container(
-                  width: 38, height: 38, alignment: Alignment.center,
-                  decoration: BoxDecoration(color: _userColor(_focusTrip?.userId ?? '').withOpacity(0.14),
-                      borderRadius: BorderRadius.circular(10)),
-                  child: Text('${v.no}', style: TextStyle(fontWeight: FontWeight.w800,
-                      color: _userColor(_focusTrip?.userId ?? ''))),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${v.shop}${v.place.isEmpty ? '' : ' (${v.place})'}',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                  if (v.code.isNotEmpty) Text(v.code, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                  const SizedBox(height: 6),
-                  Wrap(spacing: 14, runSpacing: 4, children: [
-                    _kv('Visit', '#${v.no}${v.at == null ? '' : ' · ${fmt.format(v.at!)}'}'),
-                    _kv('Result', visitOutcomeLabel(v.status, v.amount, hasGps: v.point != null)),
-                    _kv('Collected', 'Rs ${nf.format(v.amount)}'),
-                    if (v.receipt.isNotEmpty) _kv('CR#', v.receipt),
-                    if (v.distance != null && v.distance! > 0) _kv('From shop', '${v.distance!.round()} m'),
-                  ]),
-                  if (v.notes.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(v.notes.trim(), style: const TextStyle(fontSize: 12.5)),
-                  ],
-                ])),
-              ]),
-              if (v != g.last) const Divider(height: 24),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _kv(String k, String v) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(k, style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
-        Text(v, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-      ]);
-
-  void _focusCust(_Cust c, {int? stopNo}) {
-    _mapController.move(LatLng(c.lat, c.lng), 16);
-    _showCustSheet(c, stopNo: stopNo);
-  }
-
-  void _showCustSheet(_Cust c, {int? stopNo}) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Container(width: 40, height: 40, alignment: Alignment.center,
-              decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
-              child: stopNo != null
-                  ? Text('$stopNo', style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.primary))
-                  : const Icon(Icons.storefront, color: AppTheme.primary, size: 20)),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(c.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              if (c.code.isNotEmpty) Text(c.code, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-            ])),
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _toolbar(),
+            const SizedBox(height: 10),
+            _tiles(bc.maxWidth - 24, false),
+            const SizedBox(height: 12),
+            SizedBox(height: 380, child: _panel()),
+            const SizedBox(height: 12),
+            SizedBox(height: 560, child: _mapColumn()),
           ]),
-          if (stopNo != null) ...[
-            const SizedBox(height: 8),
-            Text('Route stop #$stopNo', style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
-          ],
-        ]),
+        );
+      }),
+    );
+  }
+
+  // ── Toolbar ───────────────────────────────────────────────────────────
+
+  Widget _dd({required String label, required String? value, required List<DropdownMenuItem<String?>> items, required void Function(String?) onChanged, double width = 170}) {
+    return SizedBox(
+      width: width,
+      child: DropdownButtonFormField<String?>(
+        value: value,
+        isExpanded: true,
+        isDense: true,
+        decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder(), contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10), filled: true, fillColor: Colors.white),
+        items: items,
+        onChanged: onChanged,
       ),
     );
-  }
-
-  // ── Day picker ──────────────────────────────────────────────────────────────
-  void _setDay(DateTime d) {
-    final day = DateTime(d.year, d.month, d.day);
-    if (day.isAfter(_todayDate()) || day == _day) return;
-    setState(() {
-      _day = day;
-      _users = [];
-      _tripEnds = [];
-      _tracks = [];
-      _flagged = [];
-      // Keep the picked salesperson; show their run for the new day.
-      _stopPlay();
-      _focusTrip = null;
-      _focusRequested = null;
-      _focusLoading = false;
-      _reselectAfterLoad = _selUserId != null;
-    });
-    _load();
-  }
-
-  Future<void> _pickDay() async {
-    final d = await showDatePicker(
-      context: context,
-      initialDate: _day,
-      firstDate: DateTime(2023),
-      lastDate: _todayDate(),
-      helpText: 'Show the map for',
-    );
-    if (d != null) _setDay(d);
   }
 
   String get _dayLabel {
@@ -1395,1257 +759,782 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     return DateFormat('EEE d MMM y').format(_day);
   }
 
-  Widget _dayChip({bool dense = false}) {
+  Widget _toolbar() {
     final canNext = _day.isBefore(_todayDate());
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      IconButton(
-        visualDensity: VisualDensity.compact,
-        tooltip: 'Previous day',
-        icon: const Icon(Icons.chevron_left, size: 20),
-        onPressed: () => _setDay(_day.subtract(const Duration(days: 1))),
-      ),
-      InkWell(
-        onTap: _pickDay,
-        borderRadius: BorderRadius.circular(6),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: dense ? 4 : 6, vertical: 4),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.primary),
-            const SizedBox(width: 6),
-            Text(_dayLabel, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-          ]),
-        ),
-      ),
-      IconButton(
-        visualDensity: VisualDensity.compact,
-        tooltip: 'Next day',
-        icon: const Icon(Icons.chevron_right, size: 20),
-        onPressed: canNext ? () => _setDay(_day.add(const Duration(days: 1))) : null,
-      ),
-      if (!_isToday)
-        TextButton(
-          style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6)),
-          onPressed: () => _setDay(_todayDate()),
-          child: const Text('Today', style: TextStyle(fontSize: 12)),
-        ),
-    ]);
-  }
-
-  // ── Flagged visits (outside geofence / not verified / skipped) ─────────────
-  Future<void> _loadFlagged(List<String> spIds, Map<String, String> names) async {
-    if (spIds.isEmpty) {
-      if (mounted) setState(() => _flagged = []);
-      return;
-    }
-    try {
-      final client = Supabase.instance.client;
-      final out = <_FlagVisit>[];
-      for (var i = 0; i < spIds.length; i += 80) {
-        final chunk = spIds.sublist(i, i + 80 > spIds.length ? spIds.length : i + 80);
-        final rows = await client
-            .from('visits')
-            .select('id, trip_id, user_id, status, timestamp, captured_lat, captured_lng, distance_meters, amount, notes, customers(shop_name, code)')
-            .inFilter('user_id', chunk)
-            .inFilter('status', const ['outside', 'noLocation', 'no_location', 'skipped'])
-            .gte('timestamp', _dayStartIso)
-            .lt('timestamp', _dayEndIso)
-            .order('timestamp', ascending: true);
-        for (final v in (rows as List).cast<Map<String, dynamic>>()) {
-          final cust = v['customers'] as Map?;
-          final uid = '${v['user_id'] ?? ''}';
-          out.add(_FlagVisit(
-            tripId: '${v['trip_id'] ?? ''}',
-            userId: uid,
-            userName: names[uid] ?? 'Salesperson',
-            shop: '${cust?['shop_name'] ?? 'Shop'}',
-            code: '${cust?['code'] ?? ''}',
-            status: '${v['status'] ?? ''}',
-            at: _ts(v['timestamp']),
-            point: _pt(v, 'captured_lat', 'captured_lng'),
-            distance: (v['distance_meters'] as num?)?.toDouble(),
-            amount: (v['amount'] as num?) ?? 0,
-            notes: '${v['notes'] ?? ''}',
-          ));
-        }
-      }
-      if (mounted) setState(() => _flagged = out);
-    } catch (_) {
-      if (mounted) setState(() => _flagged = []);
-    }
-  }
-
-  static Color _flagColor(_FlagVisit f) {
-    final label = visitOutcomeLabel(f.status, f.amount, hasGps: f.point != null);
-    if (label == 'Outside geofence') return const Color(0xFFEA580C);
-    if (label == 'Skipped') return const Color(0xFF64748B);
-    return const Color(0xFFDC2626); // not verified
-  }
-
-  static IconData _flagIcon(_FlagVisit f) {
-    final label = visitOutcomeLabel(f.status, f.amount, hasGps: f.point != null);
-    if (label == 'Outside geofence') return Icons.wrong_location;
-    if (label == 'Skipped') return Icons.block;
-    if (label == 'No Location') return Icons.location_off;
-    return Icons.gps_off;
-  }
-
-  Widget _flagPin(_FlagVisit f) => Container(
-        decoration: BoxDecoration(
-          color: _flagColor(f),
-          shape: BoxShape.circle,
-          // Ring in the salesperson's colour, so you can tell whose it is.
-          border: Border.all(color: _userColor(f.userId), width: 2.5),
-          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 3)],
-        ),
-        alignment: Alignment.center,
-        child: Icon(_flagIcon(f), color: Colors.white, size: 13),
-      );
-
-  void _showFlagSheet(List<_FlagVisit> list, {String? title}) {
-    final fmt = DateFormat(orgTime('h:mm a'));
-    final nf = NumberFormat('#,##0');
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.75),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            children: [
-              if (title != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                ),
-              for (final f in list) ...[
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SizedBox(width: 30, height: 30, child: _flagPin(f)),
-                  const SizedBox(width: 12),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(f.shop, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                    Text([f.userName, if (f.code.isNotEmpty) f.code].join(' · '),
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                    const SizedBox(height: 6),
-                    Wrap(spacing: 14, runSpacing: 4, children: [
-                      _kv('Result', visitOutcomeLabel(f.status, f.amount, hasGps: f.point != null)),
-                      if (f.at != null) _kv('Time', fmt.format(f.at!)),
-                      _kv('Collected', 'Rs ${nf.format(f.amount)}'),
-                      _kv('From shop', f.distance != null && f.distance! > 0
-                          ? '${f.distance!.round()} m'
-                          : 'Shop has no saved location'),
-                      if (f.point == null) _kv('GPS', 'Not recorded'),
-                    ]),
-                    if (f.notes.trim().isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(f.notes.trim(), style: const TextStyle(fontSize: 12.5)),
-                    ],
-                    if (f.tripId.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-                        icon: const Icon(Icons.timeline, size: 16),
-                        label: const Text('Show this route run'),
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _openTrip(f.tripId);
-                        },
-                      ),
-                    ],
-                  ])),
-                ]),
-                if (f != list.last) const Divider(height: 24),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Flagged visits close together share one tap target.
-  List<List<_FlagVisit>> get _flagGroups {
-    final groups = <List<_FlagVisit>>[];
-    for (final f in _visibleFlagged) {
-      if (f.point == null) continue;
-      if (_focusTrip != null && f.tripId != _focusTrip!.tripId) continue;
-      List<_FlagVisit>? hit;
-      for (final g in groups) {
-        final p = g.first.point!;
-        if ((p.latitude - f.point!.latitude).abs() < 0.00012 && (p.longitude - f.point!.longitude).abs() < 0.00012) {
-          hit = g;
-          break;
-        }
-      }
-      if (hit != null) {
-        hit.add(f);
-      } else {
-        groups.add([f]);
-      }
-    }
-    return groups;
-  }
-
-  // ── Panels (shared by desktop overlays and the mobile sheet) ───────────────
-  Widget _sectionTitle(String t) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Text(t,
-            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-      );
-
-  Widget _usersList({required VoidCallback refresh, BuildContext? sheetCtx}) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      _sectionTitle(_showTracks
-          ? 'USERS · TRACKS ${_isToday ? 'TODAY' : 'THIS DAY'}'
-          : (_isToday ? 'USERS ON MAP' : 'LAST POSITION THIS DAY')),
-      const SizedBox(height: 6),
-      if (_users.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: Text('Nobody on the map for this day.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-        ),
-      for (final u in _users)
+    return Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      const Text('Live map', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(visualDensity: VisualDensity.compact, tooltip: 'Previous day', icon: const Icon(Icons.chevron_left), onPressed: () => _setDay(_day.subtract(const Duration(days: 1)))),
         InkWell(
-          onTap: () {
-            if (sheetCtx != null) Navigator.of(sheetCtx).pop();
-            _focusUser(u);
-          },
           borderRadius: BorderRadius.circular(6),
-          child: Container(
-            decoration: BoxDecoration(
-              color: _selUserId == u.userId ? AppTheme.primary.withOpacity(0.10) : null,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: Row(children: [
-              Icon(u.role == 'driver' ? Icons.local_shipping : Icons.person, size: 14, color: AppTheme.textSecondary),
-              const SizedBox(width: 8),
-              Container(
-                width: 8, height: 8,
-                decoration: BoxDecoration(
-                  color: _isToday ? _freshnessColor(u.timestamp) : _userColor(u.userId),
-                  shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 8),
-              Expanded(child: Text(u.userName, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
-              if (!_isToday)
-                Text(DateFormat(orgTime('h:mm a')).format(u.timestamp),
-                    style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
-              if (_showTracks) ...[
-                const SizedBox(width: 8),
-                Container(width: 16, height: 3,
-                    decoration: BoxDecoration(color: _userColor(u.userId), borderRadius: BorderRadius.circular(2))),
-              ],
+          onTap: () async {
+            final d = await showDatePicker(context: context, initialDate: _day, firstDate: DateTime(2023), lastDate: _todayDate(), helpText: 'Show the map for');
+            if (d != null) _setDay(d);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.primary),
+              const SizedBox(width: 6),
+              Text(_dayLabel, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             ]),
           ),
         ),
-    ]);
-  }
-
-  Widget _customerList({required VoidCallback refresh, BuildContext? sheetCtx, double listHeight = 240}) {
-    if (!_hasListableCustomers) return const SizedBox.shrink();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      const Divider(height: 14),
-      InkWell(
-        onTap: () { _custListExpanded = !_custListExpanded; refresh(); },
-        borderRadius: BorderRadius.circular(6),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-          child: Row(children: [
-            Icon(_custListExpanded ? Icons.expand_more : Icons.chevron_right, size: 16, color: AppTheme.textSecondary),
-            const SizedBox(width: 4),
-            Text('${_selectedRouteId != null ? 'ROUTE STOPS' : 'CUSTOMERS'} · ${_panelCustomers.length}',
-                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-          ]),
+        IconButton(visualDensity: VisualDensity.compact, tooltip: 'Next day', icon: const Icon(Icons.chevron_right), onPressed: canNext ? () => _setDay(_day.add(const Duration(days: 1))) : null),
+        if (!_isToday) TextButton(onPressed: () => _setDay(_todayDate()), child: const Text('Today')),
+      ]),
+      _AgoBadge(live: _isToday, updated: _updated),
+      _dd(
+        label: 'Route',
+        value: _routeOpts.contains(_fRoute) ? _fRoute : null,
+        items: [const DropdownMenuItem<String?>(value: null, child: Text('All routes')), for (final r in _routeOpts) DropdownMenuItem<String?>(value: r, child: Text(_routeNames[r] ?? '', overflow: TextOverflow.ellipsis))],
+        onChanged: (v) { _fRoute = v; _refilter(); },
+      ),
+      _dd(
+        label: 'Salesperson',
+        value: _sps.any((s) => s.id == _fUser) ? _fUser : null,
+        items: [const DropdownMenuItem<String?>(value: null, child: Text('Everyone')), for (final s in _sps) DropdownMenuItem<String?>(value: s.id, child: Text(s.name, overflow: TextOverflow.ellipsis))],
+        onChanged: (v) { _fUser = v; _refilter(); },
+      ),
+      _dd(
+        label: 'Main group',
+        value: _groupOpts.contains(_fGroup) ? _fGroup : null,
+        items: [const DropdownMenuItem<String?>(value: null, child: Text('All groups')), for (final g in _groupOpts) DropdownMenuItem<String?>(value: g, child: Text(g, overflow: TextOverflow.ellipsis))],
+        onChanged: (v) { _fGroup = v; _refilter(); },
+      ),
+      SizedBox(
+        width: 220,
+        child: Autocomplete<_Shop>(
+          displayStringForOption: (s) => s.name,
+          optionsBuilder: (v) {
+            final q = v.text.trim().toLowerCase();
+            if (q.length < 2) return const <_Shop>[];
+            return _shops.values.where((s) => s.name.toLowerCase().contains(q) || s.code.toLowerCase().contains(q)).take(8);
+          },
+          onSelected: (s) => _focusShop(s),
+          fieldViewBuilder: (ctx, ctrl, node, submit) => TextField(
+            controller: ctrl,
+            focusNode: node,
+            decoration: const InputDecoration(hintText: 'Find a shop (name or code)', prefixIcon: Icon(Icons.search, size: 18), isDense: true, border: OutlineInputBorder(), filled: true, fillColor: Colors.white),
+          ),
         ),
       ),
-      if (_custListExpanded) ...[
-        const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: SizedBox(
-            height: 34,
-            child: TextField(
-              controller: _custSearchCtrl,
-              onChanged: (_) => refresh(),
-              style: const TextStyle(fontSize: 12),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'Search name or code...',
-                hintStyle: const TextStyle(fontSize: 12),
-                prefixIcon: const Icon(Icons.search, size: 16),
-                prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                suffixIcon: _custSearchCtrl.text.isEmpty
-                    ? null
-                    : IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                        icon: const Icon(Icons.clear, size: 14),
-                        onPressed: () { _custSearchCtrl.clear(); refresh(); },
-                      ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-          ),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Colour shops by: ', style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: const [ButtonSegment(value: false, label: Text('Visit result')), ButtonSegment(value: true, label: Text('Main group'))],
+          selected: {_byGroup},
+          onSelectionChanged: (s) => setState(() => _byGroup = s.first),
         ),
-        const SizedBox(height: 4),
-        Builder(builder: (_) {
-          final list = _panelCustomers;
-          if (list.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: Text('No customers match.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-            );
-          }
-          return SizedBox(
-            height: listHeight,
-            child: ListView.builder(
-              itemCount: list.length,
-              itemBuilder: (_, i) {
-                final c = list[i];
-                final stopNo = _selectedRouteId != null ? _routeStops.indexOf(c) + 1 : i + 1;
-                return InkWell(
-                  onTap: () {
-                    if (sheetCtx != null) Navigator.of(sheetCtx).pop();
-                    _focusCust(c, stopNo: _selectedRouteId != null ? stopNo : null);
-                  },
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                    child: Row(children: [
-                      SizedBox(width: 22, child: Text('$stopNo.', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
-                      Container(width: 9, height: 9, decoration: BoxDecoration(color: _groupColor(c.group), shape: BoxShape.circle)),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(c.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
-                    ]),
-                  ),
-                );
-              },
-            ),
-          );
-        }),
-      ],
+      ]),
+      OutlinedButton.icon(
+        onPressed: _loading ? null : () => _load(),
+        icon: const Icon(Icons.refresh, size: 16),
+        label: const Text('Refresh'),
+      ),
     ]);
   }
 
-  /// Freshness / routes / visit legends.
-  Widget _legendContent({BuildContext? sheetCtx}) {
-    final flagged = _visibleFlagged;
-    final noGps = flagged.where((f) => f.point == null).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      if (_isToday) ...[
-        const Text('FRESHNESS',
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-        const SizedBox(height: 6),
-        _legendDot(AppTheme.success, '< 30 min'),
-        _legendDot(AppTheme.warning, '< 2 h'),
-        _legendDot(Colors.orange, '< 8 h'),
-        _legendDot(AppTheme.textSecondary, 'older'),
-      ] else
-        Text('Last position on ${DateFormat('d MMM').format(_day)}',
-            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-      if (_tripEnds.isNotEmpty || _focusTrip != null) ...[
-        const SizedBox(height: 8),
-        const Text('ROUTES',
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-        const SizedBox(height: 6),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: 14, height: 14, child: _endPin(start: true)),
-          const SizedBox(width: 8),
-          const Text('Started', style: TextStyle(fontSize: 11)),
-        ]),
-        const SizedBox(height: 4),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: 14, height: 14, child: _endPin(start: false)),
-          const SizedBox(width: 8),
-          const Text('Ended', style: TextStyle(fontSize: 11)),
-        ]),
-      ],
-      if (_showFlagged && flagged.isNotEmpty) ...[
-        const SizedBox(height: 8),
-        Text('VISITS TO CHECK · ${flagged.length}',
-            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-        const SizedBox(height: 6),
-        _legendIcon(const Color(0xFFEA580C), Icons.wrong_location, 'Outside geofence'),
-        _legendIcon(const Color(0xFFDC2626), Icons.gps_off, 'Not verified'),
-        _legendIcon(const Color(0xFF64748B), Icons.block, 'Skipped'),
-        const Padding(
-          padding: EdgeInsets.only(top: 2),
-          child: Text('Ring colour = salesperson', style: TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
-        ),
-        if (noGps.isNotEmpty)
-          InkWell(
-            onTap: () {
-              if (sheetCtx != null) Navigator.of(sheetCtx).pop();
-              _showFlagSheet(noGps, title: 'Visits with no GPS recorded');
-            },
-            child: Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('${noGps.length} with no GPS — see list',
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-            ),
+  // ── Summary tiles ─────────────────────────────────────────────────────
+
+  Widget _tile(double w, String label, String value, String sub, {double? progress, VoidCallback? onTap, Color? color}) {
+    return SizedBox(
+      width: w,
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color ?? AppTheme.textPrimary)),
+              if (progress != null) ...[
+                const SizedBox(height: 4),
+                ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: progress.clamp(0.0, 1.0), minHeight: 5, backgroundColor: const Color(0xFFE2E8F0), valueColor: const AlwaysStoppedAnimation(_cOrder))),
+              ],
+              const SizedBox(height: 4),
+              Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+            ]),
           ),
-      ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tiles(double width, bool wide) {
+    final n = wide ? 5 : 2;
+    final w = (width - 10.0 * (n - 1)) / n;
+    final out = _cards.where((c) => c.status == _St.onRoute).length;
+    final cnt = (_Reason r) => _allFlags.where((f) => f.reason == r).length;
+    return Wrap(spacing: 10, runSpacing: 10, children: [
+      _tile(w, 'Salespeople out', '$out', 'of ${_cards.length} with a route or visits'),
+      _tile(w, 'Routes started', '$_tTrips', '$_tClosed closed · ${_tTrips - _tClosed} still open'),
+      _tile(w, 'Shops visited of planned', '$_tVisited of $_tPlanned', _tPlanned == 0 ? 'No planned shops' : '${(_tVisited * 100 / _tPlanned).round()}% done', progress: _tPlanned == 0 ? 0 : _tVisited / _tPlanned),
+      _tile(w, 'Orders taken', '$_tOrders', '${_money(_tAmount)} booked'),
+      _tile(w, 'Visits to check', '${_allFlags.length}', '${cnt(_Reason.outside)} outside · ${cnt(_Reason.notVerified)} not verified · ${cnt(_Reason.skipped)} skipped',
+          color: _allFlags.isEmpty ? null : _cOutside, onTap: () => setState(() => _tab = 1)),
     ]);
   }
 
-  Widget _legendIcon(Color c, IconData icon, String label) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 16, height: 16,
-            decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-            child: Icon(icon, size: 10, color: Colors.white),
-          ),
-          const SizedBox(width: 8),
-          Text(label, style: const TextStyle(fontSize: 11)),
-        ]),
-      );
+  // ── Side panel ────────────────────────────────────────────────────────
 
-  void _openMobilePanel() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setSheet) {
-        void refresh() { if (mounted) setState(() {}); setSheet(() {}); }
-        return DraggableScrollableSheet(
-          initialChildSize: 0.6,
-          minChildSize: 0.3,
-          maxChildSize: 0.92,
-          expand: false,
-          builder: (_, scroll) => ListView(
-            controller: scroll,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            children: [
-              Center(child: Container(width: 40, height: 4,
-                  decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)))),
-              const SizedBox(height: 12),
-              _usersList(refresh: refresh, sheetCtx: ctx),
-              _customerList(refresh: refresh, sheetCtx: ctx, listHeight: 280),
-              const Divider(height: 20),
-              _legendContent(sheetCtx: ctx),
-              if (_groupColors.isNotEmpty && (_showCustomers || _selectedRouteId != null)) ...[
-                const Divider(height: 20),
-                _groupsLegendCard(onChange: refresh, flat: true),
-              ],
-            ],
+  Widget _panel() {
+    final checks = _selUser == null ? _allFlags : _allFlags.where((f) => f.v.userId == _selUser).toList();
+    Widget tab(String t, int i) => Expanded(
+          child: InkWell(
+            onTap: () => setState(() => _tab = i),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _tab == i ? AppTheme.primary : Colors.transparent, width: 2))),
+              alignment: Alignment.center,
+              child: Text(t, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _tab == i ? AppTheme.primary : AppTheme.textSecondary)),
+            ),
           ),
         );
-      }),
-    );
-  }
-
-  List<Widget> _mapChildren() => [
-            appTileLayer(),
-            mapAttribution(),
-            // Planned route path (selected route, stops in order).
-            if (_routeStops.length >= 2)
-              PolylineLayer(polylines: [
-                Polyline(
-                  points: [for (final c in _routeStops) LatLng(c.lat, c.lng)],
-                  color: AppTheme.primary.withOpacity(0.7),
-                  strokeWidth: 3,
-                ),
-              ]),
-            // Salesperson travel lines (how/where they moved today).
-            if (_showTracks)
-              PolylineLayer(
-                polylines: [
-                  for (final t in _tracks.where((x) => _selUserId == null || x.userId == _selUserId))
-                    Polyline(
-                      points: t.points,
-                      color: t.color,
-                      strokeWidth: 4,
-                    ),
-                ],
-              ),
-            // The route run opened from a notification: start → visits → end.
-            if (_focusTrip != null && _focusTrip!.path.length >= 2)
-              PolylineLayer(polylines: [
-                Polyline(
-                  points: _focusTrip!.path,
-                  color: _userColor(_focusTrip!.userId),
-                  strokeWidth: 4.5,
-                ),
-              ]),
-            // Where each route run started (green) and ended (red) today.
-            MarkerLayer(markers: [
-              for (final t in _visibleTripEnds) ...[
-                if (t.start != null)
-                  Marker(
-                    point: t.start!,
-                    width: 28, height: 28, alignment: Alignment.center,
-                    child: Tooltip(
-                      message: 'Route started · ${t.userName}',
-                      child: GestureDetector(onTap: () => _showEndSheet(t, start: true), child: _endPin(start: true)),
-                    ),
-                  ),
-                if (t.end != null)
-                  Marker(
-                    point: t.end!,
-                    width: 28, height: 28, alignment: Alignment.center,
-                    child: Tooltip(
-                      message: 'Route ended · ${t.userName}',
-                      child: GestureDetector(onTap: () => _showEndSheet(t, start: false), child: _endPin(start: false)),
-                    ),
-                  ),
-              ],
-              // Opened trip from another day (not in today's list): its own ends.
-              if (_focusTrip != null && !_tripEnds.any((x) => x.tripId == _focusTrip!.tripId)) ...[
-                if (_focusTrip!.start != null)
-                  Marker(point: _focusTrip!.start!, width: 30, height: 30, alignment: Alignment.center,
-                      child: _endPin(start: true, big: true)),
-                if (_focusTrip!.end != null)
-                  Marker(point: _focusTrip!.end!, width: 30, height: 30, alignment: Alignment.center,
-                      child: _endPin(start: false, big: true)),
-              ],
-            ]),
-            // Customer markers: a selected route shows its numbered stops;
-            // otherwise the "show customers" toggle shows every located customer.
-            if (_selectedRouteId != null)
-              MarkerLayer(markers: [
-                for (var i = 0; i < _routeStops.length; i++)
-                  if (_matchesGroup(_routeStops[i]))
-                    Marker(
-                      point: LatLng(_routeStops[i].lat, _routeStops[i].lng),
-                      width: 30, height: 30, alignment: Alignment.center,
-                      child: GestureDetector(
-                        onTap: () => _showCustSheet(_routeStops[i], stopNo: i + 1),
-                        child: _routeStopPin(i + 1, _groupColor(_routeStops[i].group)),
-                      ),
-                    ),
-              ])
-            else if (_showCustomers)
-              MarkerLayer(markers: [
-                for (final c in _shownCustomers)
-                  Marker(
-                    point: LatLng(c.lat, c.lng),
-                    width: 18, height: 18, alignment: Alignment.center,
-                    child: GestureDetector(
-                      onTap: () => _showCustSheet(c),
-                      child: _customerDot(_groupColor(c.group)),
-                    ),
-                  ),
-              ]),
-            // Visits to check: outside the geofence, not verified, skipped —
-            // pinned at the salesperson's own GPS (shop location not needed).
-            if (_showFlagged && _flagged.isNotEmpty)
-              MarkerLayer(markers: [
-                for (final g in _flagGroups)
-                  Marker(
-                    point: g.first.point!,
-                    width: g.length > 1 ? 34 : 26, height: g.length > 1 ? 34 : 26, alignment: Alignment.center,
-                    child: GestureDetector(
-                      onTap: () => _showFlagSheet(g, title: g.length > 1 ? '${g.length} visits at this spot' : null),
-                      child: Tooltip(
-                        message: '${g.first.userName} · ${g.first.shop} · ${visitOutcomeLabel(g.first.status, g.first.amount, hasGps: g.first.point != null)}',
-                        child: Stack(clipBehavior: Clip.none, children: [
-                          Positioned.fill(child: _flagPin(g.first)),
-                          if (g.length > 1)
-                            Positioned(
-                              right: -4, top: -4,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(8)),
-                                child: Text('${g.length}', style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
-                              ),
-                            ),
-                        ]),
-                      ),
-                    ),
-                  ),
-              ]),
-            MarkerLayer(
-              markers: [
-                for (final u in _visibleUsers)
-                  Marker(
-                    point: LatLng(u.lat, u.lng),
-                    width: 56,
-                    height: 56,
-                    alignment: Alignment.center,
-                    child: GestureDetector(
-                      // First tap: show only this salesperson. Tap again: details.
-                      onTap: () => _selUserId == u.userId ? _showDetails(u) : _selectUser(u),
-                      child: _buildMarker(u),
-                    ),
-                  ),
-              ],
-            ),
-            // The opened route run's visits, numbered in visiting order — drawn
-            // last so no person or start / end pin covers a number. Tap = details.
-            if (_focusTrip != null)
-              MarkerLayer(markers: [
-                // One pin per visit. Visits at the same spot fan out in a small
-                // circle around it (fixed on screen), so every number shows.
-                for (final g in _groupFocusVisits(_focusTrip!.visits))
-                  for (var k = 0; k < g.length; k++)
-                    Marker(
-                      point: g[k].point!,
-                      width: 120, height: 120, alignment: Alignment.center,
-                      child: Center(
-                        child: Transform.translate(
-                          offset: g.length == 1
-                              ? Offset.zero
-                              : Offset((14.0 + 3 * g.length) * math.cos(-math.pi / 2 + 2 * math.pi * k / g.length),
-                                  (14.0 + 3 * g.length) * math.sin(-math.pi / 2 + 2 * math.pi * k / g.length)),
-                          child: GestureDetector(
-                            onTap: () => _showVisitSheet(g, first: g[k]),
-                            child: Tooltip(
-                              message: '#${g[k].no} ${g[k].shop}',
-                              child: _visitPin('${g[k].no}', _userColor(_focusTrip!.userId)),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-              ]),
-            // The replaying salesperson (only while a replay is under way).
-            if (_focusTrip != null && (_playing || _playT > 0))
-              MarkerLayer(markers: [
-                if (_playAt(_playPts(_focusTrip!), _playT) case final at?)
-                  Marker(
-                    point: at.$1,
-                    width: 40, height: 40, alignment: Alignment.center,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: _userColor(_focusTrip!.userId), width: 3),
-                        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6)],
-                      ),
-                      child: Icon(Icons.directions_walk, color: _userColor(_focusTrip!.userId), size: 22),
-                    ),
-                  ),
-              ]),
-      ];
-
-  Widget _fab({required String tag, required IconData icon, required String tip, required bool on, required bool busy, VoidCallback? onTap}) =>
-      FloatingActionButton.small(
-        heroTag: tag,
-        onPressed: busy ? null : onTap,
-        backgroundColor: on ? AppTheme.primary : Colors.white,
-        foregroundColor: on ? Colors.white : AppTheme.primary,
-        tooltip: tip,
-        child: busy
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-            : Icon(icon),
-      );
-
-  List<Widget> _fabs({required bool mobile}) => [
-        _fab(tag: 'customers_toggle', icon: Icons.storefront_outlined,
-            tip: _showCustomers ? 'Hide customers' : 'Show customers',
-            on: _showCustomers, busy: _customersLoading, onTap: _toggleCustomers),
-        _fab(tag: 'tracks_toggle', icon: Icons.timeline,
-            tip: _showTracks ? 'Hide tracks' : 'Show tracks',
-            on: _showTracks, busy: _tracksLoading, onTap: _toggleTracks),
-        _fab(tag: 'flagged_toggle', icon: Icons.wrong_location,
-            tip: _showFlagged ? 'Hide visits to check' : 'Show visits outside geofence / not verified',
-            on: _showFlagged, busy: false, onTap: () => setState(() => _showFlagged = !_showFlagged)),
-        if (mobile)
-          _fab(tag: 'panel', icon: Icons.people_alt_outlined, tip: 'People, customers & legend',
-              on: false, busy: false, onTap: _openMobilePanel),
-        _fab(tag: 'refresh', icon: Icons.refresh, tip: 'Refresh', on: false, busy: _loading, onTap: _load),
-      ];
-
-  Widget _routeSelector({double width = 190}) => Card(
-        elevation: 4,
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.alt_route, size: 18, color: AppTheme.primary),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: width,
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  isExpanded: true,
-                  value: _selectedRouteId,
-                  hint: const Text('Select a route', style: TextStyle(fontSize: 13)),
-                  items: [
-                    const DropdownMenuItem<String?>(value: null, child: Text('No route', style: TextStyle(fontSize: 13))),
-                    ..._routes.map((r) => DropdownMenuItem<String?>(
-                        value: r['id'] as String,
-                        child: Text(r['name'] as String? ?? '-', style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis))),
-                  ],
-                  onChanged: _routeLoading ? null : _selectRoute,
-                ),
-              ),
-            ),
-            if (_routeLoading)
-              const Padding(padding: EdgeInsets.only(left: 6), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)))
-            else if (_selectedRouteId != null)
-              Text('  ${_routeStops.length}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-          ]),
+    return Container(
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
+      child: Column(children: [
+        Row(children: [tab('Team · ${_cards.length}', 0), tab('To check · ${checks.length}', 1)]),
+        const Divider(height: 1),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: AppTheme.danger))))
+                  : (_tab == 0 ? _teamTab() : _checkTab(checks)),
         ),
-      );
-
-  Widget _statusText({bool compact = false}) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(_isToday ? Icons.location_on : Icons.history, color: AppTheme.primary, size: 20),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            '${_isToday ? 'Live Map' : 'Map'} · ${_selUserId != null ? '1 of ${_users.length}' : '${_users.length}'} on map'
-            '${_visibleFlagged.isNotEmpty ? ' · ${_visibleFlagged.length} to check' : ''}',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: compact ? 13 : 14)),
-        ),
-        if (_lastRefresh != null && _isToday && !compact) ...[
-          const SizedBox(width: 12),
-          Text('updated ${DateFormat(orgTime('h:mm a')).format(_lastRefresh!)}',
-              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-        ],
-      ]);
-
-  Widget _focusOrLoading({required double maxWidth}) => ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: _focusTrip == null && !_focusLoading && _selUser != null
-            ? _userCard(_selUser!)
-            : _focusTrip == null
-            ? const Card(
-                elevation: 4,
-                child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                    SizedBox(width: 10),
-                    Text('Loading route…', style: TextStyle(fontSize: 12.5)),
-                  ]),
-                ),
-              )
-            : _focusCard(_focusTrip!),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: LayoutBuilder(builder: (context, box) {
-        final mobile = box.maxWidth < 720;
-        final map = FlutterMap(
-          mapController: _mapController,
-          options: const MapOptions(
-            initialCenter: LatLng(31.5204, 74.3587), // Lahore
-            initialZoom: 11,
-            minZoom: 3,
-            maxZoom: 18,
-          ),
-          children: _mapChildren(),
-        );
-        final empty = (_users.isEmpty && _flagged.isEmpty && !_loading)
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        _isToday
-                            ? 'No location data yet — drivers and salespeople appear here once they sync visits.'
-                            : 'No activity recorded on ${DateFormat('d MMM y').format(_day)}.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            : null;
-
-        if (mobile) {
-          return Stack(children: [
-            map,
-            if (empty != null) empty,
-            // Header: status + day, route picker, then the map buttons.
-            Positioned(
-              top: 8, left: 8, right: 8,
-              child: SafeArea(
-                bottom: false,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Card(
-                    elevation: 4,
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 4, 2),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                        _statusText(compact: true),
-                        _dayChip(dense: true),
-                        if (_selUserId != null) _selChip(),
-                      ]),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Flexible(child: _routeSelector(width: (box.maxWidth - 16 - 60).clamp(120.0, 260.0).toDouble())),
-                  ]),
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Wrap(spacing: 6, runSpacing: 6, children: _fabs(mobile: true)),
-                  ),
-                ]),
-              ),
-            ),
-            if (_focusTrip != null || _focusLoading || _selUser != null)
-              Positioned(
-                left: 8, right: 8, bottom: 8,
-                child: SafeArea(top: false, child: _focusOrLoading(maxWidth: box.maxWidth - 16)),
-              ),
-          ]);
-        }
-
-        return Stack(children: [
-          map,
-          if (empty != null) empty,
-          // Top-left: status + day, route selector, opened route run.
-          Positioned(
-            top: 16,
-            left: 16,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: (box.maxWidth - 320).clamp(280.0, 520.0).toDouble()),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Card(
-                  elevation: 4,
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      _statusText(),
-                      _dayChip(),
-                      if (_selUserId != null) _selChip(),
-                    ]),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _routeSelector(),
-                if (_focusTrip != null || _focusLoading || _selUser != null) ...[
-                  const SizedBox(height: 8),
-                  _focusOrLoading(maxWidth: 380),
-                ],
-              ]),
-            ),
-          ),
-          // Map buttons (top-right).
-          Positioned(
-            top: 16,
-            right: 16,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (final w in _fabs(mobile: false)) Padding(padding: const EdgeInsets.only(left: 8), child: w),
-            ]),
-          ),
-          // Bottom-left: MAIN GROUPS above the legend.
-          Positioned(
-            left: 16,
-            bottom: 16,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              if (_groupColors.isNotEmpty && (_showCustomers || _selectedRouteId != null)) ...[
-                _groupsLegendCard(),
-                const SizedBox(height: 10),
-              ],
-              Card(
-                elevation: 4,
-                child: Padding(padding: const EdgeInsets.all(12), child: _legendContent()),
-              ),
-            ]),
-          ),
-          // People + customer list (right).
-          if (_users.isNotEmpty || _hasListableCustomers)
-            Positioned(
-              right: 16,
-              top: 72,
-              child: Card(
-                elevation: 4,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: 260, maxHeight: (box.maxHeight - 180).clamp(200.0, 900.0).toDouble()),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      _usersList(refresh: () => setState(() {})),
-                      _customerList(refresh: () => setState(() {})),
-                    ]),
-                  ),
-                ),
-              ),
-            ),
-          // Zoom controls.
-          Positioned(
-            right: 16,
-            bottom: 16,
-            child: Card(
-              elevation: 4,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                  icon: const Icon(Icons.add, size: 20),
-                  tooltip: 'Zoom in',
-                  onPressed: () {
-                    final cam = _mapController.camera;
-                    _mapController.move(cam.center, cam.zoom + 1);
-                  },
-                ),
-                const SizedBox(width: 32, child: Divider(height: 1)),
-                IconButton(
-                  icon: const Icon(Icons.remove, size: 20),
-                  tooltip: 'Zoom out',
-                  onPressed: () {
-                    final cam = _mapController.camera;
-                    _mapController.move(cam.center, cam.zoom - 1);
-                  },
-                ),
-              ]),
-            ),
-          ),
-        ]);
-      }),
-    );
-  }
-
-  Widget _legendDot(Color c, String label) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
-        const SizedBox(width: 8),
-        Text(label, style: const TextStyle(fontSize: 11)),
       ]),
     );
   }
 
-  /// Clickable MAIN GROUPS legend. Tapping a group filters the map (and the
-  /// customer list) to only that group; tapping the selected group again — or
-  /// the "All groups" row — clears the filter.
-  Widget _groupsLegendCard({VoidCallback? onChange, bool flat = false}) {
-    final entries = _groupColors.entries.toList();
-    if (flat) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Row(children: [
-          const Text('MAIN GROUPS',
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-          if (_selectedGroup != null) ...[
-            const Spacer(),
-            InkWell(
-              onTap: () { setState(() => _selectedGroup = null); onChange?.call(); },
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text('Clear', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-              ),
-            ),
-          ],
-        ]),
-        const SizedBox(height: 6),
-        _groupLegendRow(null, AppTheme.textSecondary, 'All groups', onChange: onChange),
-        for (final e in entries) _groupLegendRow(e.key, e.value, e.key, onChange: onChange),
-      ]);
+  Widget _statusPill(_Card c) {
+    String t;
+    Color fg, bg;
+    switch (c.status) {
+      case _St.onRoute:
+        t = 'On route'; fg = const Color(0xFF1D4ED8); bg = const Color(0xFFDBEAFE);
+        break;
+      case _St.notStarted:
+        t = _isToday ? 'Not started' : 'Did not start'; fg = const Color(0xFF475569); bg = const Color(0xFFE2E8F0);
+        break;
+      case _St.closed:
+        t = 'Route closed ${_t(c.endedAt)}'; fg = const Color(0xFF334155); bg = const Color(0xFFF1F5F9);
+        break;
     }
-    return Card(
-      elevation: 4,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 220, maxHeight: 240),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Row(children: [
-              const Text('MAIN GROUPS',
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-              if (_selectedGroup != null) ...[
-                const Spacer(),
-                InkWell(
-                  onTap: () => setState(() => _selectedGroup = null),
-                  borderRadius: BorderRadius.circular(4),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                    child: Text('Clear',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-                  ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+      child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
+    );
+  }
+
+  Widget _badge(_Sp sp, {double size = 30}) => Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: sp.color, shape: BoxShape.circle),
+        child: Text(sp.initials, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.38)),
+      );
+
+  Widget _teamTab() {
+    final sel = _selCard;
+    if (sel != null) return _detail(sel);
+    if (_cards.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(20), child: Text('No salesperson has a route or visits for this day with these filters.', textAlign: TextAlign.center, style: TextStyle(color: AppTheme.textSecondary))));
+    return ListView.separated(
+      padding: const EdgeInsets.all(10),
+      itemCount: _cards.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (_, i) {
+        final c = _cards[i];
+        final p = c.planned.length;
+        return InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _pickUser(c.sp.id),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                _badge(c.sp),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(c.sp.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
+                    Text('${c.routeName.isEmpty ? 'No route' : c.routeName}${c.lastSeen == null ? '' : ' · last seen ${_t(c.lastSeen)}'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                  ]),
                 ),
-              ],
+                _statusPill(c),
+              ]),
+              const SizedBox(height: 8),
+              if (p > 0) ...[
+                ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: p == 0 ? 0 : c.plannedVisited / p, minHeight: 5, backgroundColor: const Color(0xFFE2E8F0), valueColor: AlwaysStoppedAnimation(c.sp.color))),
+                const SizedBox(height: 4),
+                Text('${c.plannedVisited} of $p shops', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ] else
+                Text('${c.visited.length} shops visited', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Row(children: [
+                Expanded(child: Text('${c.orders} orders · ${_money(c.amount)}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))),
+                if (c.flags.isNotEmpty) Text('${c.flags.length} to check', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: _cOutside)),
+              ]),
             ]),
-            const SizedBox(height: 6),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  _groupLegendRow(null, AppTheme.textSecondary, 'All groups'),
-                  for (final e in entries) _groupLegendRow(e.key, e.value, e.key),
-                ]),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _miniTile(String label, String value) => Container(
+        width: 150,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(6), border: Border.all(color: AppTheme.border)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
+        ]),
+      );
+
+  Widget _detail(_Card c) {
+    return ListView(padding: const EdgeInsets.all(12), children: [
+      InkWell(onTap: () => _pickUser(null), child: const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('‹ Whole team', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.primary)))),
+      Row(children: [
+        _badge(c.sp, size: 38),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(c.sp.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          Text(c.routeName.isEmpty ? 'No route' : c.routeName, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+        ])),
+        _statusPill(c),
+      ]),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        _miniTile('Started', c.startedAt == null ? '-' : _t(c.startedAt)),
+        _miniTile('Shops', c.planned.isEmpty ? '${c.visited.length} visited' : '${c.plannedVisited} of ${c.planned.length}'),
+        _miniTile('Orders', '${c.orders} · ${_money(c.amount)}'),
+        _miniTile('Distance', '${c.km.toStringAsFixed(1)} km'),
+        _miniTile('Last seen', c.lastSeen == null ? '-' : _t(c.lastSeen)),
+        _miniTile('To check', '${c.flags.length}'),
+      ]),
+      const SizedBox(height: 14),
+      const Text('Stops today', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 6),
+      if (c.stops.isEmpty) const Text('No stops yet.', style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+      for (final s in c.stops)
+        InkWell(
+          onTap: () {
+            final shop = _shops[s.v.customerId];
+            final at = shop?.p ?? s.v.p;
+            _Flag? fl;
+            for (final f in c.flags) { if (f.v.id == s.v.id) fl = f; }
+            setState(() { _cardFlag = fl; _cardPin = fl == null && shop != null ? _pins.where((p) => p.shop.id == shop.id).firstOrNull : null; });
+            if (at != null) _mapController.move(at, math.max(_zoom, 16));
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 62, child: Text(_t(s.v.at), style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary))),
+              Container(width: 8, height: 8, margin: const EdgeInsets.only(top: 4, right: 8), decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(s.shop, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                Text(s.result, style: TextStyle(fontSize: 11.5, color: s.color == _cNoOrder ? const Color(0xFF92400E) : s.color)),
+              ])),
+            ]),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _checkTab(List<_Flag> flags) {
+    int n(_Reason r) => flags.where((f) => f.reason == r).length;
+    final list = _chip == null ? flags : flags.where((f) => f.reason == _chip).toList();
+    Widget chip(String t, _Reason? r, int count) => Padding(
+          padding: const EdgeInsets.only(right: 6, bottom: 6),
+          child: ChoiceChip(
+            label: Text('$t $count', style: const TextStyle(fontSize: 11.5)),
+            selected: _chip == r,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => setState(() => _chip = r),
+          ),
+        );
+    final byId = {for (final c in _cards) c.sp.id: c};
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+        child: Wrap(children: [chip('All', null, flags.length), chip('Outside the shop', _Reason.outside, n(_Reason.outside)), chip('Not verified', _Reason.notVerified, n(_Reason.notVerified)), chip('Skipped', _Reason.skipped, n(_Reason.skipped))]),
+      ),
+      Expanded(
+        child: list.isEmpty
+            ? const Center(child: Text('Nothing to check.', style: TextStyle(color: AppTheme.textSecondary)))
+            : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                itemCount: list.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) {
+                  final f = list[i];
+                  final cd = byId[f.v.userId];
+                  final shop = _shops[f.v.customerId];
+                  final col = _reasonColor(f.reason);
+                  return Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: _cardFlag == f ? col : AppTheme.border, width: _cardFlag == f ? 1.6 : 1)),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: col.withOpacity(0.12), borderRadius: BorderRadius.circular(10)), child: Text(_reasonLabel(f.reason), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: col))),
+                        const Spacer(),
+                        Text(_t(f.v.at), style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text(shop?.name ?? 'Shop', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(f.detail, style: const TextStyle(fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Text('${cd?.sp.name ?? 'Salesperson'}${(cd?.routeName ?? '').isEmpty ? '' : ' · ${cd!.routeName}'}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                      Align(alignment: Alignment.centerLeft, child: TextButton.icon(style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)), onPressed: () => _showFlag(f), icon: const Icon(Icons.my_location, size: 14), label: const Text('Show on map', style: TextStyle(fontSize: 12)))),
+                    ]),
+                  );
+                },
               ),
-            ),
+      ),
+    ]);
+  }
+
+  // ── Map ───────────────────────────────────────────────────────────────
+
+  Color _groupCol(String g) => g.isEmpty ? _noGroupColor : (_groupColors[g] ?? _noGroupColor);
+
+  Widget _pinWidget(_Pin p) {
+    final dim = _selUser != null && !p.owners.contains(_selUser);
+    Widget w;
+    if (p.state == 3 && !_byGroup) {
+      final c = _reasonColor(p.reason ?? _Reason.notVerified);
+      w = Stack(alignment: Alignment.center, children: [
+        Transform.rotate(angle: math.pi / 4, child: Container(width: 17, height: 17, decoration: BoxDecoration(color: c, border: Border.all(color: Colors.white, width: 2), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 3)]))),
+        const Text('!', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+      ]);
+    } else if (_byGroup) {
+      final c = _groupCol(p.shop.group);
+      final visited = p.state >= 1;
+      w = Container(width: 16, height: 16, decoration: BoxDecoration(color: visited ? c : Colors.white, shape: BoxShape.circle, border: Border.all(color: visited ? Colors.white : c, width: visited ? 2 : 3), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 2)]));
+    } else {
+      final fill = p.state == 2 ? _cOrder : (p.state == 1 ? _cNoOrder : Colors.white);
+      final ring = p.state == 0 ? _cPlanned : Colors.white;
+      w = Container(width: 16, height: 16, decoration: BoxDecoration(color: fill, shape: BoxShape.circle, border: Border.all(color: ring, width: p.state == 0 ? 2.5 : 2), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 2)]));
+    }
+    return GestureDetector(
+      onTap: () {
+        _Flag? fl;
+        for (final f in _allFlags) { if (f.v.customerId == p.shop.id && p.state == 3) fl = f; }
+        setState(() { _cardFlag = fl; _cardPin = fl == null ? p : null; });
+      },
+      child: Opacity(opacity: dim ? 0.2 : 1, child: Center(child: w)),
+    );
+  }
+
+  Widget _otherDot(_Shop s) => GestureDetector(
+        onTap: () => setState(() { _cardFlag = null; _cardPin = _Pin(s, 0, null, {}); }),
+        child: Center(child: Container(width: 7, height: 7, decoration: BoxDecoration(color: const Color(0xFFCBD5E1), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1)))),
+      );
+
+  /// Shows every item when zoomed in; groups close ones into a numbered circle when zoomed out.
+  List<Marker> _markers<T>(List<T> items, LatLng Function(T) at, Widget Function(T) one, {double size = 24, bool Function(T)? never}) {
+    if (_zoom >= 13.5) {
+      return [for (final i in items) Marker(point: at(i), width: size, height: size, child: one(i))];
+    }
+    final cell = 40 * 360 / (256 * math.pow(2, _zoom));
+    final buckets = <String, List<T>>{};
+    final out = <Marker>[];
+    for (final i in items) {
+      if (never != null && never(i)) {
+        out.add(Marker(point: at(i), width: size, height: size, child: one(i)));
+        continue;
+      }
+      final p = at(i);
+      buckets.putIfAbsent('${(p.latitude / cell).floor()}_${(p.longitude / cell).floor()}', () => []).add(i);
+    }
+    for (final b in buckets.values) {
+      if (b.length == 1) {
+        out.add(Marker(point: at(b.first), width: size, height: size, child: one(b.first)));
+        continue;
+      }
+      final lat = b.fold<double>(0, (s, e) => s + at(e).latitude) / b.length;
+      final lng = b.fold<double>(0, (s, e) => s + at(e).longitude) / b.length;
+      final c = LatLng(lat, lng);
+      out.add(Marker(
+        point: c,
+        width: 34,
+        height: 34,
+        child: GestureDetector(
+          onTap: () => _mapController.move(c, math.min(_zoom + 2, 17)),
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: const Color(0xFF475569).withOpacity(0.85), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+            child: Text('${b.length}', style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800)),
+          ),
+        ),
+      ));
+    }
+    return out;
+  }
+
+  Widget _userMarker(_Card c) {
+    final dim = _selUser != null && _selUser != c.sp.id;
+    final note = c.status == _St.closed ? ' · closed' : '';
+    return GestureDetector(
+      onTap: () => _pickUser(c.sp.id),
+      child: Opacity(
+        opacity: dim ? 0.25 : 1,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(3, 3, 9, 3),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: c.sp.color, width: 1.5), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)]),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            _badge(c.sp, size: 22),
+            const SizedBox(width: 5),
+            Flexible(child: Text('${c.sp.first}$note', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
           ]),
         ),
       ),
     );
   }
 
-  Widget _groupLegendRow(String? group, Color color, String label, {VoidCallback? onChange}) {
-    final selected = _selectedGroup == group;
-    return InkWell(
-      onTap: () {
-        setState(() {
-          // Tapping the active group clears; "All groups" (group == null) always clears.
-          _selectedGroup = (group == null || _selectedGroup == group) ? null : group;
-        });
-        onChange?.call();
-      },
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 1),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.primary.withOpacity(0.10) : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
+  Widget _mapColumn() {
+    return Column(children: [
+      Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(8), child: _mapStack())),
+      const SizedBox(height: 8),
+      _replayBar(),
+    ]);
+  }
+
+  Widget _mapStack() {
+    final sel = _selUser;
+    final selCard = _selCard;
+    final dimOthers = sel != null;
+    final others = _showOther
+        ? [for (final s in _shops.values) if (_groupOkShop(s) && !_pins.any((p) => p.shop.id == s.id)) s]
+        : const <_Shop>[];
+    final shopPins = _showRouteShops ? _pins : const <_Pin>[];
+    final replay = selCard == null || _playT <= 0 && !_playing ? null : _playAt(selCard.path, _playT);
+
+    // The stop the replay has reached
+    String? reachedId;
+    if (replay != null && selCard != null) {
+      for (final s in selCard.stops) { if (s.v.at != null && !s.v.at!.isAfter(replay.$2)) reachedId = s.v.id; }
+    }
+    final _Stop? reached = (reachedId != null && selCard != null) ? selCard.stops.firstWhere((s) => s.v.id == reachedId) : null;
+
+    return Stack(children: [
+      FlutterMap(
+        mapController: _mapController,
+        options: MapOptions(
+          initialCenter: const LatLng(31.5204, 74.3587),
+          initialZoom: 11,
+          minZoom: 3,
+          maxZoom: 18,
+          onTap: (_, __) { if (_cardPin != null || _cardFlag != null) setState(() { _cardPin = null; _cardFlag = null; }); },
+          onPositionChanged: (cam, _) {
+            final z = cam.zoom;
+            final changed = z.floor() != _zoom.floor() || (z >= 13.5) != (_zoom >= 13.5);
+            _zoom = z;
+            if (changed) {
+              WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() {}); });
+            }
+          },
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          group == null
-              ? Icon(Icons.done_all, size: 11, color: color)
-              : Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                    color: selected ? AppTheme.primary : AppTheme.textPrimary)),
+        children: [
+          appTileLayer(),
+          if (_showTracks)
+            PolylineLayer(polylines: [
+              for (final c in _cards)
+                if (c.path.length >= 2)
+                  Polyline(
+                    points: [for (final p in c.path) p.$1],
+                    strokeWidth: sel == c.sp.id ? 5 : 3,
+                    color: c.sp.color.withOpacity(dimOthers && sel != c.sp.id ? 0.18 : 0.85),
+                  ),
+            ]),
+          if (_cardFlag != null && _shops[_cardFlag!.v.customerId] != null && _cardFlag!.reason == _Reason.outside)
+            CircleLayer(circles: [
+              CircleMarker(point: _shops[_cardFlag!.v.customerId]!.p, radius: _radiusM, useRadiusInMeter: true, color: _cOutside.withOpacity(0.08), borderColor: _cOutside, borderStrokeWidth: 2),
+            ]),
+          if (others.isNotEmpty) MarkerLayer(markers: _markers<_Shop>(others, (s) => s.p, _otherDot, size: 12)),
+          if (shopPins.isNotEmpty)
+            MarkerLayer(markers: _markers<_Pin>(shopPins, (p) => p.shop.p, _pinWidget, size: 26, never: (p) => p.state == 3)),
+          if (_cardFlag?.v.p != null && _cardFlag!.reason == _Reason.outside)
+            MarkerLayer(markers: [
+              Marker(point: _cardFlag!.v.p!, width: 30, height: 30, child: const Icon(Icons.place, color: _cOutside, size: 28)),
+            ]),
+          if (reached != null)
+            MarkerLayer(markers: [
+              Marker(point: _shops[reached.v.customerId]?.p ?? reached.v.p ?? replay!.$1, width: 34, height: 34, child: Container(decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: selCard!.sp.color, width: 3)))),
+            ]),
+          MarkerLayer(markers: [
+            for (final c in _cards)
+              if (c.lastPos != null && !(sel == c.sp.id && replay != null))
+                Marker(point: c.lastPos!, width: 140, height: 32, alignment: Alignment.topCenter, child: _userMarker(c)),
+            if (replay != null && selCard != null)
+              Marker(point: replay.$1, width: 140, height: 32, alignment: Alignment.topCenter, child: _userMarker(selCard)),
+          ]),
+          mapAttribution(),
+        ],
+      ),
+      if (_loading) const Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 3)),
+      Positioned(left: 12, top: 12, child: _mapCard()),
+      Positioned(right: 12, top: 12, child: _showBox()),
+      Positioned(right: 12, bottom: 30, child: _zoomControls()),
+      Positioned(left: 12, bottom: 12, child: _legend()),
+    ]);
+  }
+
+  bool _groupOkShop(_Shop s) => _fGroup == null || s.group == _fGroup;
+
+  Widget _showBox() {
+    final other = math.max(0, _shops.length - _pins.length);
+    Widget row(String t, bool v, void Function(bool) f) => InkWell(
+          onTap: () => setState(() => f(!v)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: 22, height: 22, child: Checkbox(value: v, visualDensity: VisualDensity.compact, onChanged: (x) => setState(() => f(x ?? false)))),
+              const SizedBox(width: 6),
+              Text(t, style: const TextStyle(fontSize: 12)),
+            ]),
           ),
-          if (selected) ...[
-            const SizedBox(width: 6),
-            const Icon(Icons.check, size: 12, color: AppTheme.primary),
-          ],
+        );
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: Colors.white.withOpacity(0.96), borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border), boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)]),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Show on map', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        row('Tracks', _showTracks, (v) => _showTracks = v),
+        row('Shops on today\u2019s routes (${_pins.length})', _showRouteShops, (v) => _showRouteShops = v),
+        row('Other shops ($other)', _showOther, (v) => _showOther = v),
+      ]),
+    );
+  }
+
+  Widget _zoomControls() {
+    Widget b(IconData i, String tip, VoidCallback f) => Material(
+          color: Colors.white,
+          elevation: 2,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(borderRadius: BorderRadius.circular(6), onTap: f, child: Tooltip(message: tip, child: SizedBox(width: 34, height: 34, child: Icon(i, size: 18)))),
+        );
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+      Material(
+        color: Colors.white,
+        elevation: 2,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: _fitTeam,
+          child: const Padding(padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.fit_screen, size: 16), SizedBox(width: 6), Text('Fit to team', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))])),
+        ),
+      ),
+      const SizedBox(height: 6),
+      b(Icons.add, 'Zoom in', () => _mapController.move(_mapController.camera.center, math.min(_mapController.camera.zoom + 1, 18))),
+      const SizedBox(height: 4),
+      b(Icons.remove, 'Zoom out', () => _mapController.move(_mapController.camera.center, math.max(_mapController.camera.zoom - 1, 3))),
+    ]);
+  }
+
+  Widget _legend() {
+    Widget dot(Color fill, {Color? ring, String? t}) => Container(width: 12, height: 12, decoration: BoxDecoration(color: fill, shape: BoxShape.circle, border: ring == null ? null : Border.all(color: ring, width: 2)));
+    Widget item(Widget w, String t) => Padding(padding: const EdgeInsets.only(right: 12), child: Row(mainAxisSize: MainAxisSize.min, children: [w, const SizedBox(width: 5), Text(t, style: const TextStyle(fontSize: 11))]));
+    final items = <Widget>[
+      if (!_byGroup) ...[
+        item(dot(_cOrder), 'Visited, order taken'),
+        item(dot(_cNoOrder), 'Visited, no order'),
+        item(dot(Colors.white, ring: _cPlanned), 'Not visited yet'),
+        item(Transform.rotate(angle: math.pi / 4, child: Container(width: 10, height: 10, color: _cOutside)), 'Visit to check'),
+      ] else ...[
+        for (final e in _groupColors.entries.take(8)) item(dot(e.value), e.key),
+        item(dot(Colors.white, ring: _cPlanned), 'Hollow = not visited yet'),
+      ],
+      const Text('Line and badge colour = salesperson', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+    ];
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 560),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(color: Colors.white.withOpacity(0.96), borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
+      child: Wrap(runSpacing: 3, crossAxisAlignment: WrapCrossAlignment.center, children: items),
+    );
+  }
+
+  /// The card next to a clicked shop or visit to check.
+  Widget _mapCard() {
+    final f = _cardFlag;
+    final p = _cardPin;
+    if (f == null && p == null) return const SizedBox.shrink();
+    final byId = {for (final c in _cards) c.sp.id: c};
+    final close = IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.close, size: 16), onPressed: () => setState(() { _cardFlag = null; _cardPin = null; }));
+    Widget frame(List<Widget> kids) => Container(
+          width: 290,
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 10)]),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: kids),
+        );
+    if (f != null) {
+      final cd = byId[f.v.userId];
+      final shop = _shops[f.v.customerId];
+      final col = _reasonColor(f.reason);
+      return frame([
+        Row(children: [
+          Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), decoration: BoxDecoration(color: col.withOpacity(0.12), borderRadius: BorderRadius.circular(10)), child: Text(_reasonLabel(f.reason), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: col))),
+          const Spacer(),
+          close,
+        ]),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(shop?.name ?? 'Shop', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 3),
+            Text(f.detail, style: const TextStyle(fontSize: 12.5)),
+            const SizedBox(height: 6),
+            Text('${cd?.sp.name ?? 'Salesperson'} · ${_t(f.v.at)}${(cd?.routeName ?? '').isEmpty ? '' : ' · ${cd!.routeName}'}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+            if ((shop?.group ?? '').isNotEmpty) Text('Main group: ${shop!.group}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+            if (f.reason == _Reason.outside) const Padding(padding: EdgeInsets.only(top: 4), child: Text('Circle = the shop\u2019s allowed area. Pin = where the visit was saved.', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
+          ]),
+        ),
+      ]);
+    }
+    final shop = p!.shop;
+    final visitors = [for (final id in p.owners) if (byId[id] != null) byId[id]!];
+    final lines = <String>[];
+    for (final c in visitors) {
+      for (final s in c.stops) {
+        if (s.v.customerId == shop.id) lines.add('${c.sp.name}, ${_t(s.v.at)}: ${s.result}');
+      }
+    }
+    return frame([
+      Row(children: [
+        Expanded(child: Padding(padding: const EdgeInsets.only(top: 6), child: Text(shop.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)))),
+        close,
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${shop.code.isEmpty ? '' : '${shop.code} · '}${shop.group.isEmpty ? 'No main group' : shop.group}', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          if (visitors.isNotEmpty) Text('Route: ${visitors.map((c) => c.routeName).where((e) => e.isNotEmpty).toSet().join(', ')}', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          const SizedBox(height: 6),
+          if (lines.isEmpty) const Text('Not visited yet today.', style: TextStyle(fontSize: 12.5)) else for (final l in lines) Text(l, style: const TextStyle(fontSize: 12.5)),
         ]),
       ),
-    );
+    ]);
   }
 
-  Widget _buildMarker(_UserLoc u) {
-    final color = _isToday ? _freshnessColor(u.timestamp) : _userColor(u.userId);
-    final icon = u.role == 'driver' ? Icons.local_shipping : Icons.person;
+  // ── Replay bar ────────────────────────────────────────────────────────
+
+  Widget _replayBar() {
+    final c = _selCard;
+    final box = BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border));
+    if (c == null || c.path.length < 2) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: box,
+        child: Text(c == null ? 'Pick a salesperson on the map or in the Team list to replay their day stop by stop.' : 'Not enough points to replay ${c.sp.first}\u2019s day yet.', style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+      );
+    }
+    final t0 = c.path.first.$2, t1 = c.path.last.$2;
+    final total = math.max(1, t1.difference(t0).inMilliseconds);
+    final now = t0.add(Duration(milliseconds: (total * _playT).round()));
+    Widget speed(double s) => Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: ChoiceChip(label: Text('${s.round()}×', style: const TextStyle(fontSize: 11.5)), selected: _speed == s, visualDensity: VisualDensity.compact, onSelected: (_) => setState(() => _speed = s)),
+        );
     return Container(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white,
-        border: Border.all(color: color, width: 3),
-        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2))],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Icon(icon, size: 20, color: color),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: box,
+      child: Row(children: [
+        IconButton(icon: Icon(_playing ? Icons.pause_circle_filled : Icons.play_circle_fill, size: 30, color: c.sp.color), tooltip: _playing ? 'Pause' : 'Play', onPressed: _togglePlay),
+        Text(_t(t0), style: const TextStyle(fontSize: 11.5)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: LayoutBuilder(builder: (ctx, bc) {
+            return SizedBox(
+              height: 34,
+              child: Stack(alignment: Alignment.center, children: [
+                for (final s in c.stops)
+                  if (s.v.at != null)
+                    Positioned(
+                      left: 12 + (bc.maxWidth - 24) * (s.v.at!.difference(t0).inMilliseconds / total).clamp(0.0, 1.0) - 2.5,
+                      top: 3,
+                      child: Container(width: 5, height: 8, color: s.color),
+                    ),
+                SliderTheme(
+                  data: SliderTheme.of(ctx).copyWith(trackHeight: 3, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7), activeTrackColor: c.sp.color, thumbColor: c.sp.color),
+                  child: Slider(
+                    value: _playT.clamp(0.0, 1.0),
+                    onChanged: (v) => setState(() => _playT = v),
+                  ),
+                ),
+              ]),
+            );
+          }),
+        ),
+        const SizedBox(width: 6),
+        Text(_t(t1), style: const TextStyle(fontSize: 11.5)),
+        const SizedBox(width: 10),
+        SizedBox(width: 62, child: Text(_t(now), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800))),
+        speed(1), speed(4), speed(16),
+      ]),
     );
   }
 }
 
-class _Cust {
-  final String id;
-  final String name;
-  final String code;
-  final String group;
-  final double lat;
-  final double lng;
-  _Cust({required this.id, required this.name, required this.code, required this.group, required this.lat, required this.lng});
+/// "Live · updated 30 s ago" (today) or "Past day". Ticks on its own, so the map is not rebuilt for it.
+class _AgoBadge extends StatefulWidget {
+  final bool live;
+  final DateTime? updated;
+  const _AgoBadge({required this.live, required this.updated});
+  @override
+  State<_AgoBadge> createState() => _AgoBadgeState();
 }
 
-class _UserLoc {
-  final String userId;
-  final String userName;
-  final String role;
-  final double lat;
-  final double lng;
-  final DateTime timestamp;
-  final String? status;
-  final int? amount;
-  final String? customerName;
-  final String? customerCode;
+class _AgoBadgeState extends State<_AgoBadge> {
+  Timer? _t;
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 10), (_) { if (mounted) setState(() {}); });
+  }
 
-  _UserLoc({
-    required this.userId,
-    required this.userName,
-    required this.role,
-    required this.lat,
-    required this.lng,
-    required this.timestamp,
-    this.status,
-    this.amount,
-    this.customerName,
-    this.customerCode,
-  });
-}
-
-class _DetailsSheet extends StatelessWidget {
-  final _UserLoc user;
-  final String freshness;
-  final Color freshnessColor;
-  const _DetailsSheet({required this.user, required this.freshness, required this.freshnessColor});
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final cust = user.customerName == null
-        ? null
-        : (user.customerCode == null ? user.customerName! : '${user.customerCode} · ${user.customerName}');
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.1), shape: BoxShape.circle),
-              child: Icon(user.role == 'driver' ? Icons.local_shipping : Icons.person, color: AppTheme.primary),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(user.userName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                Text(user.role.toUpperCase(),
-                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary, letterSpacing: 0.6)),
-              ]),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(color: freshnessColor.withOpacity(0.12), borderRadius: BorderRadius.circular(6)),
-              child: Text(freshness, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: freshnessColor)),
-            ),
-          ]),
-          const SizedBox(height: 16),
-          const Divider(height: 1),
-          const SizedBox(height: 14),
-          if (cust != null) _kv(user.role == 'driver' ? 'Last stop' : 'Last visit', cust),
-          if (cust != null) const SizedBox(height: 8),
-          _kv('Time', DateFormat(orgTime('h:mm a · d MMM y')).format(user.timestamp)),
-          const SizedBox(height: 8),
-          _kv('Coordinates', '${user.lat.toStringAsFixed(5)}, ${user.lng.toStringAsFixed(5)}'),
-          if (user.status != null) ...[
-            const SizedBox(height: 8),
-            _kv('Status', user.status!.toUpperCase()),
-          ],
-          if (user.amount != null && user.amount! > 0) ...[
-            const SizedBox(height: 8),
-            _kv('Amount collected', 'Rs ${user.amount}'),
-          ],
-          const SizedBox(height: 16),
-        ]),
-      ),
+    String text;
+    Color fg, bg;
+    if (widget.live) {
+      final s = widget.updated == null ? 0 : DateTime.now().difference(widget.updated!).inSeconds;
+      final ago = s < 60 ? '${math.max(s, 0)} s ago' : '${s ~/ 60} min ago';
+      text = 'Live · updated $ago';
+      fg = const Color(0xFF166534);
+      bg = const Color(0xFFDCFCE7);
+    } else {
+      text = 'Past day';
+      fg = const Color(0xFF475569);
+      bg = const Color(0xFFE2E8F0);
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (widget.live) Container(width: 7, height: 7, margin: const EdgeInsets.only(right: 6), decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
+        Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
+      ]),
     );
   }
-
-  Widget _kv(String label, String value) {
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
-      Expanded(child: Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-    ]);
-  }
-}
-
-
-class _UserTrack {
-  final String userId;
-  final String userName;
-  final String role;
-  final Color color;
-  final List<LatLng> points;
-
-  _UserTrack({
-    required this.userId,
-    required this.userName,
-    required this.role,
-    required this.color,
-    required this.points,
-  });
-}
-
-
-class _TripEnds {
-  final String tripId, userId, userName, routeName;
-  final LatLng? start, end;
-  final DateTime? startedAt, endedAt;
-  _TripEnds({
-    required this.tripId,
-    required this.userId,
-    required this.userName,
-    required this.routeName,
-    this.start,
-    this.end,
-    this.startedAt,
-    this.endedAt,
-  });
-}
-
-class _FocusTrip {
-  final String tripId, userId, userName, routeName;
-  final LatLng? start, end;
-  final DateTime? startedAt, endedAt;
-  final List<LatLng> stops;
-  final List<_FocusVisit> visits;
-  final int visitCount;
-  final num sales;
-  _FocusTrip({
-    this.visits = const [],
-    required this.tripId,
-    required this.userId,
-    required this.userName,
-    required this.routeName,
-    this.start,
-    this.end,
-    this.startedAt,
-    this.endedAt,
-    required this.stops,
-    required this.visitCount,
-    required this.sales,
-    this.cutoff = false,
-  });
-  final bool cutoff; // auto-closed at the cut-off time (salesperson never pressed End)
-
-  /// Start → visits in order → end.
-  List<LatLng> get path => [if (start != null) start!, ...stops, if (end != null) end!];
-}
-
-/// One visit of the opened route run (Live Map), numbered in visiting order.
-class _FocusVisit {
-  final int no;
-  final LatLng? point;
-  final DateTime? at;
-  final String shop, code, status, receipt, notes, place;
-  final num amount;
-  final double? distance;
-  const _FocusVisit({required this.no, this.point, this.at, required this.shop, required this.code,
-      required this.status, required this.amount, required this.receipt, required this.notes,
-      this.distance, required this.place});
-}
-
-/// Visits at (almost) the same spot share one pin, so no number hides
-/// under another.
-List<List<_FocusVisit>> _groupFocusVisits(List<_FocusVisit> vs) {
-  final groups = <List<_FocusVisit>>[];
-  for (final v in vs) {
-    if (v.point == null) continue;
-    List<_FocusVisit>? hit;
-    for (final g in groups) {
-      final p = g.first.point!;
-      if ((p.latitude - v.point!.latitude).abs() < 0.00012 && (p.longitude - v.point!.longitude).abs() < 0.00012) {
-        hit = g;
-        break;
-      }
-    }
-    if (hit != null) {
-      hit.add(v);
-    } else {
-      groups.add([v]);
-    }
-  }
-  return groups;
-}
-
-/// A visit to check on the Live Map: outside the geofence, not verified or
-/// skipped. [point] is where the salesperson's phone was (may be missing).
-class _FlagVisit {
-  final String tripId, userId, userName, shop, code, status, notes;
-  final DateTime? at;
-  final LatLng? point;
-  final double? distance;
-  final num amount;
-  const _FlagVisit({required this.tripId, required this.userId, required this.userName,
-      required this.shop, required this.code, required this.status, this.at, this.point,
-      this.distance, required this.amount, required this.notes});
 }
