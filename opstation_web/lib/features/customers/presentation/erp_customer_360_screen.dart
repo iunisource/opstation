@@ -468,18 +468,62 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     }
   }
 
+  bool get _isAdminUser {
+    final r = ref.read(currentUserProvider)?.role;
+    return r == WebUserRole.admin || r == WebUserRole.masterAdmin || r == WebUserRole.superAdmin;
+  }
+
   Future<void> _saveInstantIncentive(bool v) async {
     final u = ref.read(currentUserProvider);
     if (u?.orgId == null) return;
+    String? reason;
+    if (!v) {
+      // Switching off needs a reason (kept in the change log for the admins to review).
+      final ctrl = TextEditingController();
+      reason = await showDialog<String>(
+        context: context,
+        builder: (ctx) {
+          String? err;
+          return StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+            title: const Text('Turn off Instant incentive customer?'),
+            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('From the next order, this customer\u2019s lines count toward the month-end incentive again.', style: TextStyle(fontSize: 12.5)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl, autofocus: true, minLines: 2, maxLines: 4,
+                decoration: InputDecoration(labelText: 'Why is this customer being changed? *', border: const OutlineInputBorder(), errorText: err),
+              ),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  final t = ctrl.text.trim();
+                  if (t.isEmpty) { setD(() => err = 'A reason is required'); return; }
+                  Navigator.pop(ctx, t);
+                },
+                child: const Text('Turn off'),
+              ),
+            ],
+          ));
+        },
+      );
+      if (reason == null) return; // cancelled
+    }
     final prev = _instantIncentive, prevInfo = _instantInfo;
     final now = DateTime.now();
-    setState(() {
-      _instantIncentive = v;
-      _instantInfo = 'Last changed by ${u!.name} on ${DateFormat('dd MMM yyyy, HH:mm').format(now)}';
-    });
     try {
+      // The log row goes in first: no log, no change.
+      await Supabase.instance.client.from('customer_incentive_log').insert({
+        'org_id': u!.orgId, 'customer_id': _customerId, 'action': v ? 'on' : 'off',
+        'reason': reason, 'changed_by': u.id, 'changed_by_name': u.name,
+      });
+      setState(() {
+        _instantIncentive = v;
+        _instantInfo = 'Last changed by ${u.name} on ${DateFormat('dd MMM yyyy, HH:mm').format(now)}';
+      });
       await Supabase.instance.client.from('customer_incentive_prefs').upsert({
-        'org_id': u!.orgId, 'customer_id': _customerId, 'instant_incentive': v,
+        'org_id': u.orgId, 'customer_id': _customerId, 'instant_incentive': v,
         'updated_at': now.toUtc().toIso8601String(),
         'updated_by': u.id, 'updated_by_name': u.name,
       }, onConflict: 'customer_id');
@@ -488,6 +532,69 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
       setState(() { _instantIncentive = prev; _instantInfo = prevInfo; });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save setting: $e')));
     }
+  }
+
+  Future<void> _showIncentiveHistory() async {
+    final client = Supabase.instance.client;
+    List<Map<String, dynamic>> rows = [];
+    Future<void> load() async {
+      final r = await client.from('customer_incentive_log').select().eq('customer_id', _customerId).order('changed_at', ascending: false);
+      rows = List<Map<String, dynamic>>.from(r as List);
+    }
+    try { await load(); } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not load history: $e')));
+      return;
+    }
+    if (!mounted) return;
+    final fmt = DateFormat('dd MMM yyyy, HH:mm');
+    String at(dynamic v) { final d = DateTime.tryParse('$v')?.toLocal(); return d == null ? '' : fmt.format(d); }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+        title: const Text('Instant incentive: change history'),
+        content: SizedBox(
+          width: 520,
+          child: rows.isEmpty
+              ? const Text('No changes recorded yet.')
+              : ListView(shrinkWrap: true, children: [
+                  for (final r in rows)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${r['action'] == 'on' ? 'Turned ON' : 'Turned OFF'}  ·  ${at(r['changed_at'])}  ·  ${r['changed_by_name'] ?? ''}',
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        if ('${r['reason'] ?? ''}'.isNotEmpty) Text('Reason: ${r['reason']}', style: const TextStyle(fontSize: 12.5)),
+                        if (r['supervised_at'] != null)
+                          Text('Supervised by ${r['supervised_by_name'] ?? 'admin'} on ${at(r['supervised_at'])}',
+                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF166534)))
+                        else if (_isAdminUser)
+                          TextButton.icon(
+                            style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+                            icon: const Icon(Icons.verified_user_outlined, size: 15),
+                            label: const Text('Mark as supervised'),
+                            onPressed: () async {
+                              final u = ref.read(currentUserProvider);
+                              try {
+                                await client.from('customer_incentive_log').update({
+                                  'supervised_by': u?.id, 'supervised_by_name': u?.name,
+                                  'supervised_at': DateTime.now().toUtc().toIso8601String(),
+                                }).eq('id', r['id']);
+                                await load();
+                                setD(() {});
+                              } catch (e) {
+                                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not supervise: $e')));
+                              }
+                            },
+                          )
+                        else
+                          const Text('Awaiting admin supervision', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                      ]),
+                    ),
+                ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      )),
+    );
   }
 
   Future<void> _priceDialog({Map<String, dynamic>? existing}) async {
@@ -718,6 +825,18 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
               'This customer gets their incentive on the invoice, so they are not eligible for the month-end incentive.'
               '${_instantInfo.isEmpty ? '' : '\n$_instantInfo'}',
               style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(left: 16),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+            onPressed: _showIncentiveHistory,
+            icon: const Icon(Icons.history, size: 15),
+            label: const Text('Change history', style: TextStyle(fontSize: 12)),
+          ),
         ),
       ),
       if (_prices.isNotEmpty)
