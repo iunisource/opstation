@@ -659,9 +659,9 @@ class _State extends ConsumerState<ErpPostIncentivesScreen> {
               ),
             ),
           Row(children: [
-            const Expanded(
+            Expanded(
               child: Text('To undo a run, void its journal voucher in Journal Vouchers. Its dealers then show as Not posted again.${_approveFlow ? ' Approval flow is on: only an admin can post, others submit for approval.' : ''}',
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
             ),
             const SizedBox(width: 12),
             FilledButton.icon(
