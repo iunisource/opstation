@@ -45,6 +45,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   Set<String> _deactivateUsers = {};
   // Customers with edits / field locations waiting for review (red dot on 360).
   Set<String> _reviewPendingIds = {};
+  // Customers whose "Instant incentive" change is waiting for admin supervision (dot on 360, admins only).
+  Set<String> _incPendingIds = {};
   // Customers whose location is the same as another active customer's (SQL 407):
   // id → names of the others.
   Map<String, String> _sharedLoc = {};
@@ -215,6 +217,16 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
         for (final x in rr as List) { reviewIds.add('${x['customer_id']}'); }
       } catch (_) {}
 
+      final incIds = <String>{};
+      final me = ref.read(currentUserProvider)?.role;
+      if (me == WebUserRole.admin || me == WebUserRole.masterAdmin || me == WebUserRole.superAdmin) {
+        try {
+          final ir = await client.from('customer_incentive_log').select('customer_id')
+              .eq('org_id', orgId).filter('supervised_at', 'is', null).limit(5000);
+          for (final x in ir as List) { incIds.add('${x['customer_id']}'); }
+        } catch (_) {}
+      }
+
       // Which customers are on a route? route_stops has no org_id, so scope by
       // this org's routes. Used by the "Route" filter (assigned/unassigned).
       final Set<String> assignedIds = {};
@@ -252,6 +264,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
         _deactivateAccessOn = deactOn;
         _deactivateUsers = deactUsers;
         _reviewPendingIds = reviewIds;
+        _incPendingIds = incIds;
         _sharedLoc = sharedLoc;
         _assignedCustomerIds = assignedIds;
         _routes = routes;
@@ -691,7 +704,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                                 IconButton(
                                   icon: _with360Dot(c, const Icon(Icons.account_circle_outlined, size: 18, color: AppTheme.primary)),
                                   onPressed: () => _open360(c),
-                                  tooltip: _reviewPendingIds.contains(c['id']) ? 'Customer 360 — changes to review' : 'Customer 360',
+                                  tooltip: _reviewPendingIds.contains(c['id']) ? 'Customer 360 — changes to review' : (_incPendingIds.contains(c['id']) ? 'Customer 360 — incentive change to supervise' : 'Customer 360'),
                                 ),
                                 if (!widget.crmMode)
                                   IconButton(
@@ -1073,7 +1086,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   /// 'CUSTOMER'), recording which fields changed. Best-effort; never blocks
   /// the save.
   Widget _with360Dot(Map<String, dynamic> c, Widget icon) {
-    if (!_reviewPendingIds.contains(c['id'])) return icon;
+    if (!_reviewPendingIds.contains(c['id']) && !_incPendingIds.contains(c['id'])) return icon;
     return Stack(clipBehavior: Clip.none, children: [
       icon,
       Positioned(right: -2, top: -2, child: Container(width: 8, height: 8,
@@ -1091,6 +1104,14 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       final rr = await Supabase.instance.client.from('customer_edit_reviews').select('customer_id')
           .eq('org_id', orgId).eq('status', 'pending').limit(5000);
       if (mounted) setState(() => _reviewPendingIds = {for (final x in rr as List) '${x['customer_id']}'});
+      final me = ref.read(currentUserProvider)?.role;
+      if (me == WebUserRole.admin || me == WebUserRole.masterAdmin || me == WebUserRole.superAdmin) {
+        try {
+          final ir = await Supabase.instance.client.from('customer_incentive_log').select('customer_id')
+              .eq('org_id', orgId).filter('supervised_at', 'is', null).limit(5000);
+          if (mounted) setState(() => _incPendingIds = {for (final x in ir as List) '${x['customer_id']}'});
+        } catch (_) {}
+      }
       if (mounted && _missingFilter == 'review_pending') _filter();
       ref.invalidate(customerSupervisePendingProvider);
     } catch (_) {}

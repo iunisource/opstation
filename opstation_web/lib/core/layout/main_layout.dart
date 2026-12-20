@@ -752,6 +752,14 @@ final customerSupervisePendingProvider = FutureProvider<int>((ref) async {
         n += {for (final x in r as List) x['customer_id']}.length;
       } catch (_) {}
     }
+    // "Instant incentive customer" changes waiting for admin supervision (SQL 536).
+    if (isAdmin) {
+      try {
+        final r = await client.from('customer_incentive_log').select('id')
+            .eq('org_id', user.orgId!).filter('supervised_at', 'is', null).limit(5000);
+        n += (r as List).length;
+      } catch (_) {}
+    }
     return n;
   } catch (_) { return 0; }
 });

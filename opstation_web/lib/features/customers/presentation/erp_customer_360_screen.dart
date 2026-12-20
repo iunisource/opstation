@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/format/money.dart';
+import '../../../core/layout/main_layout.dart' show customerSupervisePendingProvider;
 import '../../../core/pdf/price_list_pdf.dart';
 import '../../../core/permissions/access_control.dart'; // accessSyncProvider (production module gate)
 import '../../../core/theme/app_theme.dart';
@@ -81,6 +82,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
   bool _useOnInvoice = false; // apply this price list to the customer's invoices
   bool _instantIncentive = false; // gets the incentive on the invoice, so not eligible for the month-end incentive
   String _instantInfo = ''; // who changed it, and when
+  int _incPending = 0; // unsupervised changes of the switch (admins only), shown on the tab
 
   // Manufacturing jobs — only shown when the Production module is enabled.
   bool _showJobs = false;
@@ -382,6 +384,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
         final at = DateTime.tryParse('${ip?['updated_at'] ?? ''}')?.toLocal();
         _instantInfo = ip == null || at == null ? '' : 'Last changed by ${ip['updated_by_name'] ?? 'someone'} on ${DateFormat('dd MMM yyyy, HH:mm').format(at)}';
       } catch (_) {/* needs SQL 535 */}
+      await _loadIncPending();
       // Product catalog (for names + the picker). Loaded once.
       if (_priceProducts.isEmpty) {
         final prods = await client.from('products')
@@ -468,6 +471,16 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
     }
   }
 
+  Future<void> _loadIncPending() async {
+    if (!_isAdminUser) return;
+    try {
+      final r = await Supabase.instance.client.from('customer_incentive_log').select('id')
+          .eq('customer_id', _customerId).filter('supervised_at', 'is', null);
+      if (mounted) setState(() => _incPending = (r as List).length);
+    } catch (_) {}
+    ref.invalidate(customerSupervisePendingProvider); // the menu badge follows
+  }
+
   bool get _isAdminUser {
     final r = ref.read(currentUserProvider)?.role;
     return r == WebUserRole.admin || r == WebUserRole.masterAdmin || r == WebUserRole.superAdmin;
@@ -527,6 +540,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
         'updated_at': now.toUtc().toIso8601String(),
         'updated_by': u.id, 'updated_by_name': u.name,
       }, onConflict: 'customer_id');
+      await _loadIncPending();
     } catch (e) {
       if (!mounted) return;
       setState(() { _instantIncentive = prev; _instantInfo = prevInfo; });
@@ -581,6 +595,7 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                                 }).eq('id', r['id']);
                                 await load();
                                 setD(() {});
+                                await _loadIncPending();
                               } catch (e) {
                                 if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not supervise: $e')));
                               }
@@ -1543,7 +1558,19 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
                       ],
                     ]),
                   ),
-                  const Tab(text: 'Price List'),
+                  Tab(
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Text('Price List'),
+                      if (_incPending > 0) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(color: AppTheme.danger, borderRadius: BorderRadius.circular(10)),
+                          child: Text('$_incPending', style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w800)),
+                        ),
+                      ],
+                    ]),
+                  ),
                   if (_showJobs) const Tab(text: 'Jobs'),
                 ],
               ),
