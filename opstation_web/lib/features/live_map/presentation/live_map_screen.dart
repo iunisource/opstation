@@ -157,6 +157,10 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   String? _fRoute, _fUser, _fGroup;
   bool _byGroup = true; // colour shops by: false = visit result, true = main group (default while All groups is selected)
   bool _full = false; // map-only (full screen) mode
+  bool _exploded = false; // show every shop on its own, no number circles
+  int _refreshSec = 60; // live update frequency (Admin: Live map settings); 0 = off
+  DateTime _lastAuto = DateTime.now();
+  int _tick = 0;
   StreamSubscription<html.Event>? _fsSub;
 
   // derived
@@ -216,8 +220,16 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     _fsSub = html.document.onFullscreenChange.listen((_) {
       if (html.document.fullscreenElement == null && _full && mounted) setState(() => _full = false);
     });
-    _poll = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (mounted && _isToday && !_loading && html.document.hidden != true) _load(quiet: true);
+    _loadFreq();
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      _tick++;
+      if (_tick % 12 == 0) _loadFreq(); // pick up a changed setting within a minute
+      if (_refreshSec <= 0 || !_isToday || _loading || html.document.hidden == true) return;
+      if (DateTime.now().difference(_lastAuto).inSeconds >= _refreshSec) {
+        _lastAuto = DateTime.now();
+        _load(quiet: true);
+      }
     });
   }
 
@@ -240,6 +252,17 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     _channel?.unsubscribe();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadFreq() async {
+    try {
+      final orgId = ref.read(currentUserProvider)?.orgId;
+      if (orgId == null) return;
+      final r = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', orgId).eq('key', 'live_map.refresh_seconds').isFilter('branch_id', null).maybeSingle();
+      final n = int.tryParse('${r?['value'] ?? ''}');
+      if (n != null && n >= 0) _refreshSec = n;
+    } catch (_) {}
   }
 
   void _subscribe() {
@@ -1168,7 +1191,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   /// Shows every item when zoomed in; groups close ones into a numbered circle when zoomed out.
   List<Marker> _markers<T>(List<T> items, LatLng Function(T) at, Widget Function(T) one, {double size = 24, bool Function(T)? never}) {
-    if (_zoom >= 13.5) {
+    if (_zoom >= 13.5 || _exploded) {
       return [for (final i in items) Marker(point: at(i), width: size, height: size, child: one(i))];
     }
     final cell = 40 * 360 / (256 * math.pow(2, _zoom));
@@ -1205,6 +1228,24 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
       ));
     }
     return out;
+  }
+
+  // While a day is replayed: the salesperson's initials above, and a dot on the exact position.
+  Widget _replayMarker(_Card c) {
+    return Stack(clipBehavior: Clip.none, children: [
+      Positioned(
+        top: 0, left: 11,
+        child: Container(
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: c.sp.color, width: 2), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)]),
+          child: _badge(c.sp, size: 24),
+        ),
+      ),
+      Positioned(
+        top: 24, left: 24,
+        child: Container(width: 8, height: 8, decoration: BoxDecoration(color: c.sp.color, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 3)])),
+      ),
+    ]);
   }
 
   Widget _userMarker(_Card c) {
@@ -1317,7 +1358,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
               if (c.lastPos != null && !(sel == c.sp.id && replay != null))
                 Marker(point: c.lastPos!, width: sel == c.sp.id ? 150 : 30, height: sel == c.sp.id ? 32 : 30, alignment: sel == c.sp.id ? Alignment.topCenter : Alignment.center, child: _userMarker(c)),
             if (replay != null && selCard != null)
-              Marker(point: replay.$1, width: 140, height: 32, alignment: Alignment.topCenter, child: _userMarker(selCard)),
+              Marker(point: replay.$1, width: 56, height: 56, child: _replayMarker(selCard)),
           ]),
           mapAttribution(),
         ],
@@ -1454,6 +1495,20 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
       ),
       const SizedBox(height: 6),
       b(_full ? Icons.fullscreen_exit : Icons.fullscreen, _full ? 'Exit full screen' : 'Full screen', _toggleFull),
+      const SizedBox(height: 4),
+      Material(
+        color: _exploded ? AppTheme.primary : Colors.white,
+        elevation: 2,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => setState(() => _exploded = !_exploded),
+          child: Tooltip(
+            message: _exploded ? 'Group nearby shops again' : 'Break the number circles: show every shop',
+            child: SizedBox(width: 34, height: 34, child: Icon(Icons.blur_on, size: 18, color: _exploded ? Colors.white : null)),
+          ),
+        ),
+      ),
       const SizedBox(height: 4),
       b(Icons.add, 'Zoom in', () => _mapController.move(_mapController.camera.center, math.min(_mapController.camera.zoom + 1, 18))),
       const SizedBox(height: 4),

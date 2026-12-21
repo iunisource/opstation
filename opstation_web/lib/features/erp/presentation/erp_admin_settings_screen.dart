@@ -2590,6 +2590,10 @@ class _ErpAdminSettingsScreenState
       gap();
       children.add(_CollectionApproversPanel(orgId: orgId));
     }
+    if (ex.contains('live_map')) {
+      gap();
+      children.add(_LiveMapPanel(orgId: orgId));
+    }
     if (ex.contains('payroll')) {
       gap();
       children.add(_PayrollNotesPanel(orgId: orgId));
@@ -4823,6 +4827,84 @@ class _CollectionApproversPanelState extends State<_CollectionApproversPanel> {
           style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
         ),
       ]),
+    );
+  }
+}
+
+
+/// Live map: how often the screen refreshes itself (setting `live_map.refresh_seconds`, 0 = off).
+class _LiveMapPanel extends StatefulWidget {
+  final String orgId;
+  const _LiveMapPanel({required this.orgId});
+  @override
+  State<_LiveMapPanel> createState() => _LiveMapPanelState();
+}
+
+class _LiveMapPanelState extends State<_LiveMapPanel> {
+  static const _opts = <int, String>{15: 'Every 15 seconds', 30: 'Every 30 seconds', 60: 'Every minute (default)', 120: 'Every 2 minutes', 300: 'Every 5 minutes', 0: 'Off (refresh button only)'};
+  int _sec = 60;
+  bool _loading = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', widget.orgId).eq('key', 'live_map.refresh_seconds').isFilter('branch_id', null).maybeSingle();
+      final n = int.tryParse('${r?['value'] ?? ''}');
+      if (n != null && _opts.containsKey(n)) _sec = n;
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _save(int v) async {
+    final prev = _sec;
+    setState(() { _sec = v; _saving = true; });
+    try {
+      await Supabase.instance.client.from('app_config').upsert({
+        'org_id': widget.orgId, 'key': 'live_map.refresh_seconds', 'value': '$v',
+      }, onConflict: 'key,org_id,branch_id');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _sec = prev);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not save', e))));
+      }
+    }
+    if (mounted) setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppTheme.border)),
+      child: _loading
+          ? const Center(child: Padding(padding: EdgeInsets.all(8), child: CircularProgressIndicator(strokeWidth: 2)))
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Live update frequency', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              const Text('How often the Live map reloads positions by itself while it is open on today. Changes in the field also arrive instantly.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              const SizedBox(height: 10),
+              Row(children: [
+                SizedBox(
+                  width: 260,
+                  child: DropdownButtonFormField<int>(
+                    value: _sec,
+                    isDense: true,
+                    decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                    items: [for (final e in _opts.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                    onChanged: _saving ? null : (v) { if (v != null) _save(v); },
+                  ),
+                ),
+                if (_saving) const Padding(padding: EdgeInsets.only(left: 12), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
+              ]),
+            ]),
     );
   }
 }
