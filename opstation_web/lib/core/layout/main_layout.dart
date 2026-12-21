@@ -1595,6 +1595,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
     // ── ERP Inventory submenu ─────────────────────────────────────────────
     final invManage = <Widget>[
       if (show('/erp/products')) _menuItem(context, 'Products', Icons.inventory_2_outlined, '/erp/products', location, badge: productSupervisePending),
+      if (show('/erp/spec-grids')) _menuItem(context, 'Spec Grids', Icons.grid_view_outlined, '/erp/spec-grids', location),
       if (show('/erp/product-classifications')) _menuItem(context, 'Product Classifications', Icons.label_outline, '/erp/product-classifications', location),
       if (show('/erp/stock')) _menuItem(context, 'Stock Levels', Icons.stacked_bar_chart_outlined, '/erp/stock', location),
       if (show('/erp/inventory-ledger')) _menuItem(context, 'Inventory Ledger', Icons.inventory_2_outlined, '/erp/inventory-ledger', location),
@@ -1856,7 +1857,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
     List<Widget> splitErpMenus() => [
       if (_hasItems(inventoryItems))
         _navMenu(context, 'Inventory', Icons.inventory_2_outlined, location,
-          ['/erp/products', '/erp/stock', '/erp/low-stock-report', '/erp/stock-value-report',
+          ['/erp/products', '/erp/spec-grids', '/erp/stock', '/erp/low-stock-report', '/erp/stock-value-report',
            '/erp/stock-balance-report', '/erp/stock-aging-report', '/erp/inventory-integrity', '/erp/batch-tracking', '/erp/purchase-variance',
            '/erp/product-classifications', '/erp/opening-stock', '/erp/stock-transfers', '/erp/stock-adjustment', '/erp/stock-counts', '/erp/item-lookup', '/manufacturing/label-printing', '/erp/inventory-ledger', '/erp/demand-plan', '/erp/price-list', '/erp/discounts'],
           _trimDividers(inventoryItems), badge: transferPending + integrityCount + productSupervisePending + discountPending + processorOverduePending + stockCountPending),

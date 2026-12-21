@@ -256,7 +256,8 @@ class _ErpSchemesScreenState extends ConsumerState<ErpSchemesScreen> {
       final free = _numText(s['foc_free_qty']);
       final fp = s['foc_free_product_id'] as String?;
       final fpName = fp == null ? 'same product' : pName(fp);
-      benefit = 'Buy $buy → get $free free ($fpName)${(s['foc_repeat'] as bool? ?? true) ? ', repeating' : ''}';
+      benefit = 'Buy $buy → get $free free ($fpName)${(s['foc_repeat'] as bool? ?? true) ? ', repeating' : ''}'
+          '${s['foc_shop_picks'] == true ? ' · shop picks the free pieces (same size, any colour or type)' : ''}';
     } else if (type == 'qty_slab') {
       benefit = slabs.isEmpty
           ? 'No slabs defined'
@@ -398,6 +399,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
   String? _freeProductId; // null = same as purchased
   bool _focRepeat = true;
   final _maxFreeCtrl = TextEditingController();
+  bool _focShopPicks = false; // schemes.foc_shop_picks — salesperson picks free pieces from the spec grid row
 
   // slabs
   final List<_SlabRow> _slabs = [];
@@ -448,6 +450,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
       _freeProductId = s['foc_free_product_id'] as String?;
       _focRepeat = s['foc_repeat'] as bool? ?? true;
       _maxFreeCtrl.text = _plain(s['foc_max_free_qty']);
+      _focShopPicks = s['foc_shop_picks'] == true;
       _blockAgingDays = (s['block_aging_days'] as num?)?.toInt() ?? 0;
       _blockOverLimit = s['block_over_limit'] as bool? ?? false;
       _overridable = s['overridable'] as bool? ?? true;
@@ -620,6 +623,10 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
         'foc_free_product_id': (_type == 'foc' || _type == 'combo') ? _freeProductId : null,
         'foc_repeat': _focRepeat,
         'foc_max_free_qty': _type == 'foc' && _maxFreeCtrl.text.trim().isNotEmpty ? double.tryParse(_maxFreeCtrl.text.trim()) : null,
+        // Sent only when ticked or already stored, so offers still save on a
+        // database that has not had the field-ordering update yet.
+        if ((_type == 'foc' && _focShopPicks) || (widget.scheme?.containsKey('foc_shop_picks') ?? false))
+          'foc_shop_picks': _type == 'foc' && _focShopPicks,
         'free_text_reward': _type == 'combo' && _freeTextCtrl.text.trim().isNotEmpty ? _freeTextCtrl.text.trim() : null,
         'invoice_min_value': _type == 'invoice_discount' && _invoiceMinCtrl.text.trim().isNotEmpty ? double.tryParse(_invoiceMinCtrl.text.trim()) : null,
         'invoice_discount_type': _type == 'invoice_discount' ? _invoiceDiscType : null,
@@ -924,6 +931,15 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
           const SizedBox(width: 12),
           Expanded(child: TextField(controller: _maxFreeCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Max free / line', helperText: 'blank = no cap', isDense: true, border: OutlineInputBorder()))),
         ]),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _focShopPicks,
+          onChanged: (v) => setState(() => _focShopPicks = v ?? false),
+          title: const Text('The shop picks the free pieces (same size, any colour or type, from the product\'s spec grid)', style: TextStyle(fontSize: 13)),
+          subtitle: const Text('The salesperson picks them in the app when "Salesperson picks free pieces" is on in Admin Settings → Field ordering.', style: TextStyle(fontSize: 11)),
+        ),
         const SizedBox(height: 6),
         const Text('FOC schemes are suggested on the Sales Order (free goods are added as FOC lines and flow to the invoice).', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
         if (!_focFlow) ...[

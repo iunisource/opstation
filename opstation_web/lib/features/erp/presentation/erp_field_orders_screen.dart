@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:opstation_web/core/utils/friendly_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,6 +43,11 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
 
   Map<String, dynamic>? _selected;          // the order open for review
   List<Map<String, dynamic>> _lines = [];    // editable line list
+  // Free pieces the salesperson picked in the app (field_orders.free_items):
+  // [{product_id, uom_id, qty, scheme_id}]. Lines can be removed before approval.
+  List<Map<String, dynamic>> _free = [];
+  bool _freeChanged = false;
+  final Map<String, String> _schemeNames = {};
   RealtimeChannel? _channel;
   int _newWhileAway = 0;                      // submitted arrivals while not on Submitted filter
   List<Map<String, dynamic>> _branches = [];
@@ -350,8 +356,63 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
     if (o != null && mounted) await _openOrder(o);
   }
 
+  /// Reads field_orders.free_items (jsonb; may come back as a list or text).
+  List<Map<String, dynamic>> _readFree(dynamic raw) {
+    dynamic v = raw;
+    if (v is String && v.trim().isNotEmpty) {
+      try { v = jsonDecode(v); } catch (_) { v = null; }
+    }
+    if (v is! List) return [];
+    final out = <Map<String, dynamic>>[];
+    for (final e in v) {
+      if (e is! Map) continue;
+      final pid = '${e['product_id'] ?? ''}'.trim();
+      final qty = (e['qty'] is num) ? (e['qty'] as num).toDouble() : double.tryParse('${e['qty'] ?? ''}') ?? 0;
+      if (pid.isEmpty || qty <= 0) continue;
+      out.add({
+        'product_id': pid,
+        'uom_id': (e['uom_id'] == null || '${e['uom_id']}'.isEmpty) ? null : '${e['uom_id']}',
+        'qty': qty,
+        'scheme_id': (e['scheme_id'] == null || '${e['scheme_id']}'.isEmpty) ? null : '${e['scheme_id']}',
+      });
+    }
+    return out;
+  }
+
+  /// Names for free pieces whose product is not in the active catalog, and the
+  /// offers they came from. Quiet on failure.
+  Future<void> _loadFreeNames(List<Map<String, dynamic>> free) async {
+    final client = Supabase.instance.client;
+    final missing = {for (final f in free) if (!_products.containsKey(f['product_id'])) f['product_id'] as String}.toList();
+    final schemeIds = {for (final f in free) if (f['scheme_id'] != null && !_schemeNames.containsKey(f['scheme_id'])) f['scheme_id'] as String}.toList();
+    try {
+      if (missing.isNotEmpty) {
+        final rows = await client.from('products').select('id, name, sku, base_uom_id, selling_price').inFilter('id', missing);
+        for (final r in rows as List) {
+          _products[r['id'] as String] = {
+            'name': r['name'], 'sku': r['sku'],
+            'selling_price': (r['selling_price'] as num?)?.toDouble() ?? 0,
+            'base_uom_id': r['base_uom_id'],
+          };
+        }
+      }
+    } catch (_) {}
+    try {
+      if (schemeIds.isNotEmpty) {
+        final rows = await client.from('schemes').select('id, name').inFilter('id', schemeIds);
+        for (final r in rows as List) { _schemeNames[r['id'] as String] = '${r['name'] ?? ''}'; }
+      }
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openOrder(Map<String, dynamic> o) async {
-    setState(() { _selected = o; _lines = []; _approveBranchId = (o['branch_id'] as String?) ?? _currentBranchId; });
+    final free = _readFree(o['free_items']);
+    setState(() {
+      _selected = o; _lines = []; _approveBranchId = (o['branch_id'] as String?) ?? _currentBranchId;
+      _free = free; _freeChanged = false;
+    });
+    if (free.isNotEmpty) _loadFreeNames(free);
     try {
       final items = await Supabase.instance.client.from('field_order_items')
           .select('*').eq('field_order_id', o['id'] as String);
@@ -419,7 +480,7 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
     if (_approveBranchId == null) { _snack('Select a branch for this order'); return; }
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Approve order?'),
-      content: Text('This creates a draft Sales Order for ${_custNames[o['customer_id']] ?? 'this customer'} with ${_lines.length} line(s), priced at current rates. You can finalise and lock it in Sales Orders.'),
+      content: Text('This creates a draft Sales Order for ${_custNames[o['customer_id']] ?? 'this customer'} with ${_lines.length} line(s), priced at current rates${_free.isEmpty ? '' : ', plus ${_free.length} free line(s)'}. You can finalise and lock it in Sales Orders.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Approve')),
@@ -447,6 +508,22 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
         _snack('The salesperson just changed this order. Please check it again, then approve.');
         return;
       }
+      // Free pieces removed here: save the shorter list on the field order first.
+      if (_freeChanged) {
+        try {
+          await client.from('field_orders').update({
+            'free_items': _free.isEmpty ? null : [
+              for (final f in _free)
+                {'product_id': f['product_id'], 'uom_id': f['uom_id'], 'qty': f['qty'], 'scheme_id': f['scheme_id']},
+            ],
+          }).eq('id', foId);
+        } catch (e) {
+          if (!mounted) return;
+          setState(() => _saving = false);
+          _snack(friendlyError('Could not save the free pieces you removed, so the order was not approved', e));
+          return;
+        }
+      }
       // persist the (possibly edited) lines: replace all items for this order
       await client.from('field_order_items').delete().eq('field_order_id', foId);
       await client.from('field_order_items').insert(_lines.map((l) => {
@@ -455,12 +532,126 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
       }).toList());
       final soId = await client.rpc('approve_field_order', params: {'p_id': foId, 'p_user': _userId, 'p_branch': _approveBranchId});
       final soNum = await client.from('sales_orders').select('voucher_number').eq('id', soId as String).maybeSingle();
+      // Free pieces picked in the app go on the draft Sales Order as Free of
+      // Cost lines (offered by an active offer, so added even if the FOC
+      // section is off). A failure here does not undo the approval.
+      String? freeError;
+      if (_free.isNotEmpty) freeError = await _addFreeLines(soId);
       if (!mounted) return;
       setState(() { _saving = false; _selected = null; });
-      _snack('Approved — draft ${soNum?['voucher_number'] ?? 'Sales Order'} created');
+      final soLabel = '${soNum?['voucher_number'] ?? 'Sales Order'}';
+      _snack(freeError == null
+          ? 'Approved — draft $soLabel created'
+          : 'Approved — draft $soLabel created, but the free pieces were not added to it. '
+            'Add them on the Sales Order as Free of Cost lines. ($freeError)');
       ref.invalidate(fieldOrderPendingCountProvider);
       _loadOrders();
     } catch (e) { _snack(friendlyError('Approve failed', e)); setState(() => _saving = false); }
+  }
+
+  /// Adds the remaining free pieces to the draft Sales Order as FOC lines, the
+  /// same way the Sales Order screen adds them. One line per product: a product
+  /// already on the order as FOC gets its quantity raised instead. Returns null
+  /// when all went in, else a short reason.
+  Future<String?> _addFreeLines(String soId) async {
+    final client = Supabase.instance.client;
+    // One FOC line per product (as on the Sales Order screen); the first unit given is used.
+    final merged = <String, Map<String, dynamic>>{};
+    var noUnit = 0;
+    for (final f in _free) {
+      final pid = f['product_id'] as String;
+      final uomId = (f['uom_id'] as String?) ?? (_products[pid]?['base_uom_id'] as String?);
+      if (uomId == null) { noUnit++; continue; }
+      final k = pid;
+      final cur = merged[k];
+      if (cur == null) {
+        merged[k] = {'product_id': pid, 'uom_id': uomId, 'qty': f['qty'] as double};
+      } else {
+        cur['qty'] = (cur['qty'] as double) + (f['qty'] as double);
+      }
+    }
+    try {
+      final existing = <String, Map<String, dynamic>>{};
+      if (merged.isNotEmpty) {
+        final rows = await client.from('sales_order_items')
+            .select('id, product_id, quantity').eq('sales_order_id', soId).eq('is_foc', true)
+            .inFilter('product_id', merged.keys.toList());
+        for (final r in rows as List) { existing[r['product_id'] as String] = Map<String, dynamic>.from(r); }
+      }
+      var n = 0;
+      for (final m in merged.values) {
+        final pid = m['product_id'] as String;
+        final qty = m['qty'] as double;
+        final ex = existing[pid];
+        if (ex != null) {
+          final q0 = (ex['quantity'] as num?)?.toDouble() ?? 0;
+          await client.from('sales_order_items').update({'quantity': q0 + qty}).eq('id', ex['id']);
+        } else {
+          await client.from('sales_order_items').insert({
+            'id': 'soi_${DateTime.now().microsecondsSinceEpoch}_${n++}',
+            'sales_order_id': soId,
+            'product_id': pid, 'uom_id': m['uom_id'],
+            'quantity': qty, 'unit_price': 0, 'discount': 0, 'qty_delivered': 0,
+            'is_foc': true,
+          });
+        }
+      }
+    } catch (e) {
+      return friendlyError('Free lines', e);
+    }
+    if (noUnit > 0) return '$noUnit had no unit of measure';
+    return null;
+  }
+
+  Widget _freeSection(bool readOnly) {
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: AppTheme.success.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.success.withOpacity(0.25)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.redeem_outlined, size: 16, color: AppTheme.success),
+          const SizedBox(width: 6),
+          const Expanded(child: Text('Free pieces', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+          Text(readOnly ? 'Picked by the salesperson' : 'Picked by the salesperson · added to the Sales Order as free lines',
+              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+          const SizedBox(width: 6),
+        ]),
+        const SizedBox(height: 6),
+        for (var i = 0; i < _free.length; i++) Builder(builder: (_) {
+          final f = _free[i];
+          final pid = f['product_id'] as String;
+          final name = '${_products[pid]?['name'] ?? pid}';
+          final offer = f['scheme_id'] == null ? null : _schemeNames[f['scheme_id']];
+          final qty = f['qty'] as double;
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                if (offer != null && offer.isNotEmpty)
+                  Text('Offer: $offer', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              ])),
+              Text('× ${qty == qty.roundToDouble() ? qty.toStringAsFixed(0) : qty.toString()}',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(width: 10),
+              const SizedBox(width: 50, child: Text('Free', textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.success))),
+              if (!readOnly)
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
+                  tooltip: 'Remove this free line',
+                  onPressed: () => setState(() { _free.removeAt(i); _freeChanged = true; }),
+                ),
+            ]),
+          );
+        }),
+      ]),
+    );
   }
 
   Future<void> _reject() async {
@@ -748,13 +939,14 @@ class _ErpFieldOrdersScreenState extends ConsumerState<ErpFieldOrdersScreen> {
           if (!readOnly) OutlinedButton.icon(icon: const Icon(Icons.add, size: 16), label: const Text('Add Product'), onPressed: _addLine),
         ])),
         const Divider(height: 1),
-        Expanded(child: _lines.isEmpty
+        Expanded(child: _lines.isEmpty && _free.isEmpty
           ? const Center(child: Text('No lines', style: TextStyle(color: AppTheme.textSecondary)))
           : ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              itemCount: _lines.length,
+              itemCount: _lines.length + (_free.isEmpty ? 0 : 1),
               separatorBuilder: (_, __) => const Divider(height: 14),
               itemBuilder: (_, i) {
+                if (i >= _lines.length) return _freeSection(readOnly);
                 final l = _lines[i];
                 final qty = l['quantity'] as double;
                 final price = l['price'] as double;

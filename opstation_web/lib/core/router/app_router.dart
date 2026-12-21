@@ -190,6 +190,7 @@ import '../../features/licences/licences_screen.dart' deferred as _s170;
 import '../../features/reimbursements/reimbursements_screen.dart' deferred as _s171;
 import '../../features/operations/presentation/app_versions_screen.dart' deferred as _s172;
 import '../../features/reimbursements/reimb_claim_public_screen.dart' deferred as _s173;
+import '../../features/erp/presentation/erp_spec_grids_screen.dart' deferred as _s176;
 import '../../features/erp/presentation/erp_dealer_incentive_report_screen.dart' deferred as _sDealerInc;
 import '../../features/erp/presentation/erp_incentive_schemes_screen.dart' deferred as _sIncSch;
 import '../../features/erp/presentation/erp_post_incentives_screen.dart' deferred as _sPostInc;
@@ -519,6 +520,7 @@ final webRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/leads', builder: (_, __) => _deferred('_s166', _s166.loadLibrary, () => _s166.LeadsScreen())),
           GoRoute(path: '/billing', builder: (_, __) => _deferred('_s067', _s067.loadLibrary, () => _s067.BillingScreen())),
           GoRoute(path: '/erp/products',  builder: (_, state) => _deferred('_s081', _s081.loadLibrary, () => _s081.ErpProductsScreen(focusId: state.uri.queryParameters['focus']))),
+          GoRoute(path: '/erp/spec-grids', builder: (_, state) => _deferred('_s176', _s176.loadLibrary, () => _s176.ErpSpecGridsScreen(familyId: state.uri.queryParameters['family']))),
           GoRoute(path: '/erp/low-stock-report', builder: (_, __) => _deferred('_s082', _s082.loadLibrary, () => _s082.ErpLowStockReportScreen())),
           GoRoute(path: '/erp/stock-value-report', builder: (_, __) => _deferred('_s083', _s083.loadLibrary, () => _s083.ErpStockValueReportScreen())),
           GoRoute(path: '/erp/stock-balance-report', builder: (_, __) => _deferred('_s084', _s084.loadLibrary, () => _s084.ErpStockBalanceReportScreen())),
@@ -1027,6 +1029,7 @@ final Map<String, Future<void> Function()> _allScreens = {
   '_s172': _s172.loadLibrary,
   '_s173': _s173.loadLibrary,
   '_s174': _s174.loadLibrary,
+  '_s176': _s176.loadLibrary,
   '_sDealerInc': _sDealerInc.loadLibrary,
   '_sPostInc': _sPostInc.loadLibrary,
   '_sIncSch': _sIncSch.loadLibrary,

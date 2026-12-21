@@ -9578,6 +9578,42 @@ class $CatalogProductsTable extends CatalogProducts
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('synced'));
+  static const VerificationMeta _barcodeMeta =
+      const VerificationMeta('barcode');
+  @override
+  late final GeneratedColumn<String> barcode = GeneratedColumn<String>(
+      'barcode', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _unitsPerCartonMeta =
+      const VerificationMeta('unitsPerCarton');
+  @override
+  late final GeneratedColumn<int> unitsPerCarton = GeneratedColumn<int>(
+      'units_per_carton', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _packNameMeta =
+      const VerificationMeta('packName');
+  @override
+  late final GeneratedColumn<String> packName = GeneratedColumn<String>(
+      'pack_name', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _specFamilyIdMeta =
+      const VerificationMeta('specFamilyId');
+  @override
+  late final GeneratedColumn<String> specFamilyId = GeneratedColumn<String>(
+      'spec_family_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _specRowMeta =
+      const VerificationMeta('specRow');
+  @override
+  late final GeneratedColumn<String> specRow = GeneratedColumn<String>(
+      'spec_row', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _specColMeta =
+      const VerificationMeta('specCol');
+  @override
+  late final GeneratedColumn<String> specCol = GeneratedColumn<String>(
+      'spec_col', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -9589,7 +9625,13 @@ class $CatalogProductsTable extends CatalogProducts
         productSubGroup,
         isActive,
         updatedAt,
-        syncStatus
+        syncStatus,
+        barcode,
+        unitsPerCarton,
+        packName,
+        specFamilyId,
+        specRow,
+        specCol
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -9654,6 +9696,34 @@ class $CatalogProductsTable extends CatalogProducts
           syncStatus.isAcceptableOrUnknown(
               data['sync_status']!, _syncStatusMeta));
     }
+    if (data.containsKey('barcode')) {
+      context.handle(_barcodeMeta,
+          barcode.isAcceptableOrUnknown(data['barcode']!, _barcodeMeta));
+    }
+    if (data.containsKey('units_per_carton')) {
+      context.handle(
+          _unitsPerCartonMeta,
+          unitsPerCarton.isAcceptableOrUnknown(
+              data['units_per_carton']!, _unitsPerCartonMeta));
+    }
+    if (data.containsKey('pack_name')) {
+      context.handle(_packNameMeta,
+          packName.isAcceptableOrUnknown(data['pack_name']!, _packNameMeta));
+    }
+    if (data.containsKey('spec_family_id')) {
+      context.handle(
+          _specFamilyIdMeta,
+          specFamilyId.isAcceptableOrUnknown(
+              data['spec_family_id']!, _specFamilyIdMeta));
+    }
+    if (data.containsKey('spec_row')) {
+      context.handle(_specRowMeta,
+          specRow.isAcceptableOrUnknown(data['spec_row']!, _specRowMeta));
+    }
+    if (data.containsKey('spec_col')) {
+      context.handle(_specColMeta,
+          specCol.isAcceptableOrUnknown(data['spec_col']!, _specColMeta));
+    }
     return context;
   }
 
@@ -9683,6 +9753,18 @@ class $CatalogProductsTable extends CatalogProducts
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at']),
       syncStatus: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
+      barcode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}barcode']),
+      unitsPerCarton: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}units_per_carton']),
+      packName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}pack_name']),
+      specFamilyId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}spec_family_id']),
+      specRow: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}spec_row']),
+      specCol: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}spec_col']),
     );
   }
 
@@ -9704,6 +9786,18 @@ class CatalogProductRow extends DataClass
   final bool isActive;
   final DateTime? updatedAt;
   final String syncStatus;
+  final String? barcode;
+
+  /// Pieces in one pack (products.units_per_carton). Null / 0 / 1 = no pack.
+  final int? unitsPerCarton;
+
+  /// Ctn, Bundle, Box ... (products.pack_name).
+  final String? packName;
+
+  /// Spec grid the product sits in, and its cell (row × column).
+  final String? specFamilyId;
+  final String? specRow;
+  final String? specCol;
   const CatalogProductRow(
       {required this.id,
       required this.orgId,
@@ -9714,7 +9808,13 @@ class CatalogProductRow extends DataClass
       this.productSubGroup,
       required this.isActive,
       this.updatedAt,
-      required this.syncStatus});
+      required this.syncStatus,
+      this.barcode,
+      this.unitsPerCarton,
+      this.packName,
+      this.specFamilyId,
+      this.specRow,
+      this.specCol});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -9736,6 +9836,24 @@ class CatalogProductRow extends DataClass
       map['updated_at'] = Variable<DateTime>(updatedAt);
     }
     map['sync_status'] = Variable<String>(syncStatus);
+    if (!nullToAbsent || barcode != null) {
+      map['barcode'] = Variable<String>(barcode);
+    }
+    if (!nullToAbsent || unitsPerCarton != null) {
+      map['units_per_carton'] = Variable<int>(unitsPerCarton);
+    }
+    if (!nullToAbsent || packName != null) {
+      map['pack_name'] = Variable<String>(packName);
+    }
+    if (!nullToAbsent || specFamilyId != null) {
+      map['spec_family_id'] = Variable<String>(specFamilyId);
+    }
+    if (!nullToAbsent || specRow != null) {
+      map['spec_row'] = Variable<String>(specRow);
+    }
+    if (!nullToAbsent || specCol != null) {
+      map['spec_col'] = Variable<String>(specCol);
+    }
     return map;
   }
 
@@ -9757,6 +9875,24 @@ class CatalogProductRow extends DataClass
           ? const Value.absent()
           : Value(updatedAt),
       syncStatus: Value(syncStatus),
+      barcode: barcode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(barcode),
+      unitsPerCarton: unitsPerCarton == null && nullToAbsent
+          ? const Value.absent()
+          : Value(unitsPerCarton),
+      packName: packName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(packName),
+      specFamilyId: specFamilyId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(specFamilyId),
+      specRow: specRow == null && nullToAbsent
+          ? const Value.absent()
+          : Value(specRow),
+      specCol: specCol == null && nullToAbsent
+          ? const Value.absent()
+          : Value(specCol),
     );
   }
 
@@ -9774,6 +9910,12 @@ class CatalogProductRow extends DataClass
       isActive: serializer.fromJson<bool>(json['isActive']),
       updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
+      barcode: serializer.fromJson<String?>(json['barcode']),
+      unitsPerCarton: serializer.fromJson<int?>(json['unitsPerCarton']),
+      packName: serializer.fromJson<String?>(json['packName']),
+      specFamilyId: serializer.fromJson<String?>(json['specFamilyId']),
+      specRow: serializer.fromJson<String?>(json['specRow']),
+      specCol: serializer.fromJson<String?>(json['specCol']),
     );
   }
   @override
@@ -9790,6 +9932,12 @@ class CatalogProductRow extends DataClass
       'isActive': serializer.toJson<bool>(isActive),
       'updatedAt': serializer.toJson<DateTime?>(updatedAt),
       'syncStatus': serializer.toJson<String>(syncStatus),
+      'barcode': serializer.toJson<String?>(barcode),
+      'unitsPerCarton': serializer.toJson<int?>(unitsPerCarton),
+      'packName': serializer.toJson<String?>(packName),
+      'specFamilyId': serializer.toJson<String?>(specFamilyId),
+      'specRow': serializer.toJson<String?>(specRow),
+      'specCol': serializer.toJson<String?>(specCol),
     };
   }
 
@@ -9803,7 +9951,13 @@ class CatalogProductRow extends DataClass
           Value<String?> productSubGroup = const Value.absent(),
           bool? isActive,
           Value<DateTime?> updatedAt = const Value.absent(),
-          String? syncStatus}) =>
+          String? syncStatus,
+          Value<String?> barcode = const Value.absent(),
+          Value<int?> unitsPerCarton = const Value.absent(),
+          Value<String?> packName = const Value.absent(),
+          Value<String?> specFamilyId = const Value.absent(),
+          Value<String?> specRow = const Value.absent(),
+          Value<String?> specCol = const Value.absent()}) =>
       CatalogProductRow(
         id: id ?? this.id,
         orgId: orgId ?? this.orgId,
@@ -9817,6 +9971,14 @@ class CatalogProductRow extends DataClass
         isActive: isActive ?? this.isActive,
         updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
         syncStatus: syncStatus ?? this.syncStatus,
+        barcode: barcode.present ? barcode.value : this.barcode,
+        unitsPerCarton:
+            unitsPerCarton.present ? unitsPerCarton.value : this.unitsPerCarton,
+        packName: packName.present ? packName.value : this.packName,
+        specFamilyId:
+            specFamilyId.present ? specFamilyId.value : this.specFamilyId,
+        specRow: specRow.present ? specRow.value : this.specRow,
+        specCol: specCol.present ? specCol.value : this.specCol,
       );
   CatalogProductRow copyWithCompanion(CatalogProductsCompanion data) {
     return CatalogProductRow(
@@ -9835,6 +9997,16 @@ class CatalogProductRow extends DataClass
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       syncStatus:
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
+      barcode: data.barcode.present ? data.barcode.value : this.barcode,
+      unitsPerCarton: data.unitsPerCarton.present
+          ? data.unitsPerCarton.value
+          : this.unitsPerCarton,
+      packName: data.packName.present ? data.packName.value : this.packName,
+      specFamilyId: data.specFamilyId.present
+          ? data.specFamilyId.value
+          : this.specFamilyId,
+      specRow: data.specRow.present ? data.specRow.value : this.specRow,
+      specCol: data.specCol.present ? data.specCol.value : this.specCol,
     );
   }
 
@@ -9850,14 +10022,35 @@ class CatalogProductRow extends DataClass
           ..write('productSubGroup: $productSubGroup, ')
           ..write('isActive: $isActive, ')
           ..write('updatedAt: $updatedAt, ')
-          ..write('syncStatus: $syncStatus')
+          ..write('syncStatus: $syncStatus, ')
+          ..write('barcode: $barcode, ')
+          ..write('unitsPerCarton: $unitsPerCarton, ')
+          ..write('packName: $packName, ')
+          ..write('specFamilyId: $specFamilyId, ')
+          ..write('specRow: $specRow, ')
+          ..write('specCol: $specCol')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, orgId, name, sku, sellingPrice, baseUomId,
-      productSubGroup, isActive, updatedAt, syncStatus);
+  int get hashCode => Object.hash(
+      id,
+      orgId,
+      name,
+      sku,
+      sellingPrice,
+      baseUomId,
+      productSubGroup,
+      isActive,
+      updatedAt,
+      syncStatus,
+      barcode,
+      unitsPerCarton,
+      packName,
+      specFamilyId,
+      specRow,
+      specCol);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -9871,7 +10064,13 @@ class CatalogProductRow extends DataClass
           other.productSubGroup == this.productSubGroup &&
           other.isActive == this.isActive &&
           other.updatedAt == this.updatedAt &&
-          other.syncStatus == this.syncStatus);
+          other.syncStatus == this.syncStatus &&
+          other.barcode == this.barcode &&
+          other.unitsPerCarton == this.unitsPerCarton &&
+          other.packName == this.packName &&
+          other.specFamilyId == this.specFamilyId &&
+          other.specRow == this.specRow &&
+          other.specCol == this.specCol);
 }
 
 class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
@@ -9885,6 +10084,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
   final Value<bool> isActive;
   final Value<DateTime?> updatedAt;
   final Value<String> syncStatus;
+  final Value<String?> barcode;
+  final Value<int?> unitsPerCarton;
+  final Value<String?> packName;
+  final Value<String?> specFamilyId;
+  final Value<String?> specRow;
+  final Value<String?> specCol;
   final Value<int> rowid;
   const CatalogProductsCompanion({
     this.id = const Value.absent(),
@@ -9897,6 +10102,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
     this.isActive = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.syncStatus = const Value.absent(),
+    this.barcode = const Value.absent(),
+    this.unitsPerCarton = const Value.absent(),
+    this.packName = const Value.absent(),
+    this.specFamilyId = const Value.absent(),
+    this.specRow = const Value.absent(),
+    this.specCol = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CatalogProductsCompanion.insert({
@@ -9910,6 +10121,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
     this.isActive = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.syncStatus = const Value.absent(),
+    this.barcode = const Value.absent(),
+    this.unitsPerCarton = const Value.absent(),
+    this.packName = const Value.absent(),
+    this.specFamilyId = const Value.absent(),
+    this.specRow = const Value.absent(),
+    this.specCol = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : id = Value(id),
         orgId = Value(orgId),
@@ -9925,6 +10142,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
     Expression<bool>? isActive,
     Expression<DateTime>? updatedAt,
     Expression<String>? syncStatus,
+    Expression<String>? barcode,
+    Expression<int>? unitsPerCarton,
+    Expression<String>? packName,
+    Expression<String>? specFamilyId,
+    Expression<String>? specRow,
+    Expression<String>? specCol,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -9938,6 +10161,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
       if (isActive != null) 'is_active': isActive,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (syncStatus != null) 'sync_status': syncStatus,
+      if (barcode != null) 'barcode': barcode,
+      if (unitsPerCarton != null) 'units_per_carton': unitsPerCarton,
+      if (packName != null) 'pack_name': packName,
+      if (specFamilyId != null) 'spec_family_id': specFamilyId,
+      if (specRow != null) 'spec_row': specRow,
+      if (specCol != null) 'spec_col': specCol,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -9953,6 +10182,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
       Value<bool>? isActive,
       Value<DateTime?>? updatedAt,
       Value<String>? syncStatus,
+      Value<String?>? barcode,
+      Value<int?>? unitsPerCarton,
+      Value<String?>? packName,
+      Value<String?>? specFamilyId,
+      Value<String?>? specRow,
+      Value<String?>? specCol,
       Value<int>? rowid}) {
     return CatalogProductsCompanion(
       id: id ?? this.id,
@@ -9965,6 +10200,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
       isActive: isActive ?? this.isActive,
       updatedAt: updatedAt ?? this.updatedAt,
       syncStatus: syncStatus ?? this.syncStatus,
+      barcode: barcode ?? this.barcode,
+      unitsPerCarton: unitsPerCarton ?? this.unitsPerCarton,
+      packName: packName ?? this.packName,
+      specFamilyId: specFamilyId ?? this.specFamilyId,
+      specRow: specRow ?? this.specRow,
+      specCol: specCol ?? this.specCol,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -10002,6 +10243,24 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
     }
+    if (barcode.present) {
+      map['barcode'] = Variable<String>(barcode.value);
+    }
+    if (unitsPerCarton.present) {
+      map['units_per_carton'] = Variable<int>(unitsPerCarton.value);
+    }
+    if (packName.present) {
+      map['pack_name'] = Variable<String>(packName.value);
+    }
+    if (specFamilyId.present) {
+      map['spec_family_id'] = Variable<String>(specFamilyId.value);
+    }
+    if (specRow.present) {
+      map['spec_row'] = Variable<String>(specRow.value);
+    }
+    if (specCol.present) {
+      map['spec_col'] = Variable<String>(specCol.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -10021,6 +10280,12 @@ class CatalogProductsCompanion extends UpdateCompanion<CatalogProductRow> {
           ..write('isActive: $isActive, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('syncStatus: $syncStatus, ')
+          ..write('barcode: $barcode, ')
+          ..write('unitsPerCarton: $unitsPerCarton, ')
+          ..write('packName: $packName, ')
+          ..write('specFamilyId: $specFamilyId, ')
+          ..write('specRow: $specRow, ')
+          ..write('specCol: $specCol, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -10081,6 +10346,12 @@ class $FieldOrdersTable extends FieldOrders
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('pending'));
+  static const VerificationMeta _freeItemsJsonMeta =
+      const VerificationMeta('freeItemsJson');
+  @override
+  late final GeneratedColumn<String> freeItemsJson = GeneratedColumn<String>(
+      'free_items_json', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -10090,7 +10361,8 @@ class $FieldOrdersTable extends FieldOrders
         status,
         notes,
         createdAt,
-        syncStatus
+        syncStatus,
+        freeItemsJson
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -10149,6 +10421,12 @@ class $FieldOrdersTable extends FieldOrders
           syncStatus.isAcceptableOrUnknown(
               data['sync_status']!, _syncStatusMeta));
     }
+    if (data.containsKey('free_items_json')) {
+      context.handle(
+          _freeItemsJsonMeta,
+          freeItemsJson.isAcceptableOrUnknown(
+              data['free_items_json']!, _freeItemsJsonMeta));
+    }
     return context;
   }
 
@@ -10174,6 +10452,8 @@ class $FieldOrdersTable extends FieldOrders
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
       syncStatus: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
+      freeItemsJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}free_items_json']),
     );
   }
 
@@ -10192,6 +10472,10 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
   final String? notes;
   final DateTime createdAt;
   final String syncStatus;
+
+  /// Free pieces the salesperson picked (schema 24), JSON:
+  /// [{"product_id","uom_id","qty","scheme_id"}]. Null = none.
+  final String? freeItemsJson;
   const FieldOrderRow(
       {required this.id,
       required this.orgId,
@@ -10200,7 +10484,8 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
       required this.status,
       this.notes,
       required this.createdAt,
-      required this.syncStatus});
+      required this.syncStatus,
+      this.freeItemsJson});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -10214,6 +10499,9 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['sync_status'] = Variable<String>(syncStatus);
+    if (!nullToAbsent || freeItemsJson != null) {
+      map['free_items_json'] = Variable<String>(freeItemsJson);
+    }
     return map;
   }
 
@@ -10228,6 +10516,9 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
           notes == null && nullToAbsent ? const Value.absent() : Value(notes),
       createdAt: Value(createdAt),
       syncStatus: Value(syncStatus),
+      freeItemsJson: freeItemsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(freeItemsJson),
     );
   }
 
@@ -10243,6 +10534,7 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
       notes: serializer.fromJson<String?>(json['notes']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
+      freeItemsJson: serializer.fromJson<String?>(json['freeItemsJson']),
     );
   }
   @override
@@ -10257,6 +10549,7 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
       'notes': serializer.toJson<String?>(notes),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'syncStatus': serializer.toJson<String>(syncStatus),
+      'freeItemsJson': serializer.toJson<String?>(freeItemsJson),
     };
   }
 
@@ -10268,7 +10561,8 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
           String? status,
           Value<String?> notes = const Value.absent(),
           DateTime? createdAt,
-          String? syncStatus}) =>
+          String? syncStatus,
+          Value<String?> freeItemsJson = const Value.absent()}) =>
       FieldOrderRow(
         id: id ?? this.id,
         orgId: orgId ?? this.orgId,
@@ -10278,6 +10572,8 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
         notes: notes.present ? notes.value : this.notes,
         createdAt: createdAt ?? this.createdAt,
         syncStatus: syncStatus ?? this.syncStatus,
+        freeItemsJson:
+            freeItemsJson.present ? freeItemsJson.value : this.freeItemsJson,
       );
   FieldOrderRow copyWithCompanion(FieldOrdersCompanion data) {
     return FieldOrderRow(
@@ -10293,6 +10589,9 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       syncStatus:
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
+      freeItemsJson: data.freeItemsJson.present
+          ? data.freeItemsJson.value
+          : this.freeItemsJson,
     );
   }
 
@@ -10306,14 +10605,15 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
           ..write('status: $status, ')
           ..write('notes: $notes, ')
           ..write('createdAt: $createdAt, ')
-          ..write('syncStatus: $syncStatus')
+          ..write('syncStatus: $syncStatus, ')
+          ..write('freeItemsJson: $freeItemsJson')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(id, orgId, customerId, salespersonId, status,
-      notes, createdAt, syncStatus);
+      notes, createdAt, syncStatus, freeItemsJson);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -10325,7 +10625,8 @@ class FieldOrderRow extends DataClass implements Insertable<FieldOrderRow> {
           other.status == this.status &&
           other.notes == this.notes &&
           other.createdAt == this.createdAt &&
-          other.syncStatus == this.syncStatus);
+          other.syncStatus == this.syncStatus &&
+          other.freeItemsJson == this.freeItemsJson);
 }
 
 class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
@@ -10337,6 +10638,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
   final Value<String?> notes;
   final Value<DateTime> createdAt;
   final Value<String> syncStatus;
+  final Value<String?> freeItemsJson;
   final Value<int> rowid;
   const FieldOrdersCompanion({
     this.id = const Value.absent(),
@@ -10347,6 +10649,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
     this.notes = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.syncStatus = const Value.absent(),
+    this.freeItemsJson = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   FieldOrdersCompanion.insert({
@@ -10358,6 +10661,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
     this.notes = const Value.absent(),
     required DateTime createdAt,
     this.syncStatus = const Value.absent(),
+    this.freeItemsJson = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : id = Value(id),
         orgId = Value(orgId),
@@ -10373,6 +10677,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
     Expression<String>? notes,
     Expression<DateTime>? createdAt,
     Expression<String>? syncStatus,
+    Expression<String>? freeItemsJson,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -10384,6 +10689,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
       if (notes != null) 'notes': notes,
       if (createdAt != null) 'created_at': createdAt,
       if (syncStatus != null) 'sync_status': syncStatus,
+      if (freeItemsJson != null) 'free_items_json': freeItemsJson,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -10397,6 +10703,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
       Value<String?>? notes,
       Value<DateTime>? createdAt,
       Value<String>? syncStatus,
+      Value<String?>? freeItemsJson,
       Value<int>? rowid}) {
     return FieldOrdersCompanion(
       id: id ?? this.id,
@@ -10407,6 +10714,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
       notes: notes ?? this.notes,
       createdAt: createdAt ?? this.createdAt,
       syncStatus: syncStatus ?? this.syncStatus,
+      freeItemsJson: freeItemsJson ?? this.freeItemsJson,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -10438,6 +10746,9 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
     }
+    if (freeItemsJson.present) {
+      map['free_items_json'] = Variable<String>(freeItemsJson.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -10455,6 +10766,7 @@ class FieldOrdersCompanion extends UpdateCompanion<FieldOrderRow> {
           ..write('notes: $notes, ')
           ..write('createdAt: $createdAt, ')
           ..write('syncStatus: $syncStatus, ')
+          ..write('freeItemsJson: $freeItemsJson, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -10853,6 +11165,1303 @@ class FieldOrderItemsCompanion extends UpdateCompanion<FieldOrderItemRow> {
   }
 }
 
+class $SpecFamiliesTable extends SpecFamilies
+    with TableInfo<$SpecFamiliesTable, SpecFamilyRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SpecFamiliesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _orgIdMeta = const VerificationMeta('orgId');
+  @override
+  late final GeneratedColumn<String> orgId = GeneratedColumn<String>(
+      'org_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+      'name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _rowsLabelMeta =
+      const VerificationMeta('rowsLabel');
+  @override
+  late final GeneratedColumn<String> rowsLabel = GeneratedColumn<String>(
+      'rows_label', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('Size'));
+  static const VerificationMeta _colsLabelMeta =
+      const VerificationMeta('colsLabel');
+  @override
+  late final GeneratedColumn<String> colsLabel = GeneratedColumn<String>(
+      'cols_label', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('Type'));
+  static const VerificationMeta _rowOrderJsonMeta =
+      const VerificationMeta('rowOrderJson');
+  @override
+  late final GeneratedColumn<String> rowOrderJson = GeneratedColumn<String>(
+      'row_order_json', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('[]'));
+  static const VerificationMeta _colOrderJsonMeta =
+      const VerificationMeta('colOrderJson');
+  @override
+  late final GeneratedColumn<String> colOrderJson = GeneratedColumn<String>(
+      'col_order_json', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('[]'));
+  static const VerificationMeta _isActiveMeta =
+      const VerificationMeta('isActive');
+  @override
+  late final GeneratedColumn<bool> isActive = GeneratedColumn<bool>(
+      'is_active', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("is_active" IN (0, 1))'),
+      defaultValue: const Constant(true));
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        orgId,
+        name,
+        rowsLabel,
+        colsLabel,
+        rowOrderJson,
+        colOrderJson,
+        isActive
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'spec_families';
+  @override
+  VerificationContext validateIntegrity(Insertable<SpecFamilyRow> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('org_id')) {
+      context.handle(
+          _orgIdMeta, orgId.isAcceptableOrUnknown(data['org_id']!, _orgIdMeta));
+    } else if (isInserting) {
+      context.missing(_orgIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+          _nameMeta, name.isAcceptableOrUnknown(data['name']!, _nameMeta));
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('rows_label')) {
+      context.handle(_rowsLabelMeta,
+          rowsLabel.isAcceptableOrUnknown(data['rows_label']!, _rowsLabelMeta));
+    }
+    if (data.containsKey('cols_label')) {
+      context.handle(_colsLabelMeta,
+          colsLabel.isAcceptableOrUnknown(data['cols_label']!, _colsLabelMeta));
+    }
+    if (data.containsKey('row_order_json')) {
+      context.handle(
+          _rowOrderJsonMeta,
+          rowOrderJson.isAcceptableOrUnknown(
+              data['row_order_json']!, _rowOrderJsonMeta));
+    }
+    if (data.containsKey('col_order_json')) {
+      context.handle(
+          _colOrderJsonMeta,
+          colOrderJson.isAcceptableOrUnknown(
+              data['col_order_json']!, _colOrderJsonMeta));
+    }
+    if (data.containsKey('is_active')) {
+      context.handle(_isActiveMeta,
+          isActive.isAcceptableOrUnknown(data['is_active']!, _isActiveMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SpecFamilyRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SpecFamilyRow(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      orgId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}org_id'])!,
+      name: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
+      rowsLabel: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}rows_label'])!,
+      colsLabel: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}cols_label'])!,
+      rowOrderJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}row_order_json'])!,
+      colOrderJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}col_order_json'])!,
+      isActive: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}is_active'])!,
+    );
+  }
+
+  @override
+  $SpecFamiliesTable createAlias(String alias) {
+    return $SpecFamiliesTable(attachedDatabase, alias);
+  }
+}
+
+class SpecFamilyRow extends DataClass implements Insertable<SpecFamilyRow> {
+  final String id;
+  final String orgId;
+  final String name;
+  final String rowsLabel;
+  final String colsLabel;
+
+  /// JSON arrays of the row / column names in display order.
+  final String rowOrderJson;
+  final String colOrderJson;
+  final bool isActive;
+  const SpecFamilyRow(
+      {required this.id,
+      required this.orgId,
+      required this.name,
+      required this.rowsLabel,
+      required this.colsLabel,
+      required this.rowOrderJson,
+      required this.colOrderJson,
+      required this.isActive});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['org_id'] = Variable<String>(orgId);
+    map['name'] = Variable<String>(name);
+    map['rows_label'] = Variable<String>(rowsLabel);
+    map['cols_label'] = Variable<String>(colsLabel);
+    map['row_order_json'] = Variable<String>(rowOrderJson);
+    map['col_order_json'] = Variable<String>(colOrderJson);
+    map['is_active'] = Variable<bool>(isActive);
+    return map;
+  }
+
+  SpecFamiliesCompanion toCompanion(bool nullToAbsent) {
+    return SpecFamiliesCompanion(
+      id: Value(id),
+      orgId: Value(orgId),
+      name: Value(name),
+      rowsLabel: Value(rowsLabel),
+      colsLabel: Value(colsLabel),
+      rowOrderJson: Value(rowOrderJson),
+      colOrderJson: Value(colOrderJson),
+      isActive: Value(isActive),
+    );
+  }
+
+  factory SpecFamilyRow.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SpecFamilyRow(
+      id: serializer.fromJson<String>(json['id']),
+      orgId: serializer.fromJson<String>(json['orgId']),
+      name: serializer.fromJson<String>(json['name']),
+      rowsLabel: serializer.fromJson<String>(json['rowsLabel']),
+      colsLabel: serializer.fromJson<String>(json['colsLabel']),
+      rowOrderJson: serializer.fromJson<String>(json['rowOrderJson']),
+      colOrderJson: serializer.fromJson<String>(json['colOrderJson']),
+      isActive: serializer.fromJson<bool>(json['isActive']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'orgId': serializer.toJson<String>(orgId),
+      'name': serializer.toJson<String>(name),
+      'rowsLabel': serializer.toJson<String>(rowsLabel),
+      'colsLabel': serializer.toJson<String>(colsLabel),
+      'rowOrderJson': serializer.toJson<String>(rowOrderJson),
+      'colOrderJson': serializer.toJson<String>(colOrderJson),
+      'isActive': serializer.toJson<bool>(isActive),
+    };
+  }
+
+  SpecFamilyRow copyWith(
+          {String? id,
+          String? orgId,
+          String? name,
+          String? rowsLabel,
+          String? colsLabel,
+          String? rowOrderJson,
+          String? colOrderJson,
+          bool? isActive}) =>
+      SpecFamilyRow(
+        id: id ?? this.id,
+        orgId: orgId ?? this.orgId,
+        name: name ?? this.name,
+        rowsLabel: rowsLabel ?? this.rowsLabel,
+        colsLabel: colsLabel ?? this.colsLabel,
+        rowOrderJson: rowOrderJson ?? this.rowOrderJson,
+        colOrderJson: colOrderJson ?? this.colOrderJson,
+        isActive: isActive ?? this.isActive,
+      );
+  SpecFamilyRow copyWithCompanion(SpecFamiliesCompanion data) {
+    return SpecFamilyRow(
+      id: data.id.present ? data.id.value : this.id,
+      orgId: data.orgId.present ? data.orgId.value : this.orgId,
+      name: data.name.present ? data.name.value : this.name,
+      rowsLabel: data.rowsLabel.present ? data.rowsLabel.value : this.rowsLabel,
+      colsLabel: data.colsLabel.present ? data.colsLabel.value : this.colsLabel,
+      rowOrderJson: data.rowOrderJson.present
+          ? data.rowOrderJson.value
+          : this.rowOrderJson,
+      colOrderJson: data.colOrderJson.present
+          ? data.colOrderJson.value
+          : this.colOrderJson,
+      isActive: data.isActive.present ? data.isActive.value : this.isActive,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SpecFamilyRow(')
+          ..write('id: $id, ')
+          ..write('orgId: $orgId, ')
+          ..write('name: $name, ')
+          ..write('rowsLabel: $rowsLabel, ')
+          ..write('colsLabel: $colsLabel, ')
+          ..write('rowOrderJson: $rowOrderJson, ')
+          ..write('colOrderJson: $colOrderJson, ')
+          ..write('isActive: $isActive')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, orgId, name, rowsLabel, colsLabel,
+      rowOrderJson, colOrderJson, isActive);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SpecFamilyRow &&
+          other.id == this.id &&
+          other.orgId == this.orgId &&
+          other.name == this.name &&
+          other.rowsLabel == this.rowsLabel &&
+          other.colsLabel == this.colsLabel &&
+          other.rowOrderJson == this.rowOrderJson &&
+          other.colOrderJson == this.colOrderJson &&
+          other.isActive == this.isActive);
+}
+
+class SpecFamiliesCompanion extends UpdateCompanion<SpecFamilyRow> {
+  final Value<String> id;
+  final Value<String> orgId;
+  final Value<String> name;
+  final Value<String> rowsLabel;
+  final Value<String> colsLabel;
+  final Value<String> rowOrderJson;
+  final Value<String> colOrderJson;
+  final Value<bool> isActive;
+  final Value<int> rowid;
+  const SpecFamiliesCompanion({
+    this.id = const Value.absent(),
+    this.orgId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.rowsLabel = const Value.absent(),
+    this.colsLabel = const Value.absent(),
+    this.rowOrderJson = const Value.absent(),
+    this.colOrderJson = const Value.absent(),
+    this.isActive = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SpecFamiliesCompanion.insert({
+    required String id,
+    required String orgId,
+    required String name,
+    this.rowsLabel = const Value.absent(),
+    this.colsLabel = const Value.absent(),
+    this.rowOrderJson = const Value.absent(),
+    this.colOrderJson = const Value.absent(),
+    this.isActive = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        orgId = Value(orgId),
+        name = Value(name);
+  static Insertable<SpecFamilyRow> custom({
+    Expression<String>? id,
+    Expression<String>? orgId,
+    Expression<String>? name,
+    Expression<String>? rowsLabel,
+    Expression<String>? colsLabel,
+    Expression<String>? rowOrderJson,
+    Expression<String>? colOrderJson,
+    Expression<bool>? isActive,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (orgId != null) 'org_id': orgId,
+      if (name != null) 'name': name,
+      if (rowsLabel != null) 'rows_label': rowsLabel,
+      if (colsLabel != null) 'cols_label': colsLabel,
+      if (rowOrderJson != null) 'row_order_json': rowOrderJson,
+      if (colOrderJson != null) 'col_order_json': colOrderJson,
+      if (isActive != null) 'is_active': isActive,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SpecFamiliesCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? orgId,
+      Value<String>? name,
+      Value<String>? rowsLabel,
+      Value<String>? colsLabel,
+      Value<String>? rowOrderJson,
+      Value<String>? colOrderJson,
+      Value<bool>? isActive,
+      Value<int>? rowid}) {
+    return SpecFamiliesCompanion(
+      id: id ?? this.id,
+      orgId: orgId ?? this.orgId,
+      name: name ?? this.name,
+      rowsLabel: rowsLabel ?? this.rowsLabel,
+      colsLabel: colsLabel ?? this.colsLabel,
+      rowOrderJson: rowOrderJson ?? this.rowOrderJson,
+      colOrderJson: colOrderJson ?? this.colOrderJson,
+      isActive: isActive ?? this.isActive,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (orgId.present) {
+      map['org_id'] = Variable<String>(orgId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (rowsLabel.present) {
+      map['rows_label'] = Variable<String>(rowsLabel.value);
+    }
+    if (colsLabel.present) {
+      map['cols_label'] = Variable<String>(colsLabel.value);
+    }
+    if (rowOrderJson.present) {
+      map['row_order_json'] = Variable<String>(rowOrderJson.value);
+    }
+    if (colOrderJson.present) {
+      map['col_order_json'] = Variable<String>(colOrderJson.value);
+    }
+    if (isActive.present) {
+      map['is_active'] = Variable<bool>(isActive.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SpecFamiliesCompanion(')
+          ..write('id: $id, ')
+          ..write('orgId: $orgId, ')
+          ..write('name: $name, ')
+          ..write('rowsLabel: $rowsLabel, ')
+          ..write('colsLabel: $colsLabel, ')
+          ..write('rowOrderJson: $rowOrderJson, ')
+          ..write('colOrderJson: $colOrderJson, ')
+          ..write('isActive: $isActive, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $FieldStockTable extends FieldStock
+    with TableInfo<$FieldStockTable, FieldStockRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FieldStockTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _productIdMeta =
+      const VerificationMeta('productId');
+  @override
+  late final GeneratedColumn<String> productId = GeneratedColumn<String>(
+      'product_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _orgIdMeta = const VerificationMeta('orgId');
+  @override
+  late final GeneratedColumn<String> orgId = GeneratedColumn<String>(
+      'org_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
+  @override
+  late final GeneratedColumn<double> qty = GeneratedColumn<double>(
+      'qty', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns => [productId, orgId, qty, updatedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'field_stock';
+  @override
+  VerificationContext validateIntegrity(Insertable<FieldStockRow> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('product_id')) {
+      context.handle(_productIdMeta,
+          productId.isAcceptableOrUnknown(data['product_id']!, _productIdMeta));
+    } else if (isInserting) {
+      context.missing(_productIdMeta);
+    }
+    if (data.containsKey('org_id')) {
+      context.handle(
+          _orgIdMeta, orgId.isAcceptableOrUnknown(data['org_id']!, _orgIdMeta));
+    } else if (isInserting) {
+      context.missing(_orgIdMeta);
+    }
+    if (data.containsKey('qty')) {
+      context.handle(
+          _qtyMeta, qty.isAcceptableOrUnknown(data['qty']!, _qtyMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {productId};
+  @override
+  FieldStockRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FieldStockRow(
+      productId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}product_id'])!,
+      orgId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}org_id'])!,
+      qty: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}qty'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at']),
+    );
+  }
+
+  @override
+  $FieldStockTable createAlias(String alias) {
+    return $FieldStockTable(attachedDatabase, alias);
+  }
+}
+
+class FieldStockRow extends DataClass implements Insertable<FieldStockRow> {
+  final String productId;
+  final String orgId;
+  final double qty;
+  final DateTime? updatedAt;
+  const FieldStockRow(
+      {required this.productId,
+      required this.orgId,
+      required this.qty,
+      this.updatedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['product_id'] = Variable<String>(productId);
+    map['org_id'] = Variable<String>(orgId);
+    map['qty'] = Variable<double>(qty);
+    if (!nullToAbsent || updatedAt != null) {
+      map['updated_at'] = Variable<DateTime>(updatedAt);
+    }
+    return map;
+  }
+
+  FieldStockCompanion toCompanion(bool nullToAbsent) {
+    return FieldStockCompanion(
+      productId: Value(productId),
+      orgId: Value(orgId),
+      qty: Value(qty),
+      updatedAt: updatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(updatedAt),
+    );
+  }
+
+  factory FieldStockRow.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FieldStockRow(
+      productId: serializer.fromJson<String>(json['productId']),
+      orgId: serializer.fromJson<String>(json['orgId']),
+      qty: serializer.fromJson<double>(json['qty']),
+      updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'productId': serializer.toJson<String>(productId),
+      'orgId': serializer.toJson<String>(orgId),
+      'qty': serializer.toJson<double>(qty),
+      'updatedAt': serializer.toJson<DateTime?>(updatedAt),
+    };
+  }
+
+  FieldStockRow copyWith(
+          {String? productId,
+          String? orgId,
+          double? qty,
+          Value<DateTime?> updatedAt = const Value.absent()}) =>
+      FieldStockRow(
+        productId: productId ?? this.productId,
+        orgId: orgId ?? this.orgId,
+        qty: qty ?? this.qty,
+        updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
+      );
+  FieldStockRow copyWithCompanion(FieldStockCompanion data) {
+    return FieldStockRow(
+      productId: data.productId.present ? data.productId.value : this.productId,
+      orgId: data.orgId.present ? data.orgId.value : this.orgId,
+      qty: data.qty.present ? data.qty.value : this.qty,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FieldStockRow(')
+          ..write('productId: $productId, ')
+          ..write('orgId: $orgId, ')
+          ..write('qty: $qty, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(productId, orgId, qty, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FieldStockRow &&
+          other.productId == this.productId &&
+          other.orgId == this.orgId &&
+          other.qty == this.qty &&
+          other.updatedAt == this.updatedAt);
+}
+
+class FieldStockCompanion extends UpdateCompanion<FieldStockRow> {
+  final Value<String> productId;
+  final Value<String> orgId;
+  final Value<double> qty;
+  final Value<DateTime?> updatedAt;
+  final Value<int> rowid;
+  const FieldStockCompanion({
+    this.productId = const Value.absent(),
+    this.orgId = const Value.absent(),
+    this.qty = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FieldStockCompanion.insert({
+    required String productId,
+    required String orgId,
+    this.qty = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : productId = Value(productId),
+        orgId = Value(orgId);
+  static Insertable<FieldStockRow> custom({
+    Expression<String>? productId,
+    Expression<String>? orgId,
+    Expression<double>? qty,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (productId != null) 'product_id': productId,
+      if (orgId != null) 'org_id': orgId,
+      if (qty != null) 'qty': qty,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FieldStockCompanion copyWith(
+      {Value<String>? productId,
+      Value<String>? orgId,
+      Value<double>? qty,
+      Value<DateTime?>? updatedAt,
+      Value<int>? rowid}) {
+    return FieldStockCompanion(
+      productId: productId ?? this.productId,
+      orgId: orgId ?? this.orgId,
+      qty: qty ?? this.qty,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (productId.present) {
+      map['product_id'] = Variable<String>(productId.value);
+    }
+    if (orgId.present) {
+      map['org_id'] = Variable<String>(orgId.value);
+    }
+    if (qty.present) {
+      map['qty'] = Variable<double>(qty.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FieldStockCompanion(')
+          ..write('productId: $productId, ')
+          ..write('orgId: $orgId, ')
+          ..write('qty: $qty, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $FieldPackBarcodesTable extends FieldPackBarcodes
+    with TableInfo<$FieldPackBarcodesTable, FieldPackBarcodeRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FieldPackBarcodesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _productIdMeta =
+      const VerificationMeta('productId');
+  @override
+  late final GeneratedColumn<String> productId = GeneratedColumn<String>(
+      'product_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _orgIdMeta = const VerificationMeta('orgId');
+  @override
+  late final GeneratedColumn<String> orgId = GeneratedColumn<String>(
+      'org_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _barcodeMeta =
+      const VerificationMeta('barcode');
+  @override
+  late final GeneratedColumn<String> barcode = GeneratedColumn<String>(
+      'barcode', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [productId, orgId, barcode];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'field_pack_barcodes';
+  @override
+  VerificationContext validateIntegrity(
+      Insertable<FieldPackBarcodeRow> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('product_id')) {
+      context.handle(_productIdMeta,
+          productId.isAcceptableOrUnknown(data['product_id']!, _productIdMeta));
+    } else if (isInserting) {
+      context.missing(_productIdMeta);
+    }
+    if (data.containsKey('org_id')) {
+      context.handle(
+          _orgIdMeta, orgId.isAcceptableOrUnknown(data['org_id']!, _orgIdMeta));
+    } else if (isInserting) {
+      context.missing(_orgIdMeta);
+    }
+    if (data.containsKey('barcode')) {
+      context.handle(_barcodeMeta,
+          barcode.isAcceptableOrUnknown(data['barcode']!, _barcodeMeta));
+    } else if (isInserting) {
+      context.missing(_barcodeMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {productId, barcode};
+  @override
+  FieldPackBarcodeRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FieldPackBarcodeRow(
+      productId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}product_id'])!,
+      orgId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}org_id'])!,
+      barcode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}barcode'])!,
+    );
+  }
+
+  @override
+  $FieldPackBarcodesTable createAlias(String alias) {
+    return $FieldPackBarcodesTable(attachedDatabase, alias);
+  }
+}
+
+class FieldPackBarcodeRow extends DataClass
+    implements Insertable<FieldPackBarcodeRow> {
+  final String productId;
+  final String orgId;
+  final String barcode;
+  const FieldPackBarcodeRow(
+      {required this.productId, required this.orgId, required this.barcode});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['product_id'] = Variable<String>(productId);
+    map['org_id'] = Variable<String>(orgId);
+    map['barcode'] = Variable<String>(barcode);
+    return map;
+  }
+
+  FieldPackBarcodesCompanion toCompanion(bool nullToAbsent) {
+    return FieldPackBarcodesCompanion(
+      productId: Value(productId),
+      orgId: Value(orgId),
+      barcode: Value(barcode),
+    );
+  }
+
+  factory FieldPackBarcodeRow.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FieldPackBarcodeRow(
+      productId: serializer.fromJson<String>(json['productId']),
+      orgId: serializer.fromJson<String>(json['orgId']),
+      barcode: serializer.fromJson<String>(json['barcode']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'productId': serializer.toJson<String>(productId),
+      'orgId': serializer.toJson<String>(orgId),
+      'barcode': serializer.toJson<String>(barcode),
+    };
+  }
+
+  FieldPackBarcodeRow copyWith(
+          {String? productId, String? orgId, String? barcode}) =>
+      FieldPackBarcodeRow(
+        productId: productId ?? this.productId,
+        orgId: orgId ?? this.orgId,
+        barcode: barcode ?? this.barcode,
+      );
+  FieldPackBarcodeRow copyWithCompanion(FieldPackBarcodesCompanion data) {
+    return FieldPackBarcodeRow(
+      productId: data.productId.present ? data.productId.value : this.productId,
+      orgId: data.orgId.present ? data.orgId.value : this.orgId,
+      barcode: data.barcode.present ? data.barcode.value : this.barcode,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FieldPackBarcodeRow(')
+          ..write('productId: $productId, ')
+          ..write('orgId: $orgId, ')
+          ..write('barcode: $barcode')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(productId, orgId, barcode);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FieldPackBarcodeRow &&
+          other.productId == this.productId &&
+          other.orgId == this.orgId &&
+          other.barcode == this.barcode);
+}
+
+class FieldPackBarcodesCompanion extends UpdateCompanion<FieldPackBarcodeRow> {
+  final Value<String> productId;
+  final Value<String> orgId;
+  final Value<String> barcode;
+  final Value<int> rowid;
+  const FieldPackBarcodesCompanion({
+    this.productId = const Value.absent(),
+    this.orgId = const Value.absent(),
+    this.barcode = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FieldPackBarcodesCompanion.insert({
+    required String productId,
+    required String orgId,
+    required String barcode,
+    this.rowid = const Value.absent(),
+  })  : productId = Value(productId),
+        orgId = Value(orgId),
+        barcode = Value(barcode);
+  static Insertable<FieldPackBarcodeRow> custom({
+    Expression<String>? productId,
+    Expression<String>? orgId,
+    Expression<String>? barcode,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (productId != null) 'product_id': productId,
+      if (orgId != null) 'org_id': orgId,
+      if (barcode != null) 'barcode': barcode,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FieldPackBarcodesCompanion copyWith(
+      {Value<String>? productId,
+      Value<String>? orgId,
+      Value<String>? barcode,
+      Value<int>? rowid}) {
+    return FieldPackBarcodesCompanion(
+      productId: productId ?? this.productId,
+      orgId: orgId ?? this.orgId,
+      barcode: barcode ?? this.barcode,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (productId.present) {
+      map['product_id'] = Variable<String>(productId.value);
+    }
+    if (orgId.present) {
+      map['org_id'] = Variable<String>(orgId.value);
+    }
+    if (barcode.present) {
+      map['barcode'] = Variable<String>(barcode.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FieldPackBarcodesCompanion(')
+          ..write('productId: $productId, ')
+          ..write('orgId: $orgId, ')
+          ..write('barcode: $barcode, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $FieldLastOrdersTable extends FieldLastOrders
+    with TableInfo<$FieldLastOrdersTable, FieldLastOrderRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FieldLastOrdersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _customerIdMeta =
+      const VerificationMeta('customerId');
+  @override
+  late final GeneratedColumn<String> customerId = GeneratedColumn<String>(
+      'customer_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _orgIdMeta = const VerificationMeta('orgId');
+  @override
+  late final GeneratedColumn<String> orgId = GeneratedColumn<String>(
+      'org_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _invoiceIdMeta =
+      const VerificationMeta('invoiceId');
+  @override
+  late final GeneratedColumn<String> invoiceId = GeneratedColumn<String>(
+      'invoice_id', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _invoiceDateMeta =
+      const VerificationMeta('invoiceDate');
+  @override
+  late final GeneratedColumn<DateTime> invoiceDate = GeneratedColumn<DateTime>(
+      'invoice_date', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _linesJsonMeta =
+      const VerificationMeta('linesJson');
+  @override
+  late final GeneratedColumn<String> linesJson = GeneratedColumn<String>(
+      'lines_json', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('[]'));
+  static const VerificationMeta _fetchedAtMeta =
+      const VerificationMeta('fetchedAt');
+  @override
+  late final GeneratedColumn<DateTime> fetchedAt = GeneratedColumn<DateTime>(
+      'fetched_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [customerId, orgId, invoiceId, invoiceDate, linesJson, fetchedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'field_last_orders';
+  @override
+  VerificationContext validateIntegrity(Insertable<FieldLastOrderRow> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('customer_id')) {
+      context.handle(
+          _customerIdMeta,
+          customerId.isAcceptableOrUnknown(
+              data['customer_id']!, _customerIdMeta));
+    } else if (isInserting) {
+      context.missing(_customerIdMeta);
+    }
+    if (data.containsKey('org_id')) {
+      context.handle(
+          _orgIdMeta, orgId.isAcceptableOrUnknown(data['org_id']!, _orgIdMeta));
+    } else if (isInserting) {
+      context.missing(_orgIdMeta);
+    }
+    if (data.containsKey('invoice_id')) {
+      context.handle(_invoiceIdMeta,
+          invoiceId.isAcceptableOrUnknown(data['invoice_id']!, _invoiceIdMeta));
+    }
+    if (data.containsKey('invoice_date')) {
+      context.handle(
+          _invoiceDateMeta,
+          invoiceDate.isAcceptableOrUnknown(
+              data['invoice_date']!, _invoiceDateMeta));
+    }
+    if (data.containsKey('lines_json')) {
+      context.handle(_linesJsonMeta,
+          linesJson.isAcceptableOrUnknown(data['lines_json']!, _linesJsonMeta));
+    }
+    if (data.containsKey('fetched_at')) {
+      context.handle(_fetchedAtMeta,
+          fetchedAt.isAcceptableOrUnknown(data['fetched_at']!, _fetchedAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {customerId};
+  @override
+  FieldLastOrderRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FieldLastOrderRow(
+      customerId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}customer_id'])!,
+      orgId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}org_id'])!,
+      invoiceId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}invoice_id']),
+      invoiceDate: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}invoice_date']),
+      linesJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}lines_json'])!,
+      fetchedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}fetched_at']),
+    );
+  }
+
+  @override
+  $FieldLastOrdersTable createAlias(String alias) {
+    return $FieldLastOrdersTable(attachedDatabase, alias);
+  }
+}
+
+class FieldLastOrderRow extends DataClass
+    implements Insertable<FieldLastOrderRow> {
+  final String customerId;
+  final String orgId;
+  final String? invoiceId;
+  final DateTime? invoiceDate;
+
+  /// JSON: [{"product_id": .., "qty": ..}] (pieces).
+  final String linesJson;
+  final DateTime? fetchedAt;
+  const FieldLastOrderRow(
+      {required this.customerId,
+      required this.orgId,
+      this.invoiceId,
+      this.invoiceDate,
+      required this.linesJson,
+      this.fetchedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['customer_id'] = Variable<String>(customerId);
+    map['org_id'] = Variable<String>(orgId);
+    if (!nullToAbsent || invoiceId != null) {
+      map['invoice_id'] = Variable<String>(invoiceId);
+    }
+    if (!nullToAbsent || invoiceDate != null) {
+      map['invoice_date'] = Variable<DateTime>(invoiceDate);
+    }
+    map['lines_json'] = Variable<String>(linesJson);
+    if (!nullToAbsent || fetchedAt != null) {
+      map['fetched_at'] = Variable<DateTime>(fetchedAt);
+    }
+    return map;
+  }
+
+  FieldLastOrdersCompanion toCompanion(bool nullToAbsent) {
+    return FieldLastOrdersCompanion(
+      customerId: Value(customerId),
+      orgId: Value(orgId),
+      invoiceId: invoiceId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(invoiceId),
+      invoiceDate: invoiceDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(invoiceDate),
+      linesJson: Value(linesJson),
+      fetchedAt: fetchedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fetchedAt),
+    );
+  }
+
+  factory FieldLastOrderRow.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FieldLastOrderRow(
+      customerId: serializer.fromJson<String>(json['customerId']),
+      orgId: serializer.fromJson<String>(json['orgId']),
+      invoiceId: serializer.fromJson<String?>(json['invoiceId']),
+      invoiceDate: serializer.fromJson<DateTime?>(json['invoiceDate']),
+      linesJson: serializer.fromJson<String>(json['linesJson']),
+      fetchedAt: serializer.fromJson<DateTime?>(json['fetchedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'customerId': serializer.toJson<String>(customerId),
+      'orgId': serializer.toJson<String>(orgId),
+      'invoiceId': serializer.toJson<String?>(invoiceId),
+      'invoiceDate': serializer.toJson<DateTime?>(invoiceDate),
+      'linesJson': serializer.toJson<String>(linesJson),
+      'fetchedAt': serializer.toJson<DateTime?>(fetchedAt),
+    };
+  }
+
+  FieldLastOrderRow copyWith(
+          {String? customerId,
+          String? orgId,
+          Value<String?> invoiceId = const Value.absent(),
+          Value<DateTime?> invoiceDate = const Value.absent(),
+          String? linesJson,
+          Value<DateTime?> fetchedAt = const Value.absent()}) =>
+      FieldLastOrderRow(
+        customerId: customerId ?? this.customerId,
+        orgId: orgId ?? this.orgId,
+        invoiceId: invoiceId.present ? invoiceId.value : this.invoiceId,
+        invoiceDate: invoiceDate.present ? invoiceDate.value : this.invoiceDate,
+        linesJson: linesJson ?? this.linesJson,
+        fetchedAt: fetchedAt.present ? fetchedAt.value : this.fetchedAt,
+      );
+  FieldLastOrderRow copyWithCompanion(FieldLastOrdersCompanion data) {
+    return FieldLastOrderRow(
+      customerId:
+          data.customerId.present ? data.customerId.value : this.customerId,
+      orgId: data.orgId.present ? data.orgId.value : this.orgId,
+      invoiceId: data.invoiceId.present ? data.invoiceId.value : this.invoiceId,
+      invoiceDate:
+          data.invoiceDate.present ? data.invoiceDate.value : this.invoiceDate,
+      linesJson: data.linesJson.present ? data.linesJson.value : this.linesJson,
+      fetchedAt: data.fetchedAt.present ? data.fetchedAt.value : this.fetchedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FieldLastOrderRow(')
+          ..write('customerId: $customerId, ')
+          ..write('orgId: $orgId, ')
+          ..write('invoiceId: $invoiceId, ')
+          ..write('invoiceDate: $invoiceDate, ')
+          ..write('linesJson: $linesJson, ')
+          ..write('fetchedAt: $fetchedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      customerId, orgId, invoiceId, invoiceDate, linesJson, fetchedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FieldLastOrderRow &&
+          other.customerId == this.customerId &&
+          other.orgId == this.orgId &&
+          other.invoiceId == this.invoiceId &&
+          other.invoiceDate == this.invoiceDate &&
+          other.linesJson == this.linesJson &&
+          other.fetchedAt == this.fetchedAt);
+}
+
+class FieldLastOrdersCompanion extends UpdateCompanion<FieldLastOrderRow> {
+  final Value<String> customerId;
+  final Value<String> orgId;
+  final Value<String?> invoiceId;
+  final Value<DateTime?> invoiceDate;
+  final Value<String> linesJson;
+  final Value<DateTime?> fetchedAt;
+  final Value<int> rowid;
+  const FieldLastOrdersCompanion({
+    this.customerId = const Value.absent(),
+    this.orgId = const Value.absent(),
+    this.invoiceId = const Value.absent(),
+    this.invoiceDate = const Value.absent(),
+    this.linesJson = const Value.absent(),
+    this.fetchedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FieldLastOrdersCompanion.insert({
+    required String customerId,
+    required String orgId,
+    this.invoiceId = const Value.absent(),
+    this.invoiceDate = const Value.absent(),
+    this.linesJson = const Value.absent(),
+    this.fetchedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : customerId = Value(customerId),
+        orgId = Value(orgId);
+  static Insertable<FieldLastOrderRow> custom({
+    Expression<String>? customerId,
+    Expression<String>? orgId,
+    Expression<String>? invoiceId,
+    Expression<DateTime>? invoiceDate,
+    Expression<String>? linesJson,
+    Expression<DateTime>? fetchedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (customerId != null) 'customer_id': customerId,
+      if (orgId != null) 'org_id': orgId,
+      if (invoiceId != null) 'invoice_id': invoiceId,
+      if (invoiceDate != null) 'invoice_date': invoiceDate,
+      if (linesJson != null) 'lines_json': linesJson,
+      if (fetchedAt != null) 'fetched_at': fetchedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FieldLastOrdersCompanion copyWith(
+      {Value<String>? customerId,
+      Value<String>? orgId,
+      Value<String?>? invoiceId,
+      Value<DateTime?>? invoiceDate,
+      Value<String>? linesJson,
+      Value<DateTime?>? fetchedAt,
+      Value<int>? rowid}) {
+    return FieldLastOrdersCompanion(
+      customerId: customerId ?? this.customerId,
+      orgId: orgId ?? this.orgId,
+      invoiceId: invoiceId ?? this.invoiceId,
+      invoiceDate: invoiceDate ?? this.invoiceDate,
+      linesJson: linesJson ?? this.linesJson,
+      fetchedAt: fetchedAt ?? this.fetchedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (customerId.present) {
+      map['customer_id'] = Variable<String>(customerId.value);
+    }
+    if (orgId.present) {
+      map['org_id'] = Variable<String>(orgId.value);
+    }
+    if (invoiceId.present) {
+      map['invoice_id'] = Variable<String>(invoiceId.value);
+    }
+    if (invoiceDate.present) {
+      map['invoice_date'] = Variable<DateTime>(invoiceDate.value);
+    }
+    if (linesJson.present) {
+      map['lines_json'] = Variable<String>(linesJson.value);
+    }
+    if (fetchedAt.present) {
+      map['fetched_at'] = Variable<DateTime>(fetchedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FieldLastOrdersCompanion(')
+          ..write('customerId: $customerId, ')
+          ..write('orgId: $orgId, ')
+          ..write('invoiceId: $invoiceId, ')
+          ..write('invoiceDate: $invoiceDate, ')
+          ..write('linesJson: $linesJson, ')
+          ..write('fetchedAt: $fetchedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -10884,6 +12493,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $FieldOrdersTable fieldOrders = $FieldOrdersTable(this);
   late final $FieldOrderItemsTable fieldOrderItems =
       $FieldOrderItemsTable(this);
+  late final $SpecFamiliesTable specFamilies = $SpecFamiliesTable(this);
+  late final $FieldStockTable fieldStock = $FieldStockTable(this);
+  late final $FieldPackBarcodesTable fieldPackBarcodes =
+      $FieldPackBarcodesTable(this);
+  late final $FieldLastOrdersTable fieldLastOrders =
+      $FieldLastOrdersTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -10909,7 +12524,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         placementAudits,
         catalogProducts,
         fieldOrders,
-        fieldOrderItems
+        fieldOrderItems,
+        specFamilies,
+        fieldStock,
+        fieldPackBarcodes,
+        fieldLastOrders
       ];
 }
 
@@ -10955,10 +12574,9 @@ final class $$CustomersTableReferences
   $$CustomersTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static MultiTypedResultKey<$RouteStopsTable, List<RouteStopsData>>
-      _routeStopsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
-          db.routeStops,
-          aliasName:
-              $_aliasNameGenerator(db.customers.id, db.routeStops.customerId));
+      _routeStopsRefsTable(_$AppDatabase db) =>
+          MultiTypedResultKey.fromTable(db.routeStops,
+              aliasName: 'customers__id__route_stops__customer_id');
 
   $$RouteStopsTableProcessedTableManager get routeStopsRefs {
     final manager = $$RouteStopsTableTableManager($_db, $_db.routeStops)
@@ -10970,10 +12588,9 @@ final class $$CustomersTableReferences
   }
 
   static MultiTypedResultKey<$TripStopsTable, List<TripStopsData>>
-      _tripStopsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
-          db.tripStops,
-          aliasName:
-              $_aliasNameGenerator(db.customers.id, db.tripStops.customerId));
+      _tripStopsRefsTable(_$AppDatabase db) =>
+          MultiTypedResultKey.fromTable(db.tripStops,
+              aliasName: 'customers__id__trip_stops__customer_id');
 
   $$TripStopsTableProcessedTableManager get tripStopsRefs {
     final manager = $$TripStopsTableTableManager($_db, $_db.tripStops)
@@ -10987,8 +12604,7 @@ final class $$CustomersTableReferences
   static MultiTypedResultKey<$VisitsTable, List<VisitsData>> _visitsRefsTable(
           _$AppDatabase db) =>
       MultiTypedResultKey.fromTable(db.visits,
-          aliasName:
-              $_aliasNameGenerator(db.customers.id, db.visits.customerId));
+          aliasName: 'customers__id__visits__customer_id');
 
   $$VisitsTableProcessedTableManager get visitsRefs {
     final manager = $$VisitsTableTableManager($_db, $_db.visits)
@@ -11389,7 +13005,7 @@ class $$CustomersTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable(table),
+                    e.readTable<$CustomersTable, CustomersData>(table),
                     $$CustomersTableReferences(db, table, e)
                   ))
               .toList(),
@@ -11408,43 +13024,40 @@ class $$CustomersTableTableManager extends RootTableManager<
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (routeStopsRefs)
-                    await $_getPrefetchedData<CustomersData, $CustomersTable,
-                            RouteStopsData>(
+                    await $_getPrefetchedDataByColumns<CustomersData,
+                            $CustomersTable, RouteStopsData, $RouteStopsTable>(
                         currentTable: table,
                         referencedTable:
                             $$CustomersTableReferences._routeStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$CustomersTableReferences(db, table, p0)
                                 .routeStopsRefs,
-                        referencedItemsForCurrentItem:
-                            (item, referencedItems) => referencedItems
-                                .where((e) => e.customerId == item.id),
+                        currentColumn: 'id',
+                        referencedColumn: 'customer_id',
                         typedResults: items),
                   if (tripStopsRefs)
-                    await $_getPrefetchedData<CustomersData, $CustomersTable,
-                            TripStopsData>(
+                    await $_getPrefetchedDataByColumns<CustomersData,
+                            $CustomersTable, TripStopsData, $TripStopsTable>(
                         currentTable: table,
                         referencedTable:
                             $$CustomersTableReferences._tripStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$CustomersTableReferences(db, table, p0)
                                 .tripStopsRefs,
-                        referencedItemsForCurrentItem:
-                            (item, referencedItems) => referencedItems
-                                .where((e) => e.customerId == item.id),
+                        currentColumn: 'id',
+                        referencedColumn: 'customer_id',
                         typedResults: items),
                   if (visitsRefs)
-                    await $_getPrefetchedData<CustomersData, $CustomersTable,
-                            VisitsData>(
+                    await $_getPrefetchedDataByColumns<CustomersData,
+                            $CustomersTable, VisitsData, $VisitsTable>(
                         currentTable: table,
                         referencedTable:
                             $$CustomersTableReferences._visitsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$CustomersTableReferences(db, table, p0)
                                 .visitsRefs,
-                        referencedItemsForCurrentItem:
-                            (item, referencedItems) => referencedItems
-                                .where((e) => e.customerId == item.id),
+                        currentColumn: 'id',
+                        referencedColumn: 'customer_id',
                         typedResults: items)
                 ];
               },
@@ -11497,8 +13110,7 @@ final class $$SalesRoutesTableTableReferences extends BaseReferences<
   static MultiTypedResultKey<$RouteStopsTable, List<RouteStopsData>>
       _routeStopsRefsTable(_$AppDatabase db) =>
           MultiTypedResultKey.fromTable(db.routeStops,
-              aliasName: $_aliasNameGenerator(
-                  db.salesRoutesTable.id, db.routeStops.routeId));
+              aliasName: 'sales_routes__id__route_stops__route_id');
 
   $$RouteStopsTableProcessedTableManager get routeStopsRefs {
     final manager = $$RouteStopsTableTableManager($_db, $_db.routeStops)
@@ -11710,7 +13322,7 @@ class $$SalesRoutesTableTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable(table),
+                    e.readTable<$SalesRoutesTableTable, SalesRoutesData>(table),
                     $$SalesRoutesTableTableReferences(db, table, e)
                   ))
               .toList(),
@@ -11722,17 +13334,19 @@ class $$SalesRoutesTableTableTableManager extends RootTableManager<
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (routeStopsRefs)
-                    await $_getPrefetchedData<SalesRoutesData,
-                            $SalesRoutesTableTable, RouteStopsData>(
+                    await $_getPrefetchedDataByColumns<
+                            SalesRoutesData,
+                            $SalesRoutesTableTable,
+                            RouteStopsData,
+                            $RouteStopsTable>(
                         currentTable: table,
                         referencedTable: $$SalesRoutesTableTableReferences
                             ._routeStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$SalesRoutesTableTableReferences(db, table, p0)
                                 .routeStopsRefs,
-                        referencedItemsForCurrentItem: (item,
-                                referencedItems) =>
-                            referencedItems.where((e) => e.routeId == item.id),
+                        currentColumn: 'id',
+                        referencedColumn: 'route_id',
                         typedResults: items)
                 ];
               },
@@ -11771,8 +13385,8 @@ final class $$RouteStopsTableReferences
   $$RouteStopsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static $SalesRoutesTableTable _routeIdTable(_$AppDatabase db) =>
-      db.salesRoutesTable.createAlias(
-          $_aliasNameGenerator(db.routeStops.routeId, db.salesRoutesTable.id));
+      db.salesRoutesTable
+          .createAlias('route_stops__route_id__sales_routes__id');
 
   $$SalesRoutesTableTableProcessedTableManager get routeId {
     final $_column = $_itemColumn<String>('route_id')!;
@@ -11787,8 +13401,7 @@ final class $$RouteStopsTableReferences
   }
 
   static $CustomersTable _customerIdTable(_$AppDatabase db) =>
-      db.customers.createAlias(
-          $_aliasNameGenerator(db.routeStops.customerId, db.customers.id));
+      db.customers.createAlias('route_stops__customer_id__customers__id');
 
   $$CustomersTableProcessedTableManager get customerId {
     final $_column = $_itemColumn<String>('customer_id')!;
@@ -12009,7 +13622,7 @@ class $$RouteStopsTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable(table),
+                    e.readTable<$RouteStopsTable, RouteStopsData>(table),
                     $$RouteStopsTableReferences(db, table, e)
                   ))
               .toList(),
@@ -12115,9 +13728,9 @@ final class $$TripsTableReferences
   $$TripsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static MultiTypedResultKey<$TripStopsTable, List<TripStopsData>>
-      _tripStopsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
-          db.tripStops,
-          aliasName: $_aliasNameGenerator(db.trips.id, db.tripStops.tripId));
+      _tripStopsRefsTable(_$AppDatabase db) =>
+          MultiTypedResultKey.fromTable(db.tripStops,
+              aliasName: 'trips__id__trip_stops__trip_id');
 
   $$TripStopsTableProcessedTableManager get tripStopsRefs {
     final manager = $$TripStopsTableTableManager($_db, $_db.tripStops)
@@ -12131,7 +13744,7 @@ final class $$TripsTableReferences
   static MultiTypedResultKey<$VisitsTable, List<VisitsData>> _visitsRefsTable(
           _$AppDatabase db) =>
       MultiTypedResultKey.fromTable(db.visits,
-          aliasName: $_aliasNameGenerator(db.trips.id, db.visits.tripId));
+          aliasName: 'trips__id__visits__trip_id');
 
   $$VisitsTableProcessedTableManager get visitsRefs {
     final manager = $$VisitsTableTableManager($_db, $_db.visits)
@@ -12486,8 +14099,10 @@ class $$TripsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) =>
-                  (e.readTable(table), $$TripsTableReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$TripsTable, TripsData>(table),
+                    $$TripsTableReferences(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: ({tripStopsRefs = false, visitsRefs = false}) {
             return PrefetchHooks(
@@ -12500,28 +14115,26 @@ class $$TripsTableTableManager extends RootTableManager<
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (tripStopsRefs)
-                    await $_getPrefetchedData<TripsData, $TripsTable,
-                            TripStopsData>(
+                    await $_getPrefetchedDataByColumns<TripsData, $TripsTable,
+                            TripStopsData, $TripStopsTable>(
                         currentTable: table,
                         referencedTable:
                             $$TripsTableReferences._tripStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$TripsTableReferences(db, table, p0).tripStopsRefs,
-                        referencedItemsForCurrentItem: (item,
-                                referencedItems) =>
-                            referencedItems.where((e) => e.tripId == item.id),
+                        currentColumn: 'id',
+                        referencedColumn: 'trip_id',
                         typedResults: items),
                   if (visitsRefs)
-                    await $_getPrefetchedData<TripsData, $TripsTable,
-                            VisitsData>(
+                    await $_getPrefetchedDataByColumns<TripsData, $TripsTable,
+                            VisitsData, $VisitsTable>(
                         currentTable: table,
                         referencedTable:
                             $$TripsTableReferences._visitsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$TripsTableReferences(db, table, p0).visitsRefs,
-                        referencedItemsForCurrentItem: (item,
-                                referencedItems) =>
-                            referencedItems.where((e) => e.tripId == item.id),
+                        currentColumn: 'id',
+                        referencedColumn: 'trip_id',
                         typedResults: items)
                 ];
               },
@@ -12559,8 +14172,8 @@ final class $$TripStopsTableReferences
     extends BaseReferences<_$AppDatabase, $TripStopsTable, TripStopsData> {
   $$TripStopsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
-  static $TripsTable _tripIdTable(_$AppDatabase db) => db.trips
-      .createAlias($_aliasNameGenerator(db.tripStops.tripId, db.trips.id));
+  static $TripsTable _tripIdTable(_$AppDatabase db) =>
+      db.trips.createAlias('trip_stops__trip_id__trips__id');
 
   $$TripsTableProcessedTableManager get tripId {
     final $_column = $_itemColumn<String>('trip_id')!;
@@ -12574,8 +14187,7 @@ final class $$TripStopsTableReferences
   }
 
   static $CustomersTable _customerIdTable(_$AppDatabase db) =>
-      db.customers.createAlias(
-          $_aliasNameGenerator(db.tripStops.customerId, db.customers.id));
+      db.customers.createAlias('trip_stops__customer_id__customers__id');
 
   $$CustomersTableProcessedTableManager get customerId {
     final $_column = $_itemColumn<String>('customer_id')!;
@@ -12796,7 +14408,7 @@ class $$TripStopsTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable(table),
+                    e.readTable<$TripStopsTable, TripStopsData>(table),
                     $$TripStopsTableReferences(db, table, e)
                   ))
               .toList(),
@@ -12908,7 +14520,7 @@ final class $$VisitsTableReferences
   $$VisitsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static $TripsTable _tripIdTable(_$AppDatabase db) =>
-      db.trips.createAlias($_aliasNameGenerator(db.visits.tripId, db.trips.id));
+      db.trips.createAlias('visits__trip_id__trips__id');
 
   $$TripsTableProcessedTableManager get tripId {
     final $_column = $_itemColumn<String>('trip_id')!;
@@ -12921,8 +14533,8 @@ final class $$VisitsTableReferences
         manager.$state.copyWith(prefetchedData: [item]));
   }
 
-  static $CustomersTable _customerIdTable(_$AppDatabase db) => db.customers
-      .createAlias($_aliasNameGenerator(db.visits.customerId, db.customers.id));
+  static $CustomersTable _customerIdTable(_$AppDatabase db) =>
+      db.customers.createAlias('visits__customer_id__customers__id');
 
   $$CustomersTableProcessedTableManager get customerId {
     final $_column = $_itemColumn<String>('customer_id')!;
@@ -13344,8 +14956,10 @@ class $$VisitsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) =>
-                  (e.readTable(table), $$VisitsTableReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$VisitsTable, VisitsData>(table),
+                    $$VisitsTableReferences(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: ({tripId = false, customerId = false}) {
             return PrefetchHooks(
@@ -13511,7 +15125,11 @@ class $$AppConfigTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$AppConfigTable, AppConfigData>(table),
+                    BaseReferences<_$AppDatabase, $AppConfigTable,
+                        AppConfigData>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -13772,7 +15390,11 @@ class $$AuditLogsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$AuditLogsTable, AuditLogData>(table),
+                    BaseReferences<_$AppDatabase, $AuditLogsTable,
+                        AuditLogData>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -14063,7 +15685,11 @@ class $$UsersTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$UsersTable, UsersData>(table),
+                    BaseReferences<_$AppDatabase, $UsersTable, UsersData>(
+                        db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -14220,7 +15846,12 @@ class $$RouteAssignmentsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$RouteAssignmentsTable, RouteAssignmentsData>(
+                        table),
+                    BaseReferences<_$AppDatabase, $RouteAssignmentsTable,
+                        RouteAssignmentsData>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -14484,7 +16115,11 @@ class $$UploadQueueTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$UploadQueueTable, UploadQueueData>(table),
+                    BaseReferences<_$AppDatabase, $UploadQueueTable,
+                        UploadQueueData>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -14792,7 +16427,11 @@ class $$DeliveriesTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$DeliveriesTable, DeliveriesData>(table),
+                    BaseReferences<_$AppDatabase, $DeliveriesTable,
+                        DeliveriesData>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15278,7 +16917,11 @@ class $$DeliveryStopsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$DeliveryStopsTable, DeliveryStopsData>(table),
+                    BaseReferences<_$AppDatabase, $DeliveryStopsTable,
+                        DeliveryStopsData>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15460,7 +17103,11 @@ class $$OrgsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$OrgsTable, OrgsData>(table),
+                    BaseReferences<_$AppDatabase, $OrgsTable, OrgsData>(
+                        db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15664,7 +17311,12 @@ class $$CompetitorCategoriesTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$CompetitorCategoriesTable,
+                        CompetitorCategoryRow>(table),
+                    BaseReferences<_$AppDatabase, $CompetitorCategoriesTable,
+                        CompetitorCategoryRow>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15879,7 +17531,11 @@ class $$ProductsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$ProductsTable, ProductRow>(table),
+                    BaseReferences<_$AppDatabase, $ProductsTable, ProductRow>(
+                        db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16145,7 +17801,12 @@ class $$CompetitorSpottingsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$CompetitorSpottingsTable,
+                        CompetitorSpottingRow>(table),
+                    BaseReferences<_$AppDatabase, $CompetitorSpottingsTable,
+                        CompetitorSpottingRow>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16382,7 +18043,12 @@ class $$PlacementAuditsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$PlacementAuditsTable, PlacementAuditRow>(
+                        table),
+                    BaseReferences<_$AppDatabase, $PlacementAuditsTable,
+                        PlacementAuditRow>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16415,6 +18081,12 @@ typedef $$CatalogProductsTableCreateCompanionBuilder = CatalogProductsCompanion
   Value<bool> isActive,
   Value<DateTime?> updatedAt,
   Value<String> syncStatus,
+  Value<String?> barcode,
+  Value<int?> unitsPerCarton,
+  Value<String?> packName,
+  Value<String?> specFamilyId,
+  Value<String?> specRow,
+  Value<String?> specCol,
   Value<int> rowid,
 });
 typedef $$CatalogProductsTableUpdateCompanionBuilder = CatalogProductsCompanion
@@ -16429,6 +18101,12 @@ typedef $$CatalogProductsTableUpdateCompanionBuilder = CatalogProductsCompanion
   Value<bool> isActive,
   Value<DateTime?> updatedAt,
   Value<String> syncStatus,
+  Value<String?> barcode,
+  Value<int?> unitsPerCarton,
+  Value<String?> packName,
+  Value<String?> specFamilyId,
+  Value<String?> specRow,
+  Value<String?> specCol,
   Value<int> rowid,
 });
 
@@ -16471,6 +18149,25 @@ class $$CatalogProductsTableFilterComposer
 
   ColumnFilters<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get barcode => $composableBuilder(
+      column: $table.barcode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get unitsPerCarton => $composableBuilder(
+      column: $table.unitsPerCarton,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get packName => $composableBuilder(
+      column: $table.packName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get specFamilyId => $composableBuilder(
+      column: $table.specFamilyId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get specRow => $composableBuilder(
+      column: $table.specRow, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get specCol => $composableBuilder(
+      column: $table.specCol, builder: (column) => ColumnFilters(column));
 }
 
 class $$CatalogProductsTableOrderingComposer
@@ -16513,6 +18210,26 @@ class $$CatalogProductsTableOrderingComposer
 
   ColumnOrderings<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get barcode => $composableBuilder(
+      column: $table.barcode, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get unitsPerCarton => $composableBuilder(
+      column: $table.unitsPerCarton,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get packName => $composableBuilder(
+      column: $table.packName, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get specFamilyId => $composableBuilder(
+      column: $table.specFamilyId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get specRow => $composableBuilder(
+      column: $table.specRow, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get specCol => $composableBuilder(
+      column: $table.specCol, builder: (column) => ColumnOrderings(column));
 }
 
 class $$CatalogProductsTableAnnotationComposer
@@ -16553,6 +18270,24 @@ class $$CatalogProductsTableAnnotationComposer
 
   GeneratedColumn<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => column);
+
+  GeneratedColumn<String> get barcode =>
+      $composableBuilder(column: $table.barcode, builder: (column) => column);
+
+  GeneratedColumn<int> get unitsPerCarton => $composableBuilder(
+      column: $table.unitsPerCarton, builder: (column) => column);
+
+  GeneratedColumn<String> get packName =>
+      $composableBuilder(column: $table.packName, builder: (column) => column);
+
+  GeneratedColumn<String> get specFamilyId => $composableBuilder(
+      column: $table.specFamilyId, builder: (column) => column);
+
+  GeneratedColumn<String> get specRow =>
+      $composableBuilder(column: $table.specRow, builder: (column) => column);
+
+  GeneratedColumn<String> get specCol =>
+      $composableBuilder(column: $table.specCol, builder: (column) => column);
 }
 
 class $$CatalogProductsTableTableManager extends RootTableManager<
@@ -16592,6 +18327,12 @@ class $$CatalogProductsTableTableManager extends RootTableManager<
             Value<bool> isActive = const Value.absent(),
             Value<DateTime?> updatedAt = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
+            Value<String?> barcode = const Value.absent(),
+            Value<int?> unitsPerCarton = const Value.absent(),
+            Value<String?> packName = const Value.absent(),
+            Value<String?> specFamilyId = const Value.absent(),
+            Value<String?> specRow = const Value.absent(),
+            Value<String?> specCol = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               CatalogProductsCompanion(
@@ -16605,6 +18346,12 @@ class $$CatalogProductsTableTableManager extends RootTableManager<
             isActive: isActive,
             updatedAt: updatedAt,
             syncStatus: syncStatus,
+            barcode: barcode,
+            unitsPerCarton: unitsPerCarton,
+            packName: packName,
+            specFamilyId: specFamilyId,
+            specRow: specRow,
+            specCol: specCol,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -16618,6 +18365,12 @@ class $$CatalogProductsTableTableManager extends RootTableManager<
             Value<bool> isActive = const Value.absent(),
             Value<DateTime?> updatedAt = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
+            Value<String?> barcode = const Value.absent(),
+            Value<int?> unitsPerCarton = const Value.absent(),
+            Value<String?> packName = const Value.absent(),
+            Value<String?> specFamilyId = const Value.absent(),
+            Value<String?> specRow = const Value.absent(),
+            Value<String?> specCol = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               CatalogProductsCompanion.insert(
@@ -16631,10 +18384,21 @@ class $$CatalogProductsTableTableManager extends RootTableManager<
             isActive: isActive,
             updatedAt: updatedAt,
             syncStatus: syncStatus,
+            barcode: barcode,
+            unitsPerCarton: unitsPerCarton,
+            packName: packName,
+            specFamilyId: specFamilyId,
+            specRow: specRow,
+            specCol: specCol,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$CatalogProductsTable, CatalogProductRow>(
+                        table),
+                    BaseReferences<_$AppDatabase, $CatalogProductsTable,
+                        CatalogProductRow>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16665,6 +18429,7 @@ typedef $$FieldOrdersTableCreateCompanionBuilder = FieldOrdersCompanion
   Value<String?> notes,
   required DateTime createdAt,
   Value<String> syncStatus,
+  Value<String?> freeItemsJson,
   Value<int> rowid,
 });
 typedef $$FieldOrdersTableUpdateCompanionBuilder = FieldOrdersCompanion
@@ -16677,6 +18442,7 @@ typedef $$FieldOrdersTableUpdateCompanionBuilder = FieldOrdersCompanion
   Value<String?> notes,
   Value<DateTime> createdAt,
   Value<String> syncStatus,
+  Value<String?> freeItemsJson,
   Value<int> rowid,
 });
 
@@ -16712,6 +18478,9 @@ class $$FieldOrdersTableFilterComposer
 
   ColumnFilters<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get freeItemsJson => $composableBuilder(
+      column: $table.freeItemsJson, builder: (column) => ColumnFilters(column));
 }
 
 class $$FieldOrdersTableOrderingComposer
@@ -16747,6 +18516,10 @@ class $$FieldOrdersTableOrderingComposer
 
   ColumnOrderings<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get freeItemsJson => $composableBuilder(
+      column: $table.freeItemsJson,
+      builder: (column) => ColumnOrderings(column));
 }
 
 class $$FieldOrdersTableAnnotationComposer
@@ -16781,6 +18554,9 @@ class $$FieldOrdersTableAnnotationComposer
 
   GeneratedColumn<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => column);
+
+  GeneratedColumn<String> get freeItemsJson => $composableBuilder(
+      column: $table.freeItemsJson, builder: (column) => column);
 }
 
 class $$FieldOrdersTableTableManager extends RootTableManager<
@@ -16817,6 +18593,7 @@ class $$FieldOrdersTableTableManager extends RootTableManager<
             Value<String?> notes = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
+            Value<String?> freeItemsJson = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               FieldOrdersCompanion(
@@ -16828,6 +18605,7 @@ class $$FieldOrdersTableTableManager extends RootTableManager<
             notes: notes,
             createdAt: createdAt,
             syncStatus: syncStatus,
+            freeItemsJson: freeItemsJson,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -16839,6 +18617,7 @@ class $$FieldOrdersTableTableManager extends RootTableManager<
             Value<String?> notes = const Value.absent(),
             required DateTime createdAt,
             Value<String> syncStatus = const Value.absent(),
+            Value<String?> freeItemsJson = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               FieldOrdersCompanion.insert(
@@ -16850,10 +18629,15 @@ class $$FieldOrdersTableTableManager extends RootTableManager<
             notes: notes,
             createdAt: createdAt,
             syncStatus: syncStatus,
+            freeItemsJson: freeItemsJson,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$FieldOrdersTable, FieldOrderRow>(table),
+                    BaseReferences<_$AppDatabase, $FieldOrdersTable,
+                        FieldOrderRow>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -17059,7 +18843,12 @@ class $$FieldOrderItemsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map((e) => (
+                    e.readTable<$FieldOrderItemsTable, FieldOrderItemRow>(
+                        table),
+                    BaseReferences<_$AppDatabase, $FieldOrderItemsTable,
+                        FieldOrderItemRow>(db, table, e)
+                  ))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -17079,6 +18868,736 @@ typedef $$FieldOrderItemsTableProcessedTableManager = ProcessedTableManager<
       BaseReferences<_$AppDatabase, $FieldOrderItemsTable, FieldOrderItemRow>
     ),
     FieldOrderItemRow,
+    PrefetchHooks Function()>;
+typedef $$SpecFamiliesTableCreateCompanionBuilder = SpecFamiliesCompanion
+    Function({
+  required String id,
+  required String orgId,
+  required String name,
+  Value<String> rowsLabel,
+  Value<String> colsLabel,
+  Value<String> rowOrderJson,
+  Value<String> colOrderJson,
+  Value<bool> isActive,
+  Value<int> rowid,
+});
+typedef $$SpecFamiliesTableUpdateCompanionBuilder = SpecFamiliesCompanion
+    Function({
+  Value<String> id,
+  Value<String> orgId,
+  Value<String> name,
+  Value<String> rowsLabel,
+  Value<String> colsLabel,
+  Value<String> rowOrderJson,
+  Value<String> colOrderJson,
+  Value<bool> isActive,
+  Value<int> rowid,
+});
+
+class $$SpecFamiliesTableFilterComposer
+    extends Composer<_$AppDatabase, $SpecFamiliesTable> {
+  $$SpecFamiliesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get name => $composableBuilder(
+      column: $table.name, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get rowsLabel => $composableBuilder(
+      column: $table.rowsLabel, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get colsLabel => $composableBuilder(
+      column: $table.colsLabel, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get rowOrderJson => $composableBuilder(
+      column: $table.rowOrderJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get colOrderJson => $composableBuilder(
+      column: $table.colOrderJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get isActive => $composableBuilder(
+      column: $table.isActive, builder: (column) => ColumnFilters(column));
+}
+
+class $$SpecFamiliesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SpecFamiliesTable> {
+  $$SpecFamiliesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get name => $composableBuilder(
+      column: $table.name, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get rowsLabel => $composableBuilder(
+      column: $table.rowsLabel, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get colsLabel => $composableBuilder(
+      column: $table.colsLabel, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get rowOrderJson => $composableBuilder(
+      column: $table.rowOrderJson,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get colOrderJson => $composableBuilder(
+      column: $table.colOrderJson,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get isActive => $composableBuilder(
+      column: $table.isActive, builder: (column) => ColumnOrderings(column));
+}
+
+class $$SpecFamiliesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SpecFamiliesTable> {
+  $$SpecFamiliesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get orgId =>
+      $composableBuilder(column: $table.orgId, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get rowsLabel =>
+      $composableBuilder(column: $table.rowsLabel, builder: (column) => column);
+
+  GeneratedColumn<String> get colsLabel =>
+      $composableBuilder(column: $table.colsLabel, builder: (column) => column);
+
+  GeneratedColumn<String> get rowOrderJson => $composableBuilder(
+      column: $table.rowOrderJson, builder: (column) => column);
+
+  GeneratedColumn<String> get colOrderJson => $composableBuilder(
+      column: $table.colOrderJson, builder: (column) => column);
+
+  GeneratedColumn<bool> get isActive =>
+      $composableBuilder(column: $table.isActive, builder: (column) => column);
+}
+
+class $$SpecFamiliesTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $SpecFamiliesTable,
+    SpecFamilyRow,
+    $$SpecFamiliesTableFilterComposer,
+    $$SpecFamiliesTableOrderingComposer,
+    $$SpecFamiliesTableAnnotationComposer,
+    $$SpecFamiliesTableCreateCompanionBuilder,
+    $$SpecFamiliesTableUpdateCompanionBuilder,
+    (
+      SpecFamilyRow,
+      BaseReferences<_$AppDatabase, $SpecFamiliesTable, SpecFamilyRow>
+    ),
+    SpecFamilyRow,
+    PrefetchHooks Function()> {
+  $$SpecFamiliesTableTableManager(_$AppDatabase db, $SpecFamiliesTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SpecFamiliesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SpecFamiliesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SpecFamiliesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> orgId = const Value.absent(),
+            Value<String> name = const Value.absent(),
+            Value<String> rowsLabel = const Value.absent(),
+            Value<String> colsLabel = const Value.absent(),
+            Value<String> rowOrderJson = const Value.absent(),
+            Value<String> colOrderJson = const Value.absent(),
+            Value<bool> isActive = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              SpecFamiliesCompanion(
+            id: id,
+            orgId: orgId,
+            name: name,
+            rowsLabel: rowsLabel,
+            colsLabel: colsLabel,
+            rowOrderJson: rowOrderJson,
+            colOrderJson: colOrderJson,
+            isActive: isActive,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String orgId,
+            required String name,
+            Value<String> rowsLabel = const Value.absent(),
+            Value<String> colsLabel = const Value.absent(),
+            Value<String> rowOrderJson = const Value.absent(),
+            Value<String> colOrderJson = const Value.absent(),
+            Value<bool> isActive = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              SpecFamiliesCompanion.insert(
+            id: id,
+            orgId: orgId,
+            name: name,
+            rowsLabel: rowsLabel,
+            colsLabel: colsLabel,
+            rowOrderJson: rowOrderJson,
+            colOrderJson: colOrderJson,
+            isActive: isActive,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable<$SpecFamiliesTable, SpecFamilyRow>(table),
+                    BaseReferences<_$AppDatabase, $SpecFamiliesTable,
+                        SpecFamilyRow>(db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$SpecFamiliesTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $SpecFamiliesTable,
+    SpecFamilyRow,
+    $$SpecFamiliesTableFilterComposer,
+    $$SpecFamiliesTableOrderingComposer,
+    $$SpecFamiliesTableAnnotationComposer,
+    $$SpecFamiliesTableCreateCompanionBuilder,
+    $$SpecFamiliesTableUpdateCompanionBuilder,
+    (
+      SpecFamilyRow,
+      BaseReferences<_$AppDatabase, $SpecFamiliesTable, SpecFamilyRow>
+    ),
+    SpecFamilyRow,
+    PrefetchHooks Function()>;
+typedef $$FieldStockTableCreateCompanionBuilder = FieldStockCompanion Function({
+  required String productId,
+  required String orgId,
+  Value<double> qty,
+  Value<DateTime?> updatedAt,
+  Value<int> rowid,
+});
+typedef $$FieldStockTableUpdateCompanionBuilder = FieldStockCompanion Function({
+  Value<String> productId,
+  Value<String> orgId,
+  Value<double> qty,
+  Value<DateTime?> updatedAt,
+  Value<int> rowid,
+});
+
+class $$FieldStockTableFilterComposer
+    extends Composer<_$AppDatabase, $FieldStockTable> {
+  $$FieldStockTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get productId => $composableBuilder(
+      column: $table.productId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get qty => $composableBuilder(
+      column: $table.qty, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$FieldStockTableOrderingComposer
+    extends Composer<_$AppDatabase, $FieldStockTable> {
+  $$FieldStockTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get productId => $composableBuilder(
+      column: $table.productId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get qty => $composableBuilder(
+      column: $table.qty, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$FieldStockTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FieldStockTable> {
+  $$FieldStockTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get productId =>
+      $composableBuilder(column: $table.productId, builder: (column) => column);
+
+  GeneratedColumn<String> get orgId =>
+      $composableBuilder(column: $table.orgId, builder: (column) => column);
+
+  GeneratedColumn<double> get qty =>
+      $composableBuilder(column: $table.qty, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$FieldStockTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $FieldStockTable,
+    FieldStockRow,
+    $$FieldStockTableFilterComposer,
+    $$FieldStockTableOrderingComposer,
+    $$FieldStockTableAnnotationComposer,
+    $$FieldStockTableCreateCompanionBuilder,
+    $$FieldStockTableUpdateCompanionBuilder,
+    (
+      FieldStockRow,
+      BaseReferences<_$AppDatabase, $FieldStockTable, FieldStockRow>
+    ),
+    FieldStockRow,
+    PrefetchHooks Function()> {
+  $$FieldStockTableTableManager(_$AppDatabase db, $FieldStockTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FieldStockTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FieldStockTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FieldStockTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> productId = const Value.absent(),
+            Value<String> orgId = const Value.absent(),
+            Value<double> qty = const Value.absent(),
+            Value<DateTime?> updatedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FieldStockCompanion(
+            productId: productId,
+            orgId: orgId,
+            qty: qty,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String productId,
+            required String orgId,
+            Value<double> qty = const Value.absent(),
+            Value<DateTime?> updatedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FieldStockCompanion.insert(
+            productId: productId,
+            orgId: orgId,
+            qty: qty,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable<$FieldStockTable, FieldStockRow>(table),
+                    BaseReferences<_$AppDatabase, $FieldStockTable,
+                        FieldStockRow>(db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$FieldStockTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $FieldStockTable,
+    FieldStockRow,
+    $$FieldStockTableFilterComposer,
+    $$FieldStockTableOrderingComposer,
+    $$FieldStockTableAnnotationComposer,
+    $$FieldStockTableCreateCompanionBuilder,
+    $$FieldStockTableUpdateCompanionBuilder,
+    (
+      FieldStockRow,
+      BaseReferences<_$AppDatabase, $FieldStockTable, FieldStockRow>
+    ),
+    FieldStockRow,
+    PrefetchHooks Function()>;
+typedef $$FieldPackBarcodesTableCreateCompanionBuilder
+    = FieldPackBarcodesCompanion Function({
+  required String productId,
+  required String orgId,
+  required String barcode,
+  Value<int> rowid,
+});
+typedef $$FieldPackBarcodesTableUpdateCompanionBuilder
+    = FieldPackBarcodesCompanion Function({
+  Value<String> productId,
+  Value<String> orgId,
+  Value<String> barcode,
+  Value<int> rowid,
+});
+
+class $$FieldPackBarcodesTableFilterComposer
+    extends Composer<_$AppDatabase, $FieldPackBarcodesTable> {
+  $$FieldPackBarcodesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get productId => $composableBuilder(
+      column: $table.productId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get barcode => $composableBuilder(
+      column: $table.barcode, builder: (column) => ColumnFilters(column));
+}
+
+class $$FieldPackBarcodesTableOrderingComposer
+    extends Composer<_$AppDatabase, $FieldPackBarcodesTable> {
+  $$FieldPackBarcodesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get productId => $composableBuilder(
+      column: $table.productId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get barcode => $composableBuilder(
+      column: $table.barcode, builder: (column) => ColumnOrderings(column));
+}
+
+class $$FieldPackBarcodesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FieldPackBarcodesTable> {
+  $$FieldPackBarcodesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get productId =>
+      $composableBuilder(column: $table.productId, builder: (column) => column);
+
+  GeneratedColumn<String> get orgId =>
+      $composableBuilder(column: $table.orgId, builder: (column) => column);
+
+  GeneratedColumn<String> get barcode =>
+      $composableBuilder(column: $table.barcode, builder: (column) => column);
+}
+
+class $$FieldPackBarcodesTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $FieldPackBarcodesTable,
+    FieldPackBarcodeRow,
+    $$FieldPackBarcodesTableFilterComposer,
+    $$FieldPackBarcodesTableOrderingComposer,
+    $$FieldPackBarcodesTableAnnotationComposer,
+    $$FieldPackBarcodesTableCreateCompanionBuilder,
+    $$FieldPackBarcodesTableUpdateCompanionBuilder,
+    (
+      FieldPackBarcodeRow,
+      BaseReferences<_$AppDatabase, $FieldPackBarcodesTable,
+          FieldPackBarcodeRow>
+    ),
+    FieldPackBarcodeRow,
+    PrefetchHooks Function()> {
+  $$FieldPackBarcodesTableTableManager(
+      _$AppDatabase db, $FieldPackBarcodesTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FieldPackBarcodesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FieldPackBarcodesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FieldPackBarcodesTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> productId = const Value.absent(),
+            Value<String> orgId = const Value.absent(),
+            Value<String> barcode = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FieldPackBarcodesCompanion(
+            productId: productId,
+            orgId: orgId,
+            barcode: barcode,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String productId,
+            required String orgId,
+            required String barcode,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FieldPackBarcodesCompanion.insert(
+            productId: productId,
+            orgId: orgId,
+            barcode: barcode,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable<$FieldPackBarcodesTable, FieldPackBarcodeRow>(
+                        table),
+                    BaseReferences<_$AppDatabase, $FieldPackBarcodesTable,
+                        FieldPackBarcodeRow>(db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$FieldPackBarcodesTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $FieldPackBarcodesTable,
+    FieldPackBarcodeRow,
+    $$FieldPackBarcodesTableFilterComposer,
+    $$FieldPackBarcodesTableOrderingComposer,
+    $$FieldPackBarcodesTableAnnotationComposer,
+    $$FieldPackBarcodesTableCreateCompanionBuilder,
+    $$FieldPackBarcodesTableUpdateCompanionBuilder,
+    (
+      FieldPackBarcodeRow,
+      BaseReferences<_$AppDatabase, $FieldPackBarcodesTable,
+          FieldPackBarcodeRow>
+    ),
+    FieldPackBarcodeRow,
+    PrefetchHooks Function()>;
+typedef $$FieldLastOrdersTableCreateCompanionBuilder = FieldLastOrdersCompanion
+    Function({
+  required String customerId,
+  required String orgId,
+  Value<String?> invoiceId,
+  Value<DateTime?> invoiceDate,
+  Value<String> linesJson,
+  Value<DateTime?> fetchedAt,
+  Value<int> rowid,
+});
+typedef $$FieldLastOrdersTableUpdateCompanionBuilder = FieldLastOrdersCompanion
+    Function({
+  Value<String> customerId,
+  Value<String> orgId,
+  Value<String?> invoiceId,
+  Value<DateTime?> invoiceDate,
+  Value<String> linesJson,
+  Value<DateTime?> fetchedAt,
+  Value<int> rowid,
+});
+
+class $$FieldLastOrdersTableFilterComposer
+    extends Composer<_$AppDatabase, $FieldLastOrdersTable> {
+  $$FieldLastOrdersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get customerId => $composableBuilder(
+      column: $table.customerId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get invoiceId => $composableBuilder(
+      column: $table.invoiceId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get invoiceDate => $composableBuilder(
+      column: $table.invoiceDate, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get linesJson => $composableBuilder(
+      column: $table.linesJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get fetchedAt => $composableBuilder(
+      column: $table.fetchedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$FieldLastOrdersTableOrderingComposer
+    extends Composer<_$AppDatabase, $FieldLastOrdersTable> {
+  $$FieldLastOrdersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get customerId => $composableBuilder(
+      column: $table.customerId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get orgId => $composableBuilder(
+      column: $table.orgId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get invoiceId => $composableBuilder(
+      column: $table.invoiceId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get invoiceDate => $composableBuilder(
+      column: $table.invoiceDate, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get linesJson => $composableBuilder(
+      column: $table.linesJson, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get fetchedAt => $composableBuilder(
+      column: $table.fetchedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$FieldLastOrdersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FieldLastOrdersTable> {
+  $$FieldLastOrdersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get customerId => $composableBuilder(
+      column: $table.customerId, builder: (column) => column);
+
+  GeneratedColumn<String> get orgId =>
+      $composableBuilder(column: $table.orgId, builder: (column) => column);
+
+  GeneratedColumn<String> get invoiceId =>
+      $composableBuilder(column: $table.invoiceId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get invoiceDate => $composableBuilder(
+      column: $table.invoiceDate, builder: (column) => column);
+
+  GeneratedColumn<String> get linesJson =>
+      $composableBuilder(column: $table.linesJson, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get fetchedAt =>
+      $composableBuilder(column: $table.fetchedAt, builder: (column) => column);
+}
+
+class $$FieldLastOrdersTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $FieldLastOrdersTable,
+    FieldLastOrderRow,
+    $$FieldLastOrdersTableFilterComposer,
+    $$FieldLastOrdersTableOrderingComposer,
+    $$FieldLastOrdersTableAnnotationComposer,
+    $$FieldLastOrdersTableCreateCompanionBuilder,
+    $$FieldLastOrdersTableUpdateCompanionBuilder,
+    (
+      FieldLastOrderRow,
+      BaseReferences<_$AppDatabase, $FieldLastOrdersTable, FieldLastOrderRow>
+    ),
+    FieldLastOrderRow,
+    PrefetchHooks Function()> {
+  $$FieldLastOrdersTableTableManager(
+      _$AppDatabase db, $FieldLastOrdersTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FieldLastOrdersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FieldLastOrdersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FieldLastOrdersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> customerId = const Value.absent(),
+            Value<String> orgId = const Value.absent(),
+            Value<String?> invoiceId = const Value.absent(),
+            Value<DateTime?> invoiceDate = const Value.absent(),
+            Value<String> linesJson = const Value.absent(),
+            Value<DateTime?> fetchedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FieldLastOrdersCompanion(
+            customerId: customerId,
+            orgId: orgId,
+            invoiceId: invoiceId,
+            invoiceDate: invoiceDate,
+            linesJson: linesJson,
+            fetchedAt: fetchedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String customerId,
+            required String orgId,
+            Value<String?> invoiceId = const Value.absent(),
+            Value<DateTime?> invoiceDate = const Value.absent(),
+            Value<String> linesJson = const Value.absent(),
+            Value<DateTime?> fetchedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              FieldLastOrdersCompanion.insert(
+            customerId: customerId,
+            orgId: orgId,
+            invoiceId: invoiceId,
+            invoiceDate: invoiceDate,
+            linesJson: linesJson,
+            fetchedAt: fetchedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable<$FieldLastOrdersTable, FieldLastOrderRow>(
+                        table),
+                    BaseReferences<_$AppDatabase, $FieldLastOrdersTable,
+                        FieldLastOrderRow>(db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$FieldLastOrdersTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $FieldLastOrdersTable,
+    FieldLastOrderRow,
+    $$FieldLastOrdersTableFilterComposer,
+    $$FieldLastOrdersTableOrderingComposer,
+    $$FieldLastOrdersTableAnnotationComposer,
+    $$FieldLastOrdersTableCreateCompanionBuilder,
+    $$FieldLastOrdersTableUpdateCompanionBuilder,
+    (
+      FieldLastOrderRow,
+      BaseReferences<_$AppDatabase, $FieldLastOrdersTable, FieldLastOrderRow>
+    ),
+    FieldLastOrderRow,
     PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
@@ -17125,4 +19644,12 @@ class $AppDatabaseManager {
       $$FieldOrdersTableTableManager(_db, _db.fieldOrders);
   $$FieldOrderItemsTableTableManager get fieldOrderItems =>
       $$FieldOrderItemsTableTableManager(_db, _db.fieldOrderItems);
+  $$SpecFamiliesTableTableManager get specFamilies =>
+      $$SpecFamiliesTableTableManager(_db, _db.specFamilies);
+  $$FieldStockTableTableManager get fieldStock =>
+      $$FieldStockTableTableManager(_db, _db.fieldStock);
+  $$FieldPackBarcodesTableTableManager get fieldPackBarcodes =>
+      $$FieldPackBarcodesTableTableManager(_db, _db.fieldPackBarcodes);
+  $$FieldLastOrdersTableTableManager get fieldLastOrders =>
+      $$FieldLastOrdersTableTableManager(_db, _db.fieldLastOrders);
 }

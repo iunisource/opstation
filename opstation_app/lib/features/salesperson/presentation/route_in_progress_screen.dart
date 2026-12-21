@@ -517,16 +517,31 @@ class _RouteInProgressScreenState extends ConsumerState<RouteInProgressScreen> {
 /// row — around 200px before the first stop appeared. A rep with 30 stops spends
 /// the day scrolling past figures they glance at once. So: a single summary line
 /// they can tap to expand when they actually want the breakdown.
-class _ProgressHeader extends StatefulWidget {
+class _ProgressHeader extends ConsumerStatefulWidget {
   final Trip trip;
   const _ProgressHeader({required this.trip});
 
   @override
-  State<_ProgressHeader> createState() => _ProgressHeaderState();
+  ConsumerState<_ProgressHeader> createState() => _ProgressHeaderState();
 }
 
-class _ProgressHeaderState extends State<_ProgressHeader> {
+class _ProgressHeaderState extends ConsumerState<_ProgressHeader> {
   bool _expanded = false;
+
+  /// Display only: stops on this route with at least one order by this
+  /// salesperson since the route started. Reads the same per-shop count the
+  /// stop's Order button already shows (fieldOrderCountProvider, same key).
+  int _stopsWithOrders(Trip trip) {
+    final uid = ref.watch(authControllerProvider).valueOrNull?.id ?? '';
+    if (uid.isEmpty) return 0;
+    final since = trip.startedAt.millisecondsSinceEpoch;
+    var n = 0;
+    for (final c in trip.stopSnapshot) {
+      final count = ref.watch(fieldOrderCountProvider('${c.id}|$uid|$since')).valueOrNull ?? 0;
+      if (count > 0) n++;
+    }
+    return n;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -534,6 +549,7 @@ class _ProgressHeaderState extends State<_ProgressHeader> {
     final pct = trip.completionPercent.round();
     final collected = trip.visits.fold<int>(0, (sum, v) => sum + v.amount);
     final receipts = trip.visits.where((v) => v.amount > 0).length;
+    final orders = _stopsWithOrders(trip);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -551,7 +567,7 @@ class _ProgressHeaderState extends State<_ProgressHeader> {
               // Progress ring beats a full-width bar: same information, a tenth
               // of the width.
               SizedBox(
-                width: 30, height: 30,
+                width: 32, height: 32,
                 child: Stack(alignment: Alignment.center, children: [
                   CircularProgressIndicator(
                     value: trip.completionPercent / 100,
@@ -571,11 +587,15 @@ class _ProgressHeaderState extends State<_ProgressHeader> {
                   children: [
                     Row(children: [
                       _Pip(trip.verifiedCount, AppColors.success, Icons.check),
-                      const SizedBox(width: 9),
+                      const SizedBox(width: 10),
                       _Pip(trip.outsideCount, AppColors.warningDark, Icons.warning_amber_rounded),
-                      const SizedBox(width: 9),
+                      const SizedBox(width: 10),
                       _Pip(trip.pendingCount, AppColors.primary,
                           trip.isClosed ? Icons.remove_circle_outline : Icons.schedule),
+                      const SizedBox(width: 10),
+                      Text('Orders $orders',
+                          style: const TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w800, color: _kOrderBlue)),
                     ]),
                     const SizedBox(height: 3),
                     Text(
@@ -622,6 +642,12 @@ class _ProgressHeaderState extends State<_ProgressHeader> {
                   // customers that never got a real visit are "Missed".
                   label: trip.isClosed ? 'Missed' : 'Pending',
                 ),
+                StatusCountCell(
+                  icon: Icons.shopping_cart_outlined,
+                  iconColor: _kOrderBlue,
+                  count: orders,
+                  label: 'Orders',
+                ),
               ],
             ),
           ],
@@ -630,6 +656,10 @@ class _ProgressHeaderState extends State<_ProgressHeader> {
     );
   }
 }
+
+// Mockup colours for order states (display only).
+const _kOrderBlue = Color(0xFF1D4ED8);
+const _kOrderGreen = Color(0xFF047857);
 
 /// A count with an icon, small enough for four to sit on one line.
 class _Pip extends StatelessWidget {
@@ -722,7 +752,7 @@ class _StopsList extends ConsumerWidget {
                 ? () => capture(filtered[i])
                 : null,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
         ],
       ],
     );
@@ -872,6 +902,7 @@ class _StopCardState extends State<_StopCard> {
           const Icon(Icons.location_off, size: 15, color: AppColors.danger),
           const SizedBox(width: 6),
         ],
+        _OrderPill(customer: customer),
         if (amount > 0) ...[
           Text('Rs ${_thousands(amount)}',
               style: const TextStyle(
@@ -1058,59 +1089,44 @@ class _StopCardState extends State<_StopCard> {
             ],
           ],
           if (!readOnly) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 // No saved location → no Directions (a name search sends the
                 // rep to the wrong shop as often as the right one).
                 if (customer.hasLocation) ...[
-                  Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: AppColors.borderLight),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: IconButton(
-                      icon: const Icon(Icons.directions, size: 20),
-                      color: AppColors.primary,
-                      tooltip: 'Directions',
-                      onPressed: () => _openDirections(context),
-                    ),
+                  _SquareAction(
+                    icon: Icons.directions,
+                    color: AppColors.primary,
+                    borderColor: AppColors.borderLight,
+                    tooltip: 'Directions',
+                    onPressed: () => _openDirections(context),
                   ),
                   const SizedBox(width: 6),
                 ],
-                Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(color: AppColors.borderLight),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: IconButton(
-                    icon: const Icon(Icons.phone, size: 20),
-                    color: AppColors.successDark,
-                    tooltip: 'Call',
-                    onPressed: () => _callCustomer(context),
-                  ),
+                _SquareAction(
+                  icon: Icons.phone,
+                  color: AppColors.successDark,
+                  borderColor: AppColors.borderLight,
+                  tooltip: 'Call',
+                  onPressed: () => _callCustomer(context),
                 ),
                 if (widget.onAddLocation != null) ...[
                   const SizedBox(width: 6),
-                  Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                          color: customer.hasLocation && !widget.locationSuspect ? AppColors.borderLight : AppColors.danger),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: IconButton(
-                      icon: const Icon(Icons.add_location_alt_outlined, size: 20),
-                      color: customer.hasLocation && !widget.locationSuspect ? AppColors.textSecondaryLight : AppColors.danger,
-                      tooltip: customer.hasLocation ? 'Update shop location' : 'Add shop location',
-                      onPressed: widget.onAddLocation,
-                    ),
+                  _SquareAction(
+                    icon: Icons.add_location_alt_outlined,
+                    color: customer.hasLocation && !widget.locationSuspect ? AppColors.textSecondaryLight : AppColors.danger,
+                    borderColor:
+                        customer.hasLocation && !widget.locationSuspect ? AppColors.borderLight : AppColors.danger,
+                    tooltip: customer.hasLocation ? 'Update shop location' : 'Add shop location',
+                    onPressed: widget.onAddLocation,
                   ),
                 ],
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(child: _OrderButton(customer: customer)),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Row(
               children: [
                 // No "Skip" any more: a stop is either marked (Visited /
@@ -1125,6 +1141,8 @@ class _StopCardState extends State<_StopCard> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       minimumSize: const Size(0, 44),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                       disabledBackgroundColor: AppColors.borderLight,
                       disabledForegroundColor: AppColors.textTertiaryLight,
                     ),
@@ -1594,6 +1612,7 @@ class _OrderButton extends ConsumerWidget {
         : (ref.watch(fieldOrderCountProvider('${customer.id}|$uid|${since.millisecondsSinceEpoch}')).valueOrNull ?? 0);
     final done = count > 0;
     final color = done ? AppColors.success : AppColors.primary;
+    final fg = done ? _kOrderGreen : _kOrderBlue;
     return OutlinedButton(
       onPressed: () => OrderCreateModal.show(
         context,
@@ -1602,29 +1621,97 @@ class _OrderButton extends ConsumerWidget {
         customerCode: customer.code,
       ),
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 42),
+        minimumSize: const Size(0, 44),
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        foregroundColor: color,
-        backgroundColor: done ? AppColors.successLight : null,
+        foregroundColor: fg,
+        backgroundColor: done ? AppColors.successLight : Theme.of(context).cardColor,
         side: BorderSide(color: color),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         const Icon(Icons.add_shopping_cart, size: 18),
         const SizedBox(width: 6),
-        const Flexible(child: Text('Order', overflow: TextOverflow.ellipsis)),
-        if (done) ...[
-          const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(color: AppColors.success, borderRadius: BorderRadius.circular(10)),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.check, size: 12, color: Colors.white),
-              const SizedBox(width: 2),
-              Text('$count', style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800)),
-            ]),
-          ),
-        ],
+        Flexible(
+          child: Text(done ? 'Order ✓ $count' : 'Order',
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
       ]),
+    );
+  }
+}
+
+/// A 44×44 outlined square action (Directions, Call, Location) on a stop card.
+/// Visual wrapper only: the tap goes straight to [onPressed].
+class _SquareAction extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final Color borderColor;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  const _SquareAction({
+    required this.icon,
+    required this.color,
+    required this.borderColor,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 44,
+      height: 44,
+      child: IconButton(
+        icon: Icon(icon, size: 20),
+        color: color,
+        tooltip: tooltip,
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          fixedSize: const Size(44, 44),
+          minimumSize: const Size(44, 44),
+          backgroundColor: Theme.of(context).cardColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: borderColor),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small green "Order ✓" pill on a folded stop when this salesperson has
+/// placed an order there during the current route. Reads the same count, with
+/// the same key, as [_OrderButton]; shows nothing when there is none.
+class _OrderPill extends ConsumerWidget {
+  final Customer customer;
+  const _OrderPill({required this.customer});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final uid = ref.watch(authControllerProvider).valueOrNull?.id ?? '';
+    final trip = ref.watch(tripControllerProvider).valueOrNull?.active;
+    final now = DateTime.now();
+    final since = trip?.startedAt ?? DateTime(now.year, now.month, now.day);
+    final count = uid.isEmpty
+        ? 0
+        : (ref.watch(fieldOrderCountProvider('${customer.id}|$uid|${since.millisecondsSinceEpoch}')).valueOrNull ?? 0);
+    if (count <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: AppColors.successLight,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          count > 1 ? 'Order ✓ $count' : 'Order ✓',
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _kOrderGreen),
+        ),
+      ),
     );
   }
 }

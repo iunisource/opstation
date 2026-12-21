@@ -453,7 +453,8 @@ class DeliveryStops extends Table {
   Deliveries,
   DeliveryStops,
   Orgs, CompetitorCategories, Products, CompetitorSpottings, PlacementAudits,
-  CatalogProducts, FieldOrders, FieldOrderItems])
+  CatalogProducts, FieldOrders, FieldOrderItems,
+  SpecFamilies, FieldStock, FieldPackBarcodes, FieldLastOrders])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_open());
 
@@ -461,11 +462,33 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onUpgrade: (m, from, to) async {
+          if (from < 24) {
+            // Field ordering v2. A phone coming from below 21 gets
+            // catalog_products / field_orders created by the step below with
+            // these columns already, so only add them where missing.
+            Future<void> addIfMissing(TableInfo t, GeneratedColumn c) async {
+              final cols = await customSelect('PRAGMA table_info(${t.actualTableName})').get();
+              if (cols.isEmpty) return; // table is created by an older step
+              if (cols.any((r) => r.data['name'] == c.name)) return;
+              await m.addColumn(t, c);
+            }
+            await addIfMissing(catalogProducts, catalogProducts.barcode);
+            await addIfMissing(catalogProducts, catalogProducts.unitsPerCarton);
+            await addIfMissing(catalogProducts, catalogProducts.packName);
+            await addIfMissing(catalogProducts, catalogProducts.specFamilyId);
+            await addIfMissing(catalogProducts, catalogProducts.specRow);
+            await addIfMissing(catalogProducts, catalogProducts.specCol);
+            await addIfMissing(fieldOrders, fieldOrders.freeItemsJson);
+            await m.createTable(specFamilies);
+            await m.createTable(fieldStock);
+            await m.createTable(fieldPackBarcodes);
+            await m.createTable(fieldLastOrders);
+          }
           if (from < 23) {
             await m.addColumn(deliveryStops, deliveryStops.stopType);
           }
@@ -699,10 +722,82 @@ class CatalogProducts extends Table {
   DateTimeColumn get updatedAt => dateTime().named('updated_at').nullable()();
   TextColumn get syncStatus =>
       text().named('sync_status').withDefault(const Constant('synced'))();
+  // Field ordering v2 (schema 24). Filled by a separate, guarded pull so the
+  // catalog keeps working on servers that do not have these columns yet.
+  TextColumn get barcode => text().nullable()();
+  /// Pieces in one pack (products.units_per_carton). Null / 0 / 1 = no pack.
+  IntColumn get unitsPerCarton => integer().named('units_per_carton').nullable()();
+  /// Ctn, Bundle, Box ... (products.pack_name).
+  TextColumn get packName => text().named('pack_name').nullable()();
+  /// Spec grid the product sits in, and its cell (row × column).
+  TextColumn get specFamilyId => text().named('spec_family_id').nullable()();
+  TextColumn get specRow => text().named('spec_row').nullable()();
+  TextColumn get specCol => text().named('spec_col').nullable()();
   @override
   Set<Column> get primaryKey => {id};
   @override
   String get tableName => 'catalog_products';
+}
+
+/// Spec grids (Supabase `spec_families`): one family = one card of
+/// rows × columns on the order screen; each cell is a real product.
+@DataClassName('SpecFamilyRow')
+class SpecFamilies extends Table {
+  TextColumn get id => text()();
+  TextColumn get orgId => text().named('org_id')();
+  TextColumn get name => text()();
+  TextColumn get rowsLabel => text().named('rows_label').withDefault(const Constant('Size'))();
+  TextColumn get colsLabel => text().named('cols_label').withDefault(const Constant('Type'))();
+  /// JSON arrays of the row / column names in display order.
+  TextColumn get rowOrderJson => text().named('row_order_json').withDefault(const Constant('[]'))();
+  TextColumn get colOrderJson => text().named('col_order_json').withDefault(const Constant('[]'))();
+  BoolColumn get isActive => boolean().named('is_active').withDefault(const Constant(true))();
+  @override
+  Set<Column> get primaryKey => {id};
+  @override
+  String get tableName => 'spec_families';
+}
+
+/// Stock on hand per product (RPC field_stock), for the stock display setting.
+@DataClassName('FieldStockRow')
+class FieldStock extends Table {
+  TextColumn get productId => text().named('product_id')();
+  TextColumn get orgId => text().named('org_id')();
+  RealColumn get qty => real().withDefault(const Constant(0))();
+  DateTimeColumn get updatedAt => dateTime().named('updated_at').nullable()();
+  @override
+  Set<Column> get primaryKey => {productId};
+  @override
+  String get tableName => 'field_stock';
+}
+
+/// Master pack (outer carton) barcodes (RPC field_pack_barcodes):
+/// a scan of one adds one pack of the product.
+@DataClassName('FieldPackBarcodeRow')
+class FieldPackBarcodes extends Table {
+  TextColumn get productId => text().named('product_id')();
+  TextColumn get orgId => text().named('org_id')();
+  TextColumn get barcode => text()();
+  @override
+  Set<Column> get primaryKey => {productId, barcode};
+  @override
+  String get tableName => 'field_pack_barcodes';
+}
+
+/// Each shop's last order (RPC field_last_orders), kept for offline Repeat.
+@DataClassName('FieldLastOrderRow')
+class FieldLastOrders extends Table {
+  TextColumn get customerId => text().named('customer_id')();
+  TextColumn get orgId => text().named('org_id')();
+  TextColumn get invoiceId => text().named('invoice_id').nullable()();
+  DateTimeColumn get invoiceDate => dateTime().named('invoice_date').nullable()();
+  /// JSON: [{"product_id": .., "qty": ..}] (pieces).
+  TextColumn get linesJson => text().named('lines_json').withDefault(const Constant('[]'))();
+  DateTimeColumn get fetchedAt => dateTime().named('fetched_at').nullable()();
+  @override
+  Set<Column> get primaryKey => {customerId};
+  @override
+  String get tableName => 'field_last_orders';
 }
 
 /// Locally-captured field order (salesperson). Pushes to Supabase `field_orders`.
@@ -717,6 +812,9 @@ class FieldOrders extends Table {
   DateTimeColumn get createdAt => dateTime().named('created_at')();
   TextColumn get syncStatus =>
       text().named('sync_status').withDefault(const Constant('pending'))();
+  /// Free pieces the salesperson picked (schema 24), JSON:
+  /// [{"product_id","uom_id","qty","scheme_id"}]. Null = none.
+  TextColumn get freeItemsJson => text().named('free_items_json').nullable()();
   @override
   Set<Column> get primaryKey => {id};
   @override

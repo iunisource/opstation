@@ -50,6 +50,7 @@ class PermModule {
 const List<PermModule> kPermissionRegistry = [
   PermModule('inventory', 'Inventory', Icons.inventory_2_outlined, [
     PermItem('products', 'Products', PermKind.doc, '/erp/products'),
+    PermItem('spec_grids', 'Spec Grids', PermKind.doc, '/erp/spec-grids'),
     PermItem('branches', 'Branches', PermKind.doc, '/erp/branches'),
     PermItem('uoms', 'Units of Measure', PermKind.doc, '/erp/uoms'),
     PermItem('stock_levels', 'Stock Levels', PermKind.report, '/erp/stock'),

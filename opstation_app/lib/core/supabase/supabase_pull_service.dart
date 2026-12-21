@@ -14,6 +14,7 @@ import 'supabase_sync_service.dart';
 import '../utils/customer_locations.dart';
 import '../utils/receipt_books.dart';
 import '../utils/free_visits.dart';
+import '../../features/orders/data/field_ordering_cache.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Pulls org data from Supabase and writes it into local Drift DB.
@@ -91,6 +92,8 @@ class SupabasePullService {
       await _pullDeliveries(data.deliveries);
       await _pullDeliveryStops(data.deliveryStops);
     });
+    // Order screen extras (pack, spec grids, stock, settings). Never throws.
+    await FieldOrderingCache.refreshCatalogExtras(_db, orgId);
     await _pullIntelligenceTables(orgId);
   }
 
@@ -115,6 +118,9 @@ class SupabasePullService {
     // Customers' extra locations (Main + e.g. Godown) — needed to verify visits.
     await CustomerLocations.refresh(_db, orgId);
     await ReceiptBooks.refresh(_db, orgId);
+    // Order screen extras (pack, spec grids, stock, settings): in the
+    // background, sign-in does not wait for them.
+    unawaited(FieldOrderingCache.refreshCatalogExtras(_db, orgId));
     // Survey categories / SKUs are small: fetch them at login too, so a
     // surveyor never waits for the slow history pull to see new ones.
     try {
@@ -293,6 +299,12 @@ class SupabasePullService {
         await (_db.delete(_db.routeStops)..where((s) => s.routeId.isIn(ids))).go();
         await _pullRouteStops(stops);
       });
+      // Each shop's last order on these routes (only when the setting is on;
+      // throttled and silent). In the background: the route list does not wait.
+      unawaited(FieldOrderingCache.refreshLastOrders(_db, orgId, [
+        for (final s in stops)
+          if (s['customer_id'] != null) '${s['customer_id']}',
+      ]));
     } catch (e) {
       print('pullAssignedRoutesAndStops failed: $e');
     }

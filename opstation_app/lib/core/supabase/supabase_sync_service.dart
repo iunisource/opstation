@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../utils/free_visits.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -331,14 +333,29 @@ class SupabaseSyncService {
   /// path sends (DB defaults created_at/totals) so offline orders are
   /// indistinguishable from online ones in the web field-orders queue.
   Future<void> pushFieldOrder(FieldOrderRow o) async {
-    await _client.from('field_orders').upsert({
+    final row = <String, dynamic>{
       'id': o.id,
       'org_id': o.orgId,
       'customer_id': o.customerId,
       'salesperson_id': o.salespersonId,
       'status': o.status,
       'notes': o.notes,
-    });
+    };
+    // Free pieces the salesperson picked. Sent ONLY when there are some, so
+    // orders keep syncing on servers that do not have free_items yet (SQL 505).
+    final free = _freeItems(o.freeItemsJson);
+    if (free.isNotEmpty) row['free_items'] = free;
+    await _client.from('field_orders').upsert(row);
+  }
+
+  static List<dynamic> _freeItems(String? json) {
+    if (json == null || json.trim().isEmpty) return const [];
+    try {
+      final v = jsonDecode(json);
+      return v is List ? v : const [];
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<void> pushFieldOrderItem(FieldOrderItemRow i) async {

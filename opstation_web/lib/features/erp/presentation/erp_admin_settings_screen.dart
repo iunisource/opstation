@@ -1124,6 +1124,59 @@ const List<_AdminToggle> _toggles = [
     ], 'en'),
   ),
 
+  // ── Field ordering (salesperson app order screen) ──
+  _AdminToggle(
+    'org.field_show_stock',
+    'Show stock on the order screen',
+    'When ON, salespeople see how much of each product is in stock while they take '
+        'an order in the app. Choose whether they see In stock / Few left / Out of '
+        'stock, or the exact quantity. When OFF, no stock shows.',
+    choice: _ChoiceField('org.field_stock_style', 'Show stock as', [
+      ('level', 'In stock, Few left, Out of stock'),
+      ('qty', 'The exact quantity in stock'),
+    ], 'level'),
+  ),
+  _AdminToggle(
+    'org.field_block_out_of_stock',
+    'Stop orders for out-of-stock items',
+    'When ON, the app does not let a salesperson order a product that is out of '
+        'stock. When OFF, they can take the order anyway and the office decides '
+        'whether to ship, wait or replace it.',
+  ),
+  _AdminToggle(
+    'org.field_spec_grids',
+    'Spec grids on the order screen',
+    'When ON, products in the same family show as one card in the app, one spec by '
+        'another (for example watt by colour), so the salesperson fills a whole '
+        'family at once. Products without a family show as single lines. Set the '
+        'families in Products → Spec grids.',
+  ),
+  _AdminToggle(
+    'org.field_order_in_packs',
+    'Order in packs (Ctn, Bundle, Box)',
+    'When ON, salespeople order in each product\'s pack, such as Ctn of 24 or Bundle '
+        'of 10, and can add loose pieces too. Uses the pack name and pieces per '
+        'carton set on the product. Products without a pack size are ordered in pieces.',
+  ),
+  _AdminToggle(
+    'org.field_free_pick',
+    'Salesperson picks free pieces',
+    'When ON, and an offer lets the shop choose its free pieces (same size, any colour '
+        'or type), the salesperson picks them in the app. They go on the field order as '
+        'free lines and are added to the Sales Order when the order is approved.',
+  ),
+  _AdminToggle(
+    'org.field_repeat_last',
+    'Show the shop\'s last order with Repeat',
+    'When ON, the order screen shows what the shop bought last time, with one tap to '
+        'copy a line or the whole order. Choose how far back to look.',
+    choice: _ChoiceField('org.field_repeat_days', 'Look back', [
+      ('30', '30 days'),
+      ('90', '90 days'),
+      ('180', '180 days'),
+    ], '90'),
+  ),
+
   _AdminToggle(
     'org.product_supervise_flow',
     'Supervision for new products',
@@ -1234,6 +1287,14 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.quotation_custom_company',
     'org.cbr_collection_columns',
     'org.show_product_images',
+  ]),
+  _ToggleGroup('Field ordering', Icons.tablet_android_outlined, [
+    'org.field_show_stock',
+    'org.field_block_out_of_stock',
+    'org.field_spec_grids',
+    'org.field_order_in_packs',
+    'org.field_free_pick',
+    'org.field_repeat_last',
   ]),
   _ToggleGroup('Purchase & GRN', Icons.shopping_cart_outlined, [
     'org.po_approval_required',

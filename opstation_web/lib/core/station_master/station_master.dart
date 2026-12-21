@@ -699,6 +699,7 @@ const List<_Feature> _features = [
   _Feature('Supplier Balance Report', 'Purchase', '/erp/supplier-balance-report', ['supplier balance']),
   // Inventory
   _Feature('Products', 'Inventory', '/erp/products', ['product', 'item', 'sku']),
+  _Feature('Spec Grids', 'Inventory', '/erp/spec-grids', ['spec grid', 'size grid', 'product family', 'variants']),
   _Feature('Stock Levels', 'Inventory', '/erp/stock', ['stock', 'stock level', 'on hand', 'inventory']),
   _Feature('Stock Transfers', 'Inventory', '/erp/stock-transfers', ['stock transfer', 'transfer']),
   _Feature('Stock Adjustment', 'Inventory', '/erp/stock-adjustment', ['stock adjustment', 'adjustment']),

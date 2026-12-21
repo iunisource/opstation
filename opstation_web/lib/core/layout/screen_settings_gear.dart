@@ -53,6 +53,10 @@ const Map<String, _ScreenSettings> _screenSettings = {
   ], ['footer.org.footer_note_si', 'footer.org.voucher_footer_note']),
   '/erp/npl': _ScreenSettings('New Product Launch', ['org.npl_enabled']),
   '/live-map': _ScreenSettings('Live map', [], ['live_map']),
+  '/erp/field-orders': _ScreenSettings('Field Orders', [
+    'org.field_show_stock', 'org.field_block_out_of_stock', 'org.field_spec_grids',
+    'org.field_order_in_packs', 'org.field_free_pick', 'org.field_repeat_last',
+  ]),
   '/erp/schemes': _ScreenSettings('Schemes & Offers', ['org.schemes_enabled']),
   '/erp/sales-returns': _ScreenSettings('Sales Return Note', ['org.srn_date_editable']),
   '/erp/sales-return-invoices': _ScreenSettings('Sales Return Invoice', [
@@ -96,6 +100,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
     'org.product_supervise_flow', 'org.consignment_enabled', 'org.batch_tracking',
     'org.hide_main_groups_by_branch',
   ], ['hidden_groups']),
+  '/erp/spec-grids': _ScreenSettings('Spec Grids', ['org.field_spec_grids']),
   '/erp/batch-tracking': _ScreenSettings('Batch Tracking', ['org.batch_tracking']),
   '/erp/stock-transfers': _ScreenSettings('Stock Transfers', ['org.transfer_alert_skip_admin']),
   '/erp/processor-tracker': _ScreenSettings('Out for Processing', ['org.processor_overdue_reminder']),

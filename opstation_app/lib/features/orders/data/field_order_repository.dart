@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -99,6 +101,48 @@ class FieldOrderRepository {
     return filtered;
   }
 
+  // ---- Order screen data (all from the phone's copy) ---------------------
+
+  /// Every active product of the org (the order screen searches in memory).
+  Future<List<CatalogProductRow>> allActiveProducts() async {
+    final q = _db.select(_db.catalogProducts)..where((p) => p.isActive.equals(true));
+    final org = _orgId;
+    if (org != null) q.where((p) => p.orgId.equals(org));
+    final rows = await q.get();
+    rows.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return rows;
+  }
+
+  Future<List<SpecFamilyRow>> specFamilies() async {
+    final q = _db.select(_db.specFamilies)..where((f) => f.isActive.equals(true));
+    final org = _orgId;
+    if (org != null) q.where((f) => f.orgId.equals(org));
+    return q.get();
+  }
+
+  /// product id -> pieces in stock. Empty when stock was never fetched.
+  Future<Map<String, double>> stock() async {
+    final q = _db.select(_db.fieldStock);
+    final org = _orgId;
+    if (org != null) q.where((s) => s.orgId.equals(org));
+    return {for (final r in await q.get()) r.productId: r.qty};
+  }
+
+  /// master pack barcode -> product id.
+  Future<Map<String, String>> packBarcodes() async {
+    final q = _db.select(_db.fieldPackBarcodes);
+    final org = _orgId;
+    if (org != null) q.where((s) => s.orgId.equals(org));
+    return {for (final r in await q.get()) r.barcode.trim().toLowerCase(): r.productId};
+  }
+
+  /// This shop's last order from the phone's copy, or null.
+  Future<FieldLastOrderRow?> lastOrder(String customerId) async {
+    final q = _db.select(_db.fieldLastOrders)..where((r) => r.customerId.equals(customerId));
+    final rows = await q.get();
+    return rows.isEmpty ? null : rows.first;
+  }
+
   // ---- Save (single-path local-then-sync) -------------------------------
 
   /// Writes the order + items to local Drift as `pending`. Returns the order
@@ -110,6 +154,7 @@ class FieldOrderRepository {
     required String salespersonId,
     required List<OrderLineInput> lines,
     String? notes,
+    List<Map<String, dynamic>>? freeItems,
   }) async {
     final now = DateTime.now().microsecondsSinceEpoch;
     final foId = 'fo_$now';
@@ -121,6 +166,8 @@ class FieldOrderRepository {
             salespersonId: Value(salespersonId),
             status: const Value('submitted'),
             notes: Value(notes),
+            freeItemsJson: Value(
+                freeItems == null || freeItems.isEmpty ? null : jsonEncode(freeItems)),
             createdAt: Value(DateTime.now()),
             syncStatus: const Value('pending'),
           ));

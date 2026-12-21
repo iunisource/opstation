@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import '../../../core/widgets/camera_capture.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:excel/excel.dart' as xls;
 import '../../../core/format/money.dart';
@@ -1059,6 +1060,26 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         if (r is Map) packBarcode0 = '${r['barcode'] ?? ''}';
       } catch (_) {}
     }
+    // Spec grid this product sits in (view only here; edited on the Spec grids page).
+    // Missing table / columns (database update not run yet) just shows nothing.
+    final specFamilyId = '${product?['spec_family_id'] ?? ''}'.trim();
+    Map<String, dynamic>? specFamily;
+    final specCells = <String, String>{}; // 'row|col' -> product id
+    if (product != null && orgIdPre != null && specFamilyId.isNotEmpty) {
+      try {
+        final f = await Supabase.instance.client.from('spec_families')
+            .select('id, name, rows_label, cols_label, row_order, col_order')
+            .eq('id', specFamilyId).maybeSingle();
+        if (f != null) {
+          specFamily = Map<String, dynamic>.from(f);
+          final placed = await Supabase.instance.client.from('products')
+              .select('id, spec_row, spec_col').eq('org_id', orgIdPre).eq('spec_family_id', specFamilyId);
+          for (final r in placed as List) {
+            specCells['${r['spec_row'] ?? ''}|${r['spec_col'] ?? ''}'] = '${r['id']}';
+          }
+        }
+      } catch (_) {}
+    }
     if (!context.mounted) return;
     final nameCtrl = TextEditingController(text: product?['name'] ?? '');
     final skuCtrl = TextEditingController(text: product?['sku'] ?? suggestedSku);
@@ -1085,6 +1106,22 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     final warrantyCtrl = TextEditingController(text: product?['warranty_months']?.toString() ?? '');
     final perCartonCtrl = TextEditingController(text: product?['units_per_carton']?.toString() ?? '');
     final packBarcodeCtrl = TextEditingController(text: packBarcode0);
+    // Pack name (Ctn, Bundle, Box ...) — what the salesperson app calls one pack.
+    final packName0 = '${product?['pack_name'] ?? ''}'.trim();
+    String? packName = packName0.isEmpty ? null : packName0;
+    final packNameOptions = <String>[];
+    for (final n in [
+      'Ctn', 'Bundle', 'Box', 'Dozen', 'Packet',
+      for (final u in _uoms) '${u['name'] ?? ''}'.trim(),
+      if (packName0.isNotEmpty) packName0,
+    ]) {
+      if (n.isNotEmpty && !packNameOptions.any((x) => x.toLowerCase() == n.toLowerCase())) packNameOptions.add(n);
+    }
+    // Show a stored name in the list's own spelling (e.g. 'ctn' -> 'Ctn').
+    if (packName != null) {
+      final cur = packName.toLowerCase();
+      packName = packNameOptions.firstWhere((x) => x.toLowerCase() == cur, orElse: () => packName!);
+    }
     // Optional. Nullable by design — thousands of products exist with no image,
     // and every surface must render cleanly without one.
     String? imageUrl = product?['image_url'] as String?;
@@ -1485,6 +1522,19 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                       Expanded(child: TextField(controller: packBarcodeCtrl,
                         decoration: const InputDecoration(labelText: 'Master pack barcode', isDense: true,
                           helperText: 'On the supplier\'s outer carton. One scan counts the whole pack.'))),
+                      const SizedBox(width: 12),
+                      Expanded(child: DropdownButtonFormField<String?>(
+                        value: packName,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Pack name', isDense: true,
+                          helperText: 'What the salesperson app calls one pack'),
+                        items: [
+                          const DropdownMenuItem<String?>(value: null, child: Text('Not set')),
+                          for (final n in packNameOptions)
+                            DropdownMenuItem<String?>(value: n, child: Text(n, overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (v) => setS(() => packName = v),
+                      )),
                     ]),
                     if (product != null && (int.tryParse(perCartonCtrl.text.trim()) ?? 0) > 0) ...[
                       const SizedBox(height: 10),
@@ -1501,6 +1551,8 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                           style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
                     ],
                   ]),
+                if (!isService && product != null)
+                  _specGridSection(ctx, product, specFamily, specCells),
                 sectionCard(Icons.store_mall_directory_outlined, 'Branch Allocation', [
                 if (_branches.isEmpty)
                   const Align(alignment: Alignment.centerLeft, child: Text('No branches found.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)))
@@ -1613,6 +1665,17 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                         .update(data)
                         .eq('id', pid);
                   }
+                  // Pack name, saved on its own so a database without the column
+                  // (update not run yet) still saves everything else.
+                  final newPackName = isService ? null : packName;
+                  if ((newPackName ?? '') != packName0) {
+                    try {
+                      await Supabase.instance.client.from('products')
+                          .update({'pack_name': newPackName}).eq('id', pid);
+                    } catch (e) {
+                      _showSnack(friendlyError('Product saved, but the pack name was not', e));
+                    }
+                  }
                   // Master pack barcode (the outer carton's barcode), saved with the pack size.
                   if (!isService && (packBarcodeCtrl.text.trim().isNotEmpty || packBarcode0.isNotEmpty)) {
                     try {
@@ -1658,6 +1721,141 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
               child: Text(product == null ? 'Add' : 'Save'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// View-only "Spec grid" card on the product dialog. Clicking it closes the
+  /// dialog and opens Products → Spec grids for this product's family (or the
+  /// page itself when the product is in none).
+  Widget _specGridSection(BuildContext ctx, Map<String, dynamic> product,
+      Map<String, dynamic>? family, Map<String, String> cells) {
+    final pid = '${product['id']}';
+    List<String> asList(dynamic v) => v is List ? [for (final x in v) '$x'] : <String>[];
+    final rows = family == null ? <String>[] : asList(family['row_order']);
+    final cols = family == null ? <String>[] : asList(family['col_order']);
+    final myRow = '${product['spec_row'] ?? ''}';
+    final myCol = '${product['spec_col'] ?? ''}';
+    const maxRows = 6, maxCols = 5;
+    final showRows = rows.take(maxRows).toList();
+    final showCols = cols.take(maxCols).toList();
+
+    Widget info(String label, String value) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary)),
+            const SizedBox(height: 2),
+            Text(value.isEmpty ? '—' : value,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+          ],
+        );
+
+    Widget cell(String r, String c) {
+      final owner = cells['$r|$c'];
+      final mine = owner == pid || (r == myRow && c == myCol);
+      return Container(
+        width: 48,
+        height: 22,
+        margin: const EdgeInsets.all(2),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: mine ? AppTheme.primary : (owner != null ? AppTheme.primary.withOpacity(0.08) : Colors.white),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: mine ? AppTheme.primary : AppTheme.primary.withOpacity(owner != null ? 0.30 : 0.15)),
+        ),
+        child: mine
+            ? const Text('This', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white))
+            : (owner == null ? const Text('–', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)) : null),
+      );
+    }
+
+    Widget head(String t, {bool left = false}) => SizedBox(
+          width: 52,
+          child: Text(t,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: left ? TextAlign.left : TextAlign.center,
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+        );
+
+    final preview = (family == null || rows.isEmpty || cols.isEmpty)
+        ? null
+        : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              const SizedBox(width: 52),
+              for (final c in showCols) head(c),
+            ]),
+            for (final r in showRows)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                head(r, left: true),
+                for (final c in showCols) cell(r, c),
+              ]),
+            if (rows.length > maxRows || cols.length > maxCols)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('Full grid: ${rows.length} × ${cols.length}',
+                    style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
+              ),
+          ]);
+
+    final fid = family == null ? '' : '${family['id']}';
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Material(
+        color: AppTheme.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: AppTheme.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () {
+            Navigator.of(ctx, rootNavigator: true).pop();
+            context.go(fid.isEmpty ? '/erp/spec-grids' : '/erp/spec-grids?family=${Uri.encodeQueryComponent(fid)}');
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Container(
+                  height: 30,
+                  width: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.grid_view_outlined, size: 17, color: AppTheme.primary),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('Spec grid',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppTheme.textPrimary)),
+                ),
+                const Text('Open in Spec grids →',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+              ]),
+              const SizedBox(height: 12),
+              if (family == null)
+                const Text('Not in a spec grid',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary))
+              else
+                Wrap(spacing: 22, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  info('Family', '${family['name'] ?? ''}'),
+                  info('Row (${family['rows_label'] ?? 'Size'})', myRow),
+                  info('Column (${family['cols_label'] ?? 'Type'})', myCol),
+                  if (preview != null) preview,
+                ]),
+              const SizedBox(height: 10),
+              const Text(
+                  'View only. Click here to open the Spec grids page and change the family there. '
+                  'Unsaved changes in this form are not kept.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+            ]),
+          ),
         ),
       ),
     );
