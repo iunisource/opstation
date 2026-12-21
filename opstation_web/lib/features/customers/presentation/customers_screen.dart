@@ -681,11 +681,24 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                                           child: Icon(Icons.location_on, size: 14, color: AppTheme.success),
                                         ),
                                 if (!widget.crmMode && _customerSuperviseEnabled && c['supervised_at'] == null)
-                                  Container(
-                                    margin: const EdgeInsets.only(left: 6),
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                    decoration: BoxDecoration(color: Colors.amber.shade700.withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
-                                    child: Text('Supervision pending', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Colors.amber.shade800)),
+                                  Tooltip(
+                                    message: _superviseHint(c),
+                                    child: InkWell(
+                                      onTap: () => _showSuperviseCheck(c),
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(color: Colors.amber.shade700.withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
+                                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                          Text('Supervision pending', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Colors.amber.shade800)),
+                                          if (_superviseGaps(c).isNotEmpty) ...[
+                                            const SizedBox(width: 4),
+                                            Icon(Icons.error_outline, size: 11, color: AppTheme.danger),
+                                          ],
+                                        ]),
+                                      ),
+                                    ),
                                   ),
                               ])),
                               Expanded(flex: 2, child: Text(c['contact_person'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
@@ -721,8 +734,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                                 if (!widget.crmMode && _customerSuperviseEnabled && c['supervised_at'] == null && _canDeactivateCustomer(ref.watch(currentUserProvider)?.role))
                                   IconButton(
                                     icon: const Icon(Icons.verified_user_outlined, size: 18, color: AppTheme.primary),
-                                    tooltip: 'Supervise (admin)',
-                                    onPressed: () => _superviseCustomer(c),
+                                    tooltip: 'Check and supervise',
+                                    onPressed: () => _showSuperviseCheck(c),
                                   ),
                                 if (!widget.crmMode)
                                   IconButton(icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _showDialog(context, c)),
@@ -803,7 +816,13 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                     if ((c['category'] as String? ?? '').isNotEmpty) _tag(c['category'] as String, AppTheme.primary),
                     if (hasLoc) _tag('Location', AppTheme.success, icon: Icons.location_on) else _tag('No location', AppTheme.textSecondary, icon: Icons.location_off),
                     if (!active) _tag('Deactivated', AppTheme.danger),
-                    if (pending) _tag('Supervision pending', Colors.amber.shade800),
+                    if (pending)
+                      InkWell(
+                        onTap: () => _showSuperviseCheck(c),
+                        child: _tag(
+                            _superviseGaps(c).isEmpty ? 'Supervision pending' : 'Supervision pending · ${_superviseGaps(c).join(', ')}',
+                            Colors.amber.shade800),
+                      ),
                     if (_reviewPendingIds.contains(c['id'])) _tag('Changes to review', AppTheme.danger, icon: Icons.circle),
                     if (_sharedLoc.containsKey(c['id']))
                       Tooltip(message: 'Same location as: ${_sharedLoc[c['id']]}',
@@ -873,6 +892,77 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       _load();
     } catch (e) {
       _showSnack(friendlyError(newVal ? 'Could not activate' : 'Could not deactivate', e));
+    }
+  }
+
+  // What an admin looks at before supervising a new customer.
+  List<String> _superviseGaps(Map<String, dynamic> c) {
+    bool blank(String k) => '${c[k] ?? ''}'.trim().isEmpty;
+    return [
+      if (c['latitude'] == null || c['longitude'] == null) 'no location',
+      if (blank('phone')) 'no phone',
+      if (blank('contact_person')) 'no contact person',
+      if (blank('category')) 'no category',
+    ];
+  }
+
+  String _superviseHint(Map<String, dynamic> c) {
+    final gaps = _superviseGaps(c);
+    return 'New customer, not yet checked by an admin.\n'
+        '${gaps.isEmpty ? 'Phone, contact, category and location are filled in.' : 'Missing: ${gaps.join(', ')}.'}\n'
+        'Click to see what to check and to supervise.';
+  }
+
+  Future<void> _showSuperviseCheck(Map<String, dynamic> c) async {
+    bool has(String k) => '${c[k] ?? ''}'.trim().isNotEmpty;
+    final hasLoc = c['latitude'] != null && c['longitude'] != null;
+    final added = DateTime.tryParse('${c['created_at'] ?? ''}')?.toLocal();
+    Widget line(String label, bool ok, String value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(ok ? Icons.check_circle : Icons.error_outline, size: 18, color: ok ? AppTheme.success : AppTheme.danger),
+            const SizedBox(width: 8),
+            SizedBox(width: 110, child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+            Expanded(child: Text(value, style: TextStyle(fontSize: 13, color: ok ? AppTheme.textPrimary : AppTheme.danger))),
+          ]),
+        );
+    final user = ref.read(currentUserProvider);
+    final canSupervise = _canDeactivateCustomer(user?.role);
+    final go = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${c['shop_name'] ?? 'Customer'}'),
+        content: SizedBox(
+          width: 440,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text(
+                'This customer was added and no admin has checked it yet. Look at the details below, fix anything wrong with Edit, then Supervise.',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+            const SizedBox(height: 12),
+            if (added != null) line('Added', true, '${added.day}/${added.month}/${added.year}'),
+            line('Shop name', has('shop_name'), has('shop_name') ? '${c['shop_name']}' : 'Missing'),
+            line('Contact', has('contact_person'), has('contact_person') ? '${c['contact_person']}' : 'Missing'),
+            line('Phone', has('phone'), has('phone') ? '${c['phone']}' : 'Missing'),
+            line('Category', has('category'), has('category') ? '${c['category']}' : 'Missing'),
+            line('Location', hasLoc, hasLoc ? 'Pinned on the map (use the pin icon to look)' : 'Not set: visits cannot be verified'),
+            const SizedBox(height: 8),
+            const Text('Also worth a look: duplicate of an existing shop (same name or same location), price list and credit terms in Customer 360.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(), child: const Text('Close')),
+          OutlinedButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop('edit'), child: const Text('Edit')),
+          if (canSupervise)
+            ElevatedButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop('ok'), child: const Text('Supervise')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (go == 'edit') {
+      _showDialog(context, c);
+    } else if (go == 'ok') {
+      _superviseCustomer(c);
     }
   }
 
