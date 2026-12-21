@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:math' as math;
 
@@ -154,7 +155,9 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   // filters
   String? _fRoute, _fUser, _fGroup;
-  bool _byGroup = false; // colour shops by: false = visit result, true = main group
+  bool _byGroup = true; // colour shops by: false = visit result, true = main group (default while All groups is selected)
+  bool _full = false; // map-only (full screen) mode
+  StreamSubscription<html.Event>? _fsSub;
 
   // derived
   List<_Card> _cards = [];
@@ -210,6 +213,9 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     _pendingTrip = (widget.tripId ?? '').isEmpty ? null : widget.tripId;
     _boot();
     _subscribe();
+    _fsSub = html.document.onFullscreenChange.listen((_) {
+      if (html.document.fullscreenElement == null && _full && mounted) setState(() => _full = false);
+    });
     _poll = Timer.periodic(const Duration(seconds: 60), (_) {
       if (mounted && _isToday && !_loading && html.document.hidden != true) _load(quiet: true);
     });
@@ -227,6 +233,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   @override
   void dispose() {
+    _fsSub?.cancel();
     _poll?.cancel();
     _debounce?.cancel();
     _playTimer?.cancel();
@@ -306,6 +313,16 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         final groups = <String>{for (final s in _shops.values) if (s.group.isNotEmpty) s.group}.toList()..sort();
         _groupColors.clear();
         for (var i = 0; i < groups.length; i++) { _groupColors[groups[i]] = _groupPalette[i % _groupPalette.length]; }
+        try {
+          final gc = await c.from('app_config').select('value').eq('org_id', orgId).eq('key', 'live_map.group_colors').maybeSingle();
+          final saved = jsonDecode('${gc?['value'] ?? '{}'}');
+          if (saved is Map) {
+            saved.forEach((k, v) {
+              final n = v is int ? v : int.tryParse('$v');
+              if (n != null && _groupColors.containsKey('$k')) _groupColors['$k'] = Color(n);
+            });
+          }
+        } catch (_) {}
         try {
           final cfg = await c.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.geofence_radius_m').maybeSingle();
           final r = double.tryParse('${cfg?['value'] ?? ''}');
@@ -701,6 +718,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     return Container(
       color: AppTheme.background,
       child: LayoutBuilder(builder: (context, bc) {
+        if (_full) return Padding(padding: const EdgeInsets.all(8), child: _mapColumn());
         final wide = bc.maxWidth >= 980;
         final inner = bc.maxWidth - 32;
         if (wide) {
@@ -800,7 +818,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         label: 'Main group',
         value: _groupOpts.contains(_fGroup) ? _fGroup : null,
         items: [const DropdownMenuItem<String?>(value: null, child: Text('All groups')), for (final g in _groupOpts) DropdownMenuItem<String?>(value: g, child: Text(g, overflow: TextOverflow.ellipsis))],
-        onChanged: (v) { _fGroup = v; _refilter(); },
+        onChanged: (v) { _fGroup = v; _byGroup = v == null; _refilter(); },
       ),
       SizedBox(
         width: 220,
@@ -829,6 +847,11 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
           onSelectionChanged: (s) => setState(() => _byGroup = s.first),
         ),
       ]),
+      OutlinedButton.icon(
+        onPressed: _groupColors.isEmpty ? null : _editGroupColors,
+        icon: const Icon(Icons.palette_outlined, size: 16),
+        label: const Text('Group colours'),
+      ),
       OutlinedButton.icon(
         onPressed: _loading ? null : () => _load(),
         icon: const Icon(Icons.refresh, size: 16),
@@ -1113,7 +1136,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   Widget _pinWidget(_Pin p) {
     final dim = _selUser != null && !p.owners.contains(_selUser);
     Widget w;
-    if (p.state == 3 && !_byGroup) {
+    if (p.state == 3) {
       final c = _reasonColor(p.reason ?? _Reason.notVerified);
       w = Stack(alignment: Alignment.center, children: [
         Transform.rotate(angle: math.pi / 4, child: Container(width: 17, height: 17, decoration: BoxDecoration(color: c, border: Border.all(color: Colors.white, width: 2), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 3)]))),
@@ -1140,7 +1163,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   Widget _otherDot(_Shop s) => GestureDetector(
         onTap: () => setState(() { _cardFlag = null; _cardPin = _Pin(s, 0, null, {}); }),
-        child: Center(child: Container(width: 7, height: 7, decoration: BoxDecoration(color: const Color(0xFFCBD5E1), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1)))),
+        child: Center(child: Container(width: 7, height: 7, decoration: BoxDecoration(color: _byGroup ? _groupCol(s.group) : const Color(0xFFCBD5E1), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1)))),
       );
 
   /// Shows every item when zoomed in; groups close ones into a numbered circle when zoomed out.
@@ -1187,6 +1210,21 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   Widget _userMarker(_Card c) {
     final dim = _selUser != null && _selUser != c.sp.id;
     final note = c.status == _St.closed ? ' · closed' : '';
+    if (_selUser != c.sp.id) {
+      return GestureDetector(
+        onTap: () => _pickUser(c.sp.id),
+        child: Opacity(
+          opacity: dim ? 0.25 : 1,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: c.sp.color, width: 1.5), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)]),
+              child: _badge(c.sp, size: 22),
+            ),
+          ),
+        ),
+      );
+    }
     return GestureDetector(
       onTap: () => _pickUser(c.sp.id),
       child: Opacity(
@@ -1277,7 +1315,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
           MarkerLayer(markers: [
             for (final c in _cards)
               if (c.lastPos != null && !(sel == c.sp.id && replay != null))
-                Marker(point: c.lastPos!, width: 140, height: 32, alignment: Alignment.topCenter, child: _userMarker(c)),
+                Marker(point: c.lastPos!, width: sel == c.sp.id ? 150 : 30, height: sel == c.sp.id ? 32 : 30, alignment: sel == c.sp.id ? Alignment.topCenter : Alignment.center, child: _userMarker(c)),
             if (replay != null && selCard != null)
               Marker(point: replay.$1, width: 140, height: 32, alignment: Alignment.topCenter, child: _userMarker(selCard)),
           ]),
@@ -1320,6 +1358,82 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     );
   }
 
+  void _toggleFull() {
+    final next = !_full;
+    setState(() => _full = next);
+    try {
+      if (next) {
+        html.document.documentElement?.requestFullscreen();
+      } else if (html.document.fullscreenElement != null) {
+        html.document.exitFullscreen();
+      }
+    } catch (_) {}
+  }
+
+  // Pick a colour for each main group; saved for the whole organisation.
+  Future<void> _editGroupColors() async {
+    const choices = <Color>[
+      Color(0xFF2F6FED), Color(0xFFEF4444), Color(0xFF16A34A), Color(0xFFF59E0B),
+      Color(0xFF9333EA), Color(0xFF0891B2), Color(0xFFDB2777), Color(0xFF65A30D),
+      Color(0xFFEA580C), Color(0xFF0D9488), Color(0xFF334155), Color(0xFF92400E),
+      Color(0xFF1D4ED8), Color(0xFFBE123C), Color(0xFF4D7C0F), Color(0xFF7C3AED),
+    ];
+    final draft = Map<String, Color>.from(_groupColors);
+    final groups = draft.keys.toList()..sort();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+        title: const Text('Main group colours'),
+        content: SizedBox(
+          width: 460,
+          height: 420,
+          child: ListView(children: [
+            for (final g in groups)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 120, child: Text(g, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+                  Expanded(
+                    child: Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final col in choices)
+                        GestureDetector(
+                          onTap: () => setD(() => draft[g] = col),
+                          child: Container(
+                            width: 24, height: 24,
+                            decoration: BoxDecoration(
+                              color: col, shape: BoxShape.circle,
+                              border: Border.all(color: draft[g] == col ? Colors.black : Colors.white, width: draft[g] == col ? 2.5 : 1.5),
+                              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 2)],
+                            ),
+                          ),
+                        ),
+                    ]),
+                  ),
+                ]),
+              ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      )),
+    );
+    if (ok != true || !mounted) return;
+    setState(() { _groupColors..clear()..addAll(draft); });
+    try {
+      final orgId = ref.read(currentUserProvider)?.orgId;
+      if (orgId == null) return;
+      await Supabase.instance.client.from('app_config').upsert({
+        'org_id': orgId,
+        'key': 'live_map.group_colors',
+        'value': jsonEncode({for (final e in draft.entries) e.key: e.value.value}),
+      }, onConflict: 'key,org_id,branch_id');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Colours changed here but could not be saved for others.')));
+    }
+  }
+
   Widget _zoomControls() {
     Widget b(IconData i, String tip, VoidCallback f) => Material(
           color: Colors.white,
@@ -1339,6 +1453,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         ),
       ),
       const SizedBox(height: 6),
+      b(_full ? Icons.fullscreen_exit : Icons.fullscreen, _full ? 'Exit full screen' : 'Full screen', _toggleFull),
+      const SizedBox(height: 4),
       b(Icons.add, 'Zoom in', () => _mapController.move(_mapController.camera.center, math.min(_mapController.camera.zoom + 1, 18))),
       const SizedBox(height: 4),
       b(Icons.remove, 'Zoom out', () => _mapController.move(_mapController.camera.center, math.max(_mapController.camera.zoom - 1, 3))),
@@ -1355,8 +1471,9 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         item(dot(Colors.white, ring: _cPlanned), 'Not visited yet'),
         item(Transform.rotate(angle: math.pi / 4, child: Container(width: 10, height: 10, color: _cOutside)), 'Visit to check'),
       ] else ...[
-        for (final e in _groupColors.entries.take(8)) item(dot(e.value), e.key),
+        for (final e in _groupColors.entries) item(dot(e.value), e.key),
         item(dot(Colors.white, ring: _cPlanned), 'Hollow = not visited yet'),
+        item(Transform.rotate(angle: math.pi / 4, child: Container(width: 10, height: 10, color: _cOutside)), 'Visit to check'),
       ],
       const Text('Line and badge colour = salesperson', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
     ];
