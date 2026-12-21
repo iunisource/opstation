@@ -386,11 +386,37 @@ class _FreePicker extends StatefulWidget {
 
 class _FreePickerState extends State<_FreePicker> {
   late final Map<String, int> _n = {...widget.initial};
+  final Map<String, TextEditingController> _ctl = {};
+
+  TextEditingController _box(String id) =>
+      _ctl.putIfAbsent(id, () => TextEditingController(text: (_n[id] ?? 0) > 0 ? '${_n[id]}' : ''));
+
+  @override
+  void dispose() {
+    for (final c in _ctl.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int get _sum => _n.values.fold<int>(0, (a, b) => a + b);
+
+  /// Sets one product's pieces, never letting the total pass the free count.
+  void _set(String id, int want) {
+    final others = _sum - (_n[id] ?? 0);
+    final v = want.clamp(0, (widget.freeCount - others).clamp(0, widget.freeCount));
+    setState(() => _n[id] = v);
+    final c = _box(id);
+    final t = v == 0 && want == 0 ? '' : '$v';
+    if (c.text != t && !(v == 0 && c.text.isEmpty)) {
+      c.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final f = widget.freeCount;
-    final sum = _n.values.fold<int>(0, (a, b) => a + b);
+    final sum = _sum;
     final ready = sum == f;
     final left = sum == f
         ? 'All $f chosen'
@@ -402,7 +428,7 @@ class _FreePickerState extends State<_FreePicker> {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('Choose $f free piece${f == 1 ? '' : 's'}',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
@@ -435,19 +461,30 @@ class _FreePickerState extends State<_FreePicker> {
                         icon: Icons.remove,
                         filled: false,
                         label: 'One less',
-                        onTap: v <= 0 ? null : () => setState(() => _n[r.product.id] = v - 1),
+                        onTap: v <= 0 ? null : () => _set(r.product.id, v - 1),
                       ),
                       SizedBox(
-                        width: 40,
-                        child: Text('$v',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                        width: 64,
+                        child: TextField(
+                          controller: _box(r.product.id),
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '0',
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(vertical: 8),
+                          ),
+                          onChanged: (t) => _set(r.product.id, int.tryParse(t) ?? 0),
+                        ),
                       ),
                       _RoundBtn(
                         icon: Icons.add,
                         filled: true,
                         label: 'One more',
-                        onTap: sum >= f ? null : () => setState(() => _n[r.product.id] = v + 1),
+                        onTap: sum >= f ? null : () => _set(r.product.id, v + 1),
                       ),
                     ]),
                   );
