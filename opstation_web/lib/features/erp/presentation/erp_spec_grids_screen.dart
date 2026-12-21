@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -90,6 +92,33 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
   _Draft? _sel;
   bool _dirty = false;
   String _listSearch = '';
+
+  /// Product main groups chosen for setting up families. Empty = all groups.
+  /// Saved for the whole organisation in app_config (spec_grids.main_groups).
+  Set<String> _mainGroups = {};
+
+  List<String> get _groupChoices {
+    final g = <String>{
+      for (final p in _products.values)
+        if ('${p['product_main_group'] ?? ''}'.trim().isNotEmpty) '${p['product_main_group']}'.trim(),
+    }.toList()
+      ..sort();
+    return g;
+  }
+
+  bool _inChosenGroups(Map<String, dynamic> p) =>
+      _mainGroups.isEmpty || _mainGroups.contains('${p['product_main_group'] ?? ''}'.trim());
+
+  /// Products offered for the grid: those in the chosen groups, plus anything
+  /// already in the family being edited (so existing cells always show).
+  Map<String, Map<String, dynamic>> _pickable(_Draft d) {
+    if (_mainGroups.isEmpty) return _products;
+    final keep = <String>{...d.cells.values, ...d.loose};
+    return {
+      for (final e in _products.entries)
+        if (_inChosenGroups(e.value) || keep.contains(e.key) || (d.id != null && e.value['spec_family_id'] == d.id)) e.key: e.value,
+    };
+  }
   String? _openedFamily; // familyId from the link, once handled
 
   final _rowAddCtrl = TextEditingController();
@@ -156,7 +185,7 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
       for (var from = 0;; from += 1000) {
         final rows = await client
             .from('products')
-            .select('id, name, sku, is_active, spec_family_id, spec_row, spec_col')
+            .select('id, name, sku, is_active, spec_family_id, spec_row, spec_col, product_main_group')
             .eq('org_id', orgId)
             .order('name')
             .range(from, from + 999);
@@ -165,8 +194,22 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
         }
         if (rows.length < 1000 || from > 200000) break;
       }
+      var chosen = <String>{};
+      try {
+        final cfg = await client
+            .from('app_config')
+            .select('value')
+            .eq('org_id', orgId)
+            .eq('key', 'spec_grids.main_groups')
+            .limit(1);
+        if ((cfg as List).isNotEmpty) {
+          final v = jsonDecode('${cfg.first['value'] ?? '[]'}');
+          if (v is List) chosen = {for (final x in v) '$x'};
+        }
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
+        _mainGroups = chosen;
         _families = List<Map<String, dynamic>>.from(fams as List);
         _products
           ..clear()
@@ -438,6 +481,7 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
     final baseOf = <String, String>{};
     for (final p in _products.values) {
       if (p['is_active'] == false) continue;
+      if (!_inChosenGroups(p)) continue;
       if ('${p['spec_family_id'] ?? ''}'.isNotEmpty) continue;
       final id = '${p['id']}';
       if (taken.contains(id)) continue;
@@ -725,6 +769,68 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
     });
   }
 
+  Future<void> _chooseGroups() async {
+    final choices = _groupChoices;
+    final draft = {..._mainGroups};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Product groups for spec grids'),
+          content: SizedBox(
+            width: 380,
+            child: choices.isEmpty
+                ? const Text('No product groups found.')
+                : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text(
+                        'Only products from the groups you tick are offered when setting up families. '
+                        'Leave all unticked to use every group.',
+                        style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(children: [
+                          for (final g in choices)
+                            CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: draft.contains(g),
+                              title: Text(g),
+                              onChanged: (v) => setD(() => v == true ? draft.add(g) : draft.remove(g)),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ]),
+          ),
+          actions: [
+            if (draft.isNotEmpty) TextButton(onPressed: () => setD(draft.clear), child: const Text('All groups')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _mainGroups = draft);
+    try {
+      final orgId = _orgId;
+      if (orgId == null) return;
+      final c = Supabase.instance.client;
+      await c.from('app_config').upsert({
+        'org_id': orgId,
+        'key': 'spec_grids.main_groups',
+        'value': jsonEncode(draft.toList()..sort()),
+      }, onConflict: 'key,org_id,branch_id');
+      final back = await c.from('app_config').select('value').eq('org_id', orgId).eq('key', 'spec_grids.main_groups').limit(1);
+      if ((back as List).isEmpty) throw StateError('not kept');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Changed here, but could not be saved for others ($e).')));
+      }
+    }
+  }
+
   Future<void> _pickCell(String r, String c) async {
     final d = _sel;
     if (d == null) return;
@@ -734,7 +840,7 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
       builder: (_) => _ProductPicker(
         title: '${d.rowsLabel.text.trim().isEmpty ? 'Row' : d.rowsLabel.text.trim()} $r · '
             '${d.colsLabel.text.trim().isEmpty ? 'Column' : d.colsLabel.text.trim()} $c',
-        products: _products,
+        products: _pickable(d),
         families: {for (final f in _families) '${f['id']}': '${f['name'] ?? ''}'},
         familyId: d.id,
         current: current,
@@ -777,6 +883,15 @@ class _ErpSpecGridsScreenState extends ConsumerState<ErpSpecGridsScreen> {
         ]),
         if (!_needsUpdate && !_loading && _loadError == null)
           Wrap(spacing: 10, runSpacing: 8, children: [
+            OutlinedButton.icon(
+              icon: const Icon(Icons.filter_alt_outlined, size: 18),
+              label: Text(_mainGroups.isEmpty
+                  ? 'Product groups: all'
+                  : _mainGroups.length == 1
+                      ? 'Product group: ${_mainGroups.first}'
+                      : 'Product groups: ${_mainGroups.length} chosen'),
+              onPressed: _saving ? null : _chooseGroups,
+            ),
             OutlinedButton.icon(
               icon: const Icon(Icons.auto_awesome_outlined, size: 18),
               label: const Text('Find families from product names'),

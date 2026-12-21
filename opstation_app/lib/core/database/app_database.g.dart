@@ -12574,9 +12574,10 @@ final class $$CustomersTableReferences
   $$CustomersTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static MultiTypedResultKey<$RouteStopsTable, List<RouteStopsData>>
-      _routeStopsRefsTable(_$AppDatabase db) =>
-          MultiTypedResultKey.fromTable(db.routeStops,
-              aliasName: 'customers__id__route_stops__customer_id');
+      _routeStopsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+          db.routeStops,
+          aliasName:
+              $_aliasNameGenerator(db.customers.id, db.routeStops.customerId));
 
   $$RouteStopsTableProcessedTableManager get routeStopsRefs {
     final manager = $$RouteStopsTableTableManager($_db, $_db.routeStops)
@@ -12588,9 +12589,10 @@ final class $$CustomersTableReferences
   }
 
   static MultiTypedResultKey<$TripStopsTable, List<TripStopsData>>
-      _tripStopsRefsTable(_$AppDatabase db) =>
-          MultiTypedResultKey.fromTable(db.tripStops,
-              aliasName: 'customers__id__trip_stops__customer_id');
+      _tripStopsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+          db.tripStops,
+          aliasName:
+              $_aliasNameGenerator(db.customers.id, db.tripStops.customerId));
 
   $$TripStopsTableProcessedTableManager get tripStopsRefs {
     final manager = $$TripStopsTableTableManager($_db, $_db.tripStops)
@@ -12604,7 +12606,8 @@ final class $$CustomersTableReferences
   static MultiTypedResultKey<$VisitsTable, List<VisitsData>> _visitsRefsTable(
           _$AppDatabase db) =>
       MultiTypedResultKey.fromTable(db.visits,
-          aliasName: 'customers__id__visits__customer_id');
+          aliasName:
+              $_aliasNameGenerator(db.customers.id, db.visits.customerId));
 
   $$VisitsTableProcessedTableManager get visitsRefs {
     final manager = $$VisitsTableTableManager($_db, $_db.visits)
@@ -13005,7 +13008,7 @@ class $$CustomersTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable<$CustomersTable, CustomersData>(table),
+                    e.readTable(table),
                     $$CustomersTableReferences(db, table, e)
                   ))
               .toList(),
@@ -13024,40 +13027,43 @@ class $$CustomersTableTableManager extends RootTableManager<
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (routeStopsRefs)
-                    await $_getPrefetchedDataByColumns<CustomersData,
-                            $CustomersTable, RouteStopsData, $RouteStopsTable>(
+                    await $_getPrefetchedData<CustomersData, $CustomersTable,
+                            RouteStopsData>(
                         currentTable: table,
                         referencedTable:
                             $$CustomersTableReferences._routeStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$CustomersTableReferences(db, table, p0)
                                 .routeStopsRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'customer_id',
+                        referencedItemsForCurrentItem:
+                            (item, referencedItems) => referencedItems
+                                .where((e) => e.customerId == item.id),
                         typedResults: items),
                   if (tripStopsRefs)
-                    await $_getPrefetchedDataByColumns<CustomersData,
-                            $CustomersTable, TripStopsData, $TripStopsTable>(
+                    await $_getPrefetchedData<CustomersData, $CustomersTable,
+                            TripStopsData>(
                         currentTable: table,
                         referencedTable:
                             $$CustomersTableReferences._tripStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$CustomersTableReferences(db, table, p0)
                                 .tripStopsRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'customer_id',
+                        referencedItemsForCurrentItem:
+                            (item, referencedItems) => referencedItems
+                                .where((e) => e.customerId == item.id),
                         typedResults: items),
                   if (visitsRefs)
-                    await $_getPrefetchedDataByColumns<CustomersData,
-                            $CustomersTable, VisitsData, $VisitsTable>(
+                    await $_getPrefetchedData<CustomersData, $CustomersTable,
+                            VisitsData>(
                         currentTable: table,
                         referencedTable:
                             $$CustomersTableReferences._visitsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$CustomersTableReferences(db, table, p0)
                                 .visitsRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'customer_id',
+                        referencedItemsForCurrentItem:
+                            (item, referencedItems) => referencedItems
+                                .where((e) => e.customerId == item.id),
                         typedResults: items)
                 ];
               },
@@ -13110,7 +13116,8 @@ final class $$SalesRoutesTableTableReferences extends BaseReferences<
   static MultiTypedResultKey<$RouteStopsTable, List<RouteStopsData>>
       _routeStopsRefsTable(_$AppDatabase db) =>
           MultiTypedResultKey.fromTable(db.routeStops,
-              aliasName: 'sales_routes__id__route_stops__route_id');
+              aliasName: $_aliasNameGenerator(
+                  db.salesRoutesTable.id, db.routeStops.routeId));
 
   $$RouteStopsTableProcessedTableManager get routeStopsRefs {
     final manager = $$RouteStopsTableTableManager($_db, $_db.routeStops)
@@ -13322,7 +13329,7 @@ class $$SalesRoutesTableTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable<$SalesRoutesTableTable, SalesRoutesData>(table),
+                    e.readTable(table),
                     $$SalesRoutesTableTableReferences(db, table, e)
                   ))
               .toList(),
@@ -13334,19 +13341,17 @@ class $$SalesRoutesTableTableTableManager extends RootTableManager<
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (routeStopsRefs)
-                    await $_getPrefetchedDataByColumns<
-                            SalesRoutesData,
-                            $SalesRoutesTableTable,
-                            RouteStopsData,
-                            $RouteStopsTable>(
+                    await $_getPrefetchedData<SalesRoutesData,
+                            $SalesRoutesTableTable, RouteStopsData>(
                         currentTable: table,
                         referencedTable: $$SalesRoutesTableTableReferences
                             ._routeStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$SalesRoutesTableTableReferences(db, table, p0)
                                 .routeStopsRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'route_id',
+                        referencedItemsForCurrentItem: (item,
+                                referencedItems) =>
+                            referencedItems.where((e) => e.routeId == item.id),
                         typedResults: items)
                 ];
               },
@@ -13385,8 +13390,8 @@ final class $$RouteStopsTableReferences
   $$RouteStopsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static $SalesRoutesTableTable _routeIdTable(_$AppDatabase db) =>
-      db.salesRoutesTable
-          .createAlias('route_stops__route_id__sales_routes__id');
+      db.salesRoutesTable.createAlias(
+          $_aliasNameGenerator(db.routeStops.routeId, db.salesRoutesTable.id));
 
   $$SalesRoutesTableTableProcessedTableManager get routeId {
     final $_column = $_itemColumn<String>('route_id')!;
@@ -13401,7 +13406,8 @@ final class $$RouteStopsTableReferences
   }
 
   static $CustomersTable _customerIdTable(_$AppDatabase db) =>
-      db.customers.createAlias('route_stops__customer_id__customers__id');
+      db.customers.createAlias(
+          $_aliasNameGenerator(db.routeStops.customerId, db.customers.id));
 
   $$CustomersTableProcessedTableManager get customerId {
     final $_column = $_itemColumn<String>('customer_id')!;
@@ -13622,7 +13628,7 @@ class $$RouteStopsTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable<$RouteStopsTable, RouteStopsData>(table),
+                    e.readTable(table),
                     $$RouteStopsTableReferences(db, table, e)
                   ))
               .toList(),
@@ -13728,9 +13734,9 @@ final class $$TripsTableReferences
   $$TripsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static MultiTypedResultKey<$TripStopsTable, List<TripStopsData>>
-      _tripStopsRefsTable(_$AppDatabase db) =>
-          MultiTypedResultKey.fromTable(db.tripStops,
-              aliasName: 'trips__id__trip_stops__trip_id');
+      _tripStopsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+          db.tripStops,
+          aliasName: $_aliasNameGenerator(db.trips.id, db.tripStops.tripId));
 
   $$TripStopsTableProcessedTableManager get tripStopsRefs {
     final manager = $$TripStopsTableTableManager($_db, $_db.tripStops)
@@ -13744,7 +13750,7 @@ final class $$TripsTableReferences
   static MultiTypedResultKey<$VisitsTable, List<VisitsData>> _visitsRefsTable(
           _$AppDatabase db) =>
       MultiTypedResultKey.fromTable(db.visits,
-          aliasName: 'trips__id__visits__trip_id');
+          aliasName: $_aliasNameGenerator(db.trips.id, db.visits.tripId));
 
   $$VisitsTableProcessedTableManager get visitsRefs {
     final manager = $$VisitsTableTableManager($_db, $_db.visits)
@@ -14099,10 +14105,8 @@ class $$TripsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$TripsTable, TripsData>(table),
-                    $$TripsTableReferences(db, table, e)
-                  ))
+              .map((e) =>
+                  (e.readTable(table), $$TripsTableReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: ({tripStopsRefs = false, visitsRefs = false}) {
             return PrefetchHooks(
@@ -14115,26 +14119,28 @@ class $$TripsTableTableManager extends RootTableManager<
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (tripStopsRefs)
-                    await $_getPrefetchedDataByColumns<TripsData, $TripsTable,
-                            TripStopsData, $TripStopsTable>(
+                    await $_getPrefetchedData<TripsData, $TripsTable,
+                            TripStopsData>(
                         currentTable: table,
                         referencedTable:
                             $$TripsTableReferences._tripStopsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$TripsTableReferences(db, table, p0).tripStopsRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'trip_id',
+                        referencedItemsForCurrentItem: (item,
+                                referencedItems) =>
+                            referencedItems.where((e) => e.tripId == item.id),
                         typedResults: items),
                   if (visitsRefs)
-                    await $_getPrefetchedDataByColumns<TripsData, $TripsTable,
-                            VisitsData, $VisitsTable>(
+                    await $_getPrefetchedData<TripsData, $TripsTable,
+                            VisitsData>(
                         currentTable: table,
                         referencedTable:
                             $$TripsTableReferences._visitsRefsTable(db),
                         managerFromTypedResult: (p0) =>
                             $$TripsTableReferences(db, table, p0).visitsRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'trip_id',
+                        referencedItemsForCurrentItem: (item,
+                                referencedItems) =>
+                            referencedItems.where((e) => e.tripId == item.id),
                         typedResults: items)
                 ];
               },
@@ -14172,8 +14178,8 @@ final class $$TripStopsTableReferences
     extends BaseReferences<_$AppDatabase, $TripStopsTable, TripStopsData> {
   $$TripStopsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
-  static $TripsTable _tripIdTable(_$AppDatabase db) =>
-      db.trips.createAlias('trip_stops__trip_id__trips__id');
+  static $TripsTable _tripIdTable(_$AppDatabase db) => db.trips
+      .createAlias($_aliasNameGenerator(db.tripStops.tripId, db.trips.id));
 
   $$TripsTableProcessedTableManager get tripId {
     final $_column = $_itemColumn<String>('trip_id')!;
@@ -14187,7 +14193,8 @@ final class $$TripStopsTableReferences
   }
 
   static $CustomersTable _customerIdTable(_$AppDatabase db) =>
-      db.customers.createAlias('trip_stops__customer_id__customers__id');
+      db.customers.createAlias(
+          $_aliasNameGenerator(db.tripStops.customerId, db.customers.id));
 
   $$CustomersTableProcessedTableManager get customerId {
     final $_column = $_itemColumn<String>('customer_id')!;
@@ -14408,7 +14415,7 @@ class $$TripStopsTableTableManager extends RootTableManager<
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
-                    e.readTable<$TripStopsTable, TripStopsData>(table),
+                    e.readTable(table),
                     $$TripStopsTableReferences(db, table, e)
                   ))
               .toList(),
@@ -14520,7 +14527,7 @@ final class $$VisitsTableReferences
   $$VisitsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
   static $TripsTable _tripIdTable(_$AppDatabase db) =>
-      db.trips.createAlias('visits__trip_id__trips__id');
+      db.trips.createAlias($_aliasNameGenerator(db.visits.tripId, db.trips.id));
 
   $$TripsTableProcessedTableManager get tripId {
     final $_column = $_itemColumn<String>('trip_id')!;
@@ -14533,8 +14540,8 @@ final class $$VisitsTableReferences
         manager.$state.copyWith(prefetchedData: [item]));
   }
 
-  static $CustomersTable _customerIdTable(_$AppDatabase db) =>
-      db.customers.createAlias('visits__customer_id__customers__id');
+  static $CustomersTable _customerIdTable(_$AppDatabase db) => db.customers
+      .createAlias($_aliasNameGenerator(db.visits.customerId, db.customers.id));
 
   $$CustomersTableProcessedTableManager get customerId {
     final $_column = $_itemColumn<String>('customer_id')!;
@@ -14956,10 +14963,8 @@ class $$VisitsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$VisitsTable, VisitsData>(table),
-                    $$VisitsTableReferences(db, table, e)
-                  ))
+              .map((e) =>
+                  (e.readTable(table), $$VisitsTableReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: ({tripId = false, customerId = false}) {
             return PrefetchHooks(
@@ -15125,11 +15130,7 @@ class $$AppConfigTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$AppConfigTable, AppConfigData>(table),
-                    BaseReferences<_$AppDatabase, $AppConfigTable,
-                        AppConfigData>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15390,11 +15391,7 @@ class $$AuditLogsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$AuditLogsTable, AuditLogData>(table),
-                    BaseReferences<_$AppDatabase, $AuditLogsTable,
-                        AuditLogData>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15685,11 +15682,7 @@ class $$UsersTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$UsersTable, UsersData>(table),
-                    BaseReferences<_$AppDatabase, $UsersTable, UsersData>(
-                        db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -15846,12 +15839,7 @@ class $$RouteAssignmentsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$RouteAssignmentsTable, RouteAssignmentsData>(
-                        table),
-                    BaseReferences<_$AppDatabase, $RouteAssignmentsTable,
-                        RouteAssignmentsData>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16115,11 +16103,7 @@ class $$UploadQueueTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$UploadQueueTable, UploadQueueData>(table),
-                    BaseReferences<_$AppDatabase, $UploadQueueTable,
-                        UploadQueueData>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16427,11 +16411,7 @@ class $$DeliveriesTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$DeliveriesTable, DeliveriesData>(table),
-                    BaseReferences<_$AppDatabase, $DeliveriesTable,
-                        DeliveriesData>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -16917,11 +16897,7 @@ class $$DeliveryStopsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$DeliveryStopsTable, DeliveryStopsData>(table),
-                    BaseReferences<_$AppDatabase, $DeliveryStopsTable,
-                        DeliveryStopsData>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -17103,11 +17079,7 @@ class $$OrgsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$OrgsTable, OrgsData>(table),
-                    BaseReferences<_$AppDatabase, $OrgsTable, OrgsData>(
-                        db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -17311,12 +17283,7 @@ class $$CompetitorCategoriesTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$CompetitorCategoriesTable,
-                        CompetitorCategoryRow>(table),
-                    BaseReferences<_$AppDatabase, $CompetitorCategoriesTable,
-                        CompetitorCategoryRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -17531,11 +17498,7 @@ class $$ProductsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$ProductsTable, ProductRow>(table),
-                    BaseReferences<_$AppDatabase, $ProductsTable, ProductRow>(
-                        db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -17801,12 +17764,7 @@ class $$CompetitorSpottingsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$CompetitorSpottingsTable,
-                        CompetitorSpottingRow>(table),
-                    BaseReferences<_$AppDatabase, $CompetitorSpottingsTable,
-                        CompetitorSpottingRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -18043,12 +18001,7 @@ class $$PlacementAuditsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$PlacementAuditsTable, PlacementAuditRow>(
-                        table),
-                    BaseReferences<_$AppDatabase, $PlacementAuditsTable,
-                        PlacementAuditRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -18393,12 +18346,7 @@ class $$CatalogProductsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$CatalogProductsTable, CatalogProductRow>(
-                        table),
-                    BaseReferences<_$AppDatabase, $CatalogProductsTable,
-                        CatalogProductRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -18633,11 +18581,7 @@ class $$FieldOrdersTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$FieldOrdersTable, FieldOrderRow>(table),
-                    BaseReferences<_$AppDatabase, $FieldOrdersTable,
-                        FieldOrderRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -18843,12 +18787,7 @@ class $$FieldOrderItemsTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$FieldOrderItemsTable, FieldOrderItemRow>(
-                        table),
-                    BaseReferences<_$AppDatabase, $FieldOrderItemsTable,
-                        FieldOrderItemRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -19068,11 +19007,7 @@ class $$SpecFamiliesTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$SpecFamiliesTable, SpecFamilyRow>(table),
-                    BaseReferences<_$AppDatabase, $SpecFamiliesTable,
-                        SpecFamilyRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -19228,11 +19163,7 @@ class $$FieldStockTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$FieldStockTable, FieldStockRow>(table),
-                    BaseReferences<_$AppDatabase, $FieldStockTable,
-                        FieldStockRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -19378,12 +19309,7 @@ class $$FieldPackBarcodesTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$FieldPackBarcodesTable, FieldPackBarcodeRow>(
-                        table),
-                    BaseReferences<_$AppDatabase, $FieldPackBarcodesTable,
-                        FieldPackBarcodeRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
@@ -19573,12 +19499,7 @@ class $$FieldLastOrdersTableTableManager extends RootTableManager<
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$FieldLastOrdersTable, FieldLastOrderRow>(
-                        table),
-                    BaseReferences<_$AppDatabase, $FieldLastOrdersTable,
-                        FieldLastOrderRow>(db, table, e)
-                  ))
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
           prefetchHooksCallback: null,
         ));
