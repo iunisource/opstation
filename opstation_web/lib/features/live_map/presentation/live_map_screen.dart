@@ -1620,7 +1620,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     final now = t0.add(Duration(milliseconds: (total * _playT).round()));
     Widget speed(double s) => Padding(
           padding: const EdgeInsets.only(left: 4),
-          child: ChoiceChip(label: Text('${s.round()}×', style: const TextStyle(fontSize: 11.5)), selected: _speed == s, visualDensity: VisualDensity.compact, onSelected: (_) => setState(() => _speed = s)),
+          child: ChoiceChip(label: Text(s < 1 ? '${s}×' : '${s.round()}×', style: const TextStyle(fontSize: 11.5)), selected: _speed == s, visualDensity: VisualDensity.compact, onSelected: (_) => setState(() => _speed = s)),
         );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1656,7 +1656,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         Text(_t(t1), style: const TextStyle(fontSize: 11.5)),
         const SizedBox(width: 10),
         SizedBox(width: 62, child: Text(_t(now), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800))),
-        speed(1), speed(4), speed(16),
+        speed(0.25), speed(0.5), speed(1), speed(4), speed(16),
       ]),
     );
   }
