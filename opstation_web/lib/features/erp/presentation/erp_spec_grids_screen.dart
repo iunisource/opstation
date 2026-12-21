@@ -1455,15 +1455,16 @@ class _ProductPickerState extends State<_ProductPicker> {
       for (final id in widget.loose)
         if (widget.products[id] != null && match(widget.products[id]!)) id,
     ];
-    if (words.isNotEmpty) {
-      for (final p in widget.products.values) {
-        final id = '${p['id']}';
-        if (looseSet.contains(id)) continue;
-        if (p['is_active'] == false && id != widget.current) continue;
-        if (!match(p)) continue;
-        ids.add(id);
-        if (ids.length >= 60) break;
-      }
+    // With nothing typed, list products that are not in any family yet (type to
+    // find any other product).
+    for (final p in widget.products.values) {
+      final id = '${p['id']}';
+      if (looseSet.contains(id)) continue;
+      if (p['is_active'] == false && id != widget.current) continue;
+      if (words.isEmpty && '${p['spec_family_id'] ?? ''}'.isNotEmpty) continue;
+      if (!match(p)) continue;
+      ids.add(id);
+      if (ids.length >= 60) break;
     }
 
     String? note(String id) {
@@ -1498,7 +1499,7 @@ class _ProductPickerState extends State<_ProductPicker> {
             child: ids.isEmpty
                 ? Center(
                     child: Text(
-                      words.isEmpty ? 'Type to search products.' : 'No products match.',
+                      words.isEmpty ? 'No unplaced products here. Type to search all products.' : 'No products match.',
                       style: const TextStyle(color: AppTheme.textSecondary),
                     ),
                   )
