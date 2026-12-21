@@ -1974,7 +1974,6 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                           Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                           if (item['products']?['sku'] != null)
                             Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-                          if (schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: _canEditLines
@@ -3764,7 +3763,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                             ],
                           ]),
                           if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-                          if (schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: Text(item['qty_ordered'] != null ? _n4(item['qty_ordered'] as num) : '-', style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -3897,7 +3895,6 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                               ],
                             ]),
                             if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-                            if (schemeTagChip(item) != null) schemeTagChip(item)!,
                             if (_scanMode && '${item['products']?['barcode'] ?? ''}'.trim().isEmpty)
                               const Text('No barcode — type the quantity', style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
                           ])),
@@ -4031,6 +4028,8 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
   bool _custUsePriceList = false;
   Map<String, double> _custPriceMap = {}; // product_id -> agreed price
   bool _schemesEnabled = false; // org.schemes_enabled — slab-discount schemes on the SI
+  // Incentive tags/summary only where an incentive exists: schemes are on, or a line on this invoice is tagged.
+  bool get _showIncentive => _schemesEnabled || _items.any((i) => i['incentive_excluded'] == true);
   bool _schemeBusy = false;
   List<Map<String, dynamic>> _appliedSchemes = []; // scheme_redemptions on this SI
   List<Map<String, dynamic>> _soSchemes = []; // schemes applied on the Sales Order this invoice came from
@@ -5579,7 +5578,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                       ],
                     ]),
                     if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-                    if (schemeTagChip(item) != null) schemeTagChip(item)!,
+                    if (_showIncentive && schemeTagChip(item) != null) schemeTagChip(item)!,
                   ]);
                   if (narrow) {
                     return Column(children: [
@@ -5626,7 +5625,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                             ],
                           ]),
                           if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-                          if (schemeTagChip(item) != null) schemeTagChip(item)!,
+                          if (_showIncentive && schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -5679,7 +5678,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                     _TotalsRow(label: 'Grand Total', value: _n4(grandTotal), bold: true),
                   ]),
                 ),
-                incentiveSummary(_items),
+                if (_showIncentive) incentiveSummary(_items),
               ]),
             ),
 
