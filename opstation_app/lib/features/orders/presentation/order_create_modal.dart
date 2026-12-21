@@ -597,13 +597,15 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
         if (fp != null && fp.specFamilyId != null && fp.specRow != null) {
           final fam = _families.where((f) => f.row.id == fp.specFamilyId).toList();
           if (fam.isNotEmpty) {
+            // Every product of the family (all rows and columns), row by row.
             pickFrom = [
-              for (final c in fam.first.cols)
-                if (fam.first.cells['${fp.specRow}|$c'] != null) fam.first.cells['${fp.specRow}|$c']!,
+              for (final r in fam.first.rows)
+                for (final c in fam.first.cols)
+                  if (fam.first.cells['$r|$c'] != null) fam.first.cells['$r|$c']!,
             ];
           } else {
             pickFrom = _products
-                .where((p) => p.specFamilyId == fp.specFamilyId && p.specRow == fp.specRow)
+                .where((p) => p.specFamilyId == fp.specFamilyId)
                 .toList();
           }
         }
@@ -635,14 +637,18 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
       if (initial.values.fold<int>(0, (a, b) => a + b) != o.count) initial.clear();
     }
     final famName = _families.where((f) => f.row.id == o.pickFrom.first.specFamilyId).map((f) => f.row.name).firstOrNull;
-    final rowName = o.pickFrom.first.specRow ?? '';
     final r = await showFreePicker(
       context,
-      offerText: '${o.name}: ${o.count} free. The shop picks which ${famName ?? 'items'} $rowName they get.',
+      offerText: '${o.name}: ${o.count} free. The shop picks which ${famName ?? 'items'} they get.',
       freeCount: o.count,
       rows: [
         for (final p in o.pickFrom)
-          FreePickRow(p, p.specCol?.isNotEmpty == true ? '$rowName ${p.specCol}' : p.name, _cart[p.id] ?? 0),
+          FreePickRow(
+              p,
+              (p.specRow?.isNotEmpty == true && p.specCol?.isNotEmpty == true)
+                  ? '${p.specRow} ${p.specCol}'
+                  : p.name,
+              _cart[p.id] ?? 0),
       ],
       initial: initial,
     );

@@ -101,7 +101,7 @@ class FieldOrderingCache {
   /// [refreshCatalogExtras] at most every 30 minutes (the order screen calls
   /// this when it opens with signal). True when it ran.
   static Future<bool> refreshCatalogExtrasIfStale(AppDatabase db, String orgId) async {
-    if (DateTime.now().difference(_extrasAt) < const Duration(minutes: 30)) return false;
+    if (DateTime.now().difference(_extrasAt) < const Duration(minutes: 10)) return false;
     await refreshCatalogExtras(db, orgId);
     return true;
   }
@@ -167,8 +167,40 @@ class FieldOrderingCache {
   /// the main catalog query never depends on them.
   static Future<void> _productGridPlaces(AppDatabase db, String orgId) async {
     try {
-      final rows =
-          await _paged('id, pack_name, spec_family_id, spec_row, spec_col', orgId);
+      final rows = await _paged(
+          'id, org_id, name, sku, selling_price, base_uom_id, product_sub_group, is_active, updated_at, '
+          'pack_name, spec_family_id, spec_row, spec_col',
+          orgId);
+      // Products created on the web after the last full sign-in pull are not
+      // on the phone yet: add the ones that belong to a spec grid, or their
+      // row would never show on the order screen.
+      final have = {
+        for (final p in await (db.selectOnly(db.catalogProducts)..addColumns([db.catalogProducts.id])).get())
+          p.read(db.catalogProducts.id),
+      };
+      await db.batch((b) {
+        for (final r in rows) {
+          final id = r['id'] as String?;
+          if (id == null || have.contains(id)) continue;
+          if (((r['spec_family_id'] as String?) ?? '').trim().isEmpty) continue;
+          b.insert(
+            db.catalogProducts,
+            CatalogProductsCompanion(
+              id: Value(id),
+              orgId: Value(r['org_id'] as String? ?? orgId),
+              name: Value(r['name'] as String? ?? ''),
+              sku: Value(r['sku'] as String?),
+              sellingPrice: Value((r['selling_price'] as num?)?.toDouble() ?? 0),
+              baseUomId: Value(r['base_uom_id'] as String?),
+              productSubGroup: Value(r['product_sub_group'] as String?),
+              isActive: Value(r['is_active'] as bool? ?? true),
+              updatedAt: Value(DateTime.tryParse('${r['updated_at'] ?? ''}')),
+              syncStatus: const Value('synced'),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+        }
+      });
       String? t(dynamic v) {
         final s = (v as String?)?.trim();
         return s == null || s.isEmpty ? null : s;
