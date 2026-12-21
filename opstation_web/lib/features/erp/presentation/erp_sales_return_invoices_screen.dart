@@ -67,21 +67,24 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
     c.dispose();
   } _remarksCtrl.dispose(); super.dispose(); }
 
-  // Remarks: editable on a draft; admins can still correct them after issue
-  // (they don't change any amount). Shown on the print and in the ledger.
-  bool get _canEditRemarks => !_isVoided && (_isDraft || _isAdmin);
+  // Reason / remarks: editable while the invoice is a draft or unlocked. Once it is issued and locked, the
+  // reason can be written ONE time if it is still empty (older invoices included); after that it stays
+  // as written until the invoice is unlocked. They don't change any amount. Shown on the print and in the ledger.
+  bool get _remarksEmpty => ((_detail['remarks'] as String?) ?? '').trim().isEmpty;
+  bool get _canEditRemarks => !_isVoided && (_isDraft || !_isLocked || _remarksEmpty);
 
   Future<void> _saveRemarks({bool quiet = false}) async {
     final id = _detail['id'] as String?; if (id == null) return;
     final v = _remarksCtrl.text.trim();
     if (v == ((_detail['remarks'] as String?) ?? '').trim()) return;
+    if (!_isDraft && _isLocked && v.isEmpty) { if (!quiet) _showSnack('Write the reason first'); return; }
     setState(() => _remarksSaving = true);
     try {
       await Supabase.instance.client.from('sales_return_invoices')
           .update({'remarks': v.isEmpty ? null : v, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', id);
       _detail['remarks'] = v.isEmpty ? null : v;
       await _logAudit(id, 'edited', v.isEmpty ? 'Remarks cleared' : 'Remarks: $v');
-      if (!quiet) _showSnack('Remarks saved');
+      if (!quiet) _showSnack(!_isDraft && _isLocked ? 'Reason saved. It stays as written until the invoice is unlocked.' : 'Remarks saved');
     } catch (e) { _showSnack(friendlyError('Remarks did not save', e)); }
     if (mounted) setState(() => _remarksSaving = false);
   }
@@ -939,7 +942,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
                 minLines: 1, maxLines: 3,
                 style: const TextStyle(fontSize: 13),
                 decoration: InputDecoration(
-                  hintText: _reasonRequired ? 'Reason for the return (required) — shown on the print and in the customer ledger' : 'e.g. reason for the return — shown on the print and in the customer ledger',
+                  hintText: !_isDraft && _isLocked ? 'Reason for the return — can be entered once; locked after saving' : _reasonRequired ? 'Reason for the return (required) — shown on the print and in the customer ledger' : 'e.g. reason for the return — shown on the print and in the customer ledger',
                   isDense: true, border: const OutlineInputBorder()),
               )
             else
