@@ -257,7 +257,8 @@ class _ErpSchemesScreenState extends ConsumerState<ErpSchemesScreen> {
       final fp = s['foc_free_product_id'] as String?;
       final fpName = fp == null ? 'same product' : pName(fp);
       benefit = 'Buy $buy → get $free free ($fpName)${(s['foc_repeat'] as bool? ?? true) ? ', repeating' : ''}'
-          '${s['foc_shop_picks'] == true ? ' · shop picks the free pieces (same size, any colour or type)' : ''}';
+          '${s['foc_family_total'] == true ? ' · whole family counted together' : ''}'
+          '${s['foc_shop_picks'] == true ? ' · shop picks the free pieces (any product of the family)' : ''}';
     } else if (type == 'qty_slab') {
       benefit = slabs.isEmpty
           ? 'No slabs defined'
@@ -399,6 +400,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
   String? _freeProductId; // null = same as purchased
   bool _focRepeat = true;
   final _maxFreeCtrl = TextEditingController();
+  bool _focFamilyTotal = false; // schemes.foc_family_total — quantities of one spec family add up
   bool _focShopPicks = false; // schemes.foc_shop_picks — salesperson picks free pieces from the spec grid row
 
   // slabs
@@ -451,6 +453,7 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
       _focRepeat = s['foc_repeat'] as bool? ?? true;
       _maxFreeCtrl.text = _plain(s['foc_max_free_qty']);
       _focShopPicks = s['foc_shop_picks'] == true;
+      _focFamilyTotal = s['foc_family_total'] == true;
       _blockAgingDays = (s['block_aging_days'] as num?)?.toInt() ?? 0;
       _blockOverLimit = s['block_over_limit'] as bool? ?? false;
       _overridable = s['overridable'] as bool? ?? true;
@@ -625,6 +628,8 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
         'foc_max_free_qty': _type == 'foc' && _maxFreeCtrl.text.trim().isNotEmpty ? double.tryParse(_maxFreeCtrl.text.trim()) : null,
         // Sent only when ticked or already stored, so offers still save on a
         // database that has not had the field-ordering update yet.
+        if ((_type == 'foc' && _focFamilyTotal) || (widget.scheme?.containsKey('foc_family_total') ?? false))
+          'foc_family_total': _type == 'foc' && _focFamilyTotal,
         if ((_type == 'foc' && _focShopPicks) || (widget.scheme?.containsKey('foc_shop_picks') ?? false))
           'foc_shop_picks': _type == 'foc' && _focShopPicks,
         'free_text_reward': _type == 'combo' && _freeTextCtrl.text.trim().isNotEmpty ? _freeTextCtrl.text.trim() : null,
@@ -937,9 +942,18 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
           contentPadding: EdgeInsets.zero,
           dense: true,
           controlAffinity: ListTileControlAffinity.leading,
+          value: _focFamilyTotal,
+          onChanged: (v) => setState(() => _focFamilyTotal = v ?? false),
+          title: const Text('Count the whole spec family together', style: TextStyle(fontSize: 13)),
+          subtitle: const Text('Pieces of different products in one spec grid family add up towards the buy quantity (e.g. 250 of one colour + 50 of another = 300).', style: TextStyle(fontSize: 11)),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          controlAffinity: ListTileControlAffinity.leading,
           value: _focShopPicks,
           onChanged: (v) => setState(() => _focShopPicks = v ?? false),
-          title: const Text('The shop picks the free pieces (same size, any colour or type, from the product\'s spec grid)', style: TextStyle(fontSize: 13)),
+          title: const Text('The shop picks the free pieces (any product of the same spec grid family)', style: TextStyle(fontSize: 13)),
           subtitle: const Text('The salesperson picks them in the app when "Salesperson picks free pieces" is on in Admin Settings → Field ordering.', style: TextStyle(fontSize: 11)),
         ),
         const SizedBox(height: 6),
