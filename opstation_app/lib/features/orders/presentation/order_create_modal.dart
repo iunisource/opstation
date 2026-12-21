@@ -15,6 +15,7 @@ import '../../../core/sync/sync_controller.dart';
 import '../../../core/services/sound_controller.dart';
 import '../data/field_order_repository.dart';
 import '../data/field_ordering_cache.dart';
+import '../data/offline_schemes.dart';
 import 'field_order_kit.dart';
 
 /// Salesperson order entry. Opened two ways (both already wired in the app):
@@ -111,6 +112,7 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
   List<Map<String, dynamic>> _cartOffers = []; // scheme_suggest for this cart
   String _cartSig = '';
   String _offersSig = '';
+  bool _allOffersTried = false;
   Timer? _offersTimer;
   final Map<String, bool> _shopPicks = {}; // scheme id -> foc_shop_picks
   final Map<String, Map<String, int>> _freePicks = {}; // scheme id -> product id -> pieces
@@ -501,7 +503,7 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
   }
 
   /// The offers the current cart already qualifies for (scheme_suggest), as
-  /// today. Needs signal; without it no offers are shown.
+  /// today. With signal the server answers; without it the saved copy does.
   Future<void> _refreshCartOffers() async {
     final orgId = _orgId;
     final cust = _customer;
@@ -510,20 +512,48 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
       if (mounted) setState(() { _cartOffers = []; _offersSig = sig; _freePicks.clear(); });
       return;
     }
+    final items = [
+      for (final e in _cart.entries)
+        {
+          'product_id': e.key,
+          'qty': e.value,
+          'unit_price': _byId[e.key]?.sellingPrice ?? 0,
+        },
+    ];
+    // No signal (or the server did not answer): work the offers out from the
+    // schemes saved on this phone.
+    Future<bool> fromPhone() async {
+      List<Map<String, dynamic>>? local;
+      try {
+        local = await OfflineSchemes.suggest(
+          _db,
+          orgId: orgId,
+          branchId: null,
+          customerId: cust['id'] as String?,
+          lines: items,
+          familyOf: (pid) => _byId[pid]?.specFamilyId,
+        );
+      } catch (_) {
+        local = null;
+      }
+      if (local == null) return false;
+      if (_s.freePick) await _loadShopPicks(local);
+      if (!mounted || sig != _sigNow()) return true;
+      setState(() {
+        _cartOffers = local!;
+        _offersSig = sig;
+        _prunePicks();
+      });
+      return true;
+    }
+
     if (!_online) {
-      // Offers need signal; they are checked again when it comes back.
+      if (await fromPhone()) return;
+      // Nothing saved yet: checked again when signal comes back.
       if (mounted) setState(() { _cartOffers = []; _offersSig = ''; });
       return;
     }
     try {
-      final items = [
-        for (final e in _cart.entries)
-          {
-            'product_id': e.key,
-            'qty': e.value,
-            'unit_price': _byId[e.key]?.sellingPrice ?? 0,
-          },
-      ];
       final res = await Supabase.instance.client.rpc('scheme_suggest', params: {
         'p_org': orgId,
         'p_branch': null,
@@ -540,6 +570,7 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
         _prunePicks();
       });
     } catch (_) {
+      if (await fromPhone()) return;
       if (mounted && sig == _sigNow()) setState(() { _cartOffers = []; _offersSig = ''; });
     }
   }
@@ -674,15 +705,26 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
 
   Future<void> _loadAllOffers() async {
     final orgId = _orgId;
-    if (orgId == null || _allOffersLoading || !_online) return;
+    if (orgId == null || _allOffersLoading) return;
+    _allOffersTried = true;
+    if (!_online) {
+      // No signal: the list saved on this phone, if there is one.
+      final saved = await OfflineSchemes.savedOffers(_db, orgId);
+      if (!mounted) return;
+      setState(() { if (saved != null) _allOffers = saved; });
+      return;
+    }
     setState(() => _allOffersLoading = true);
     List<Map<String, dynamic>> offers;
     try {
       final res = await Supabase.instance.client.rpc('org_active_offers', params: {'p_org': orgId});
       offers = res is List ? [for (final s in res) Map<String, dynamic>.from(s as Map)] : [];
+      if (res is List) {
+        try { await _db.setConfig(OfflineSchemes.offersKey(orgId), jsonEncode(offers)); } catch (_) {}
+      }
     } catch (_) {
-      // Engine off / not deployed — treat as no offers.
-      offers = [];
+      // No answer: the saved list if there is one, else no offers.
+      offers = await OfflineSchemes.savedOffers(_db, orgId) ?? [];
     }
     if (!mounted) return;
     setState(() { _allOffers = offers; _allOffersLoading = false; });
@@ -1335,9 +1377,12 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
     final offers = _allOffers;
     if (offers == null) {
       if (!online) {
+        if (!_allOffersTried && !_allOffersLoading) {
+          WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _loadAllOffers(); });
+        }
         return _lazyList([
           () => _empty(Icons.signal_cellular_connected_no_internet_0_bar,
-              'Offers need signal.\nThe office applies offers when it processes the order.'),
+              'No offers saved on this phone yet.\nThey are saved the next time the phone has signal.'),
         ]);
       }
       if (!_allOffersLoading) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _loadAllOffers(); });
@@ -1462,7 +1507,9 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
       for (final k in keys) _reviewGroup(k, groups[k]!),
       if (_offersCurrent && _cartOffers.isNotEmpty) _cartOffersBanner(),
       if (!online && _cart.isNotEmpty)
-        _hint('No signal: offers are not shown. The office applies them when it processes the order.'),
+        _hint(_offersCurrent
+            ? 'No signal: offers are worked out from the copy saved on this phone. The office checks them when it processes the order.'
+            : 'No signal: offers are not shown. The office applies them when it processes the order.'),
       if (free.isNotEmpty) _freeCard(free),
       Container(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),

@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/database/app_database.dart';
+import 'offline_schemes.dart';
 
 /// The Field ordering settings an admin sets in Admin Settings (or on the gear
 /// of the web Field Orders screen). All are off unless an admin turns them on;
@@ -116,6 +117,7 @@ class FieldOrderingCache {
     await _specFamilies(db, orgId);
     await _stock(db, orgId);
     await _packBarcodes(db, orgId);
+    await OfflineSchemes.refresh(db, orgId);
   }
 
   static Future<void> _settings(AppDatabase db, String orgId) async {
