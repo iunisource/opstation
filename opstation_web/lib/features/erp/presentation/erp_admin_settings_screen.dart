@@ -4855,8 +4855,8 @@ class _LiveMapPanelState extends State<_LiveMapPanel> {
   Future<void> _load() async {
     try {
       final r = await Supabase.instance.client.from('app_config').select('value')
-          .eq('org_id', widget.orgId).eq('key', 'live_map.refresh_seconds').isFilter('branch_id', null).maybeSingle();
-      final n = int.tryParse('${r?['value'] ?? ''}');
+          .eq('org_id', widget.orgId).eq('key', 'live_map.refresh_seconds').limit(1);
+      final n = int.tryParse((r as List).isEmpty ? '' : '${r.first['value']}');
       if (n != null && _opts.containsKey(n)) _sec = n;
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
@@ -4869,6 +4869,13 @@ class _LiveMapPanelState extends State<_LiveMapPanel> {
       await Supabase.instance.client.from('app_config').upsert({
         'org_id': widget.orgId, 'key': 'live_map.refresh_seconds', 'value': '$v',
       }, onConflict: 'key,org_id,branch_id');
+      // Read it back: if the server did not keep it, say so instead of silently reverting later.
+      final back = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', widget.orgId).eq('key', 'live_map.refresh_seconds').limit(1);
+      if ((back as List).isEmpty || '${back.first['value']}' != '$v') {
+        throw StateError('the server did not keep the new value');
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved. The Live map picks it up within a minute.'), duration: Duration(seconds: 2)));
     } catch (e) {
       if (mounted) {
         setState(() => _sec = prev);

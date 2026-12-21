@@ -262,8 +262,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
       final orgId = ref.read(currentUserProvider)?.orgId;
       if (orgId == null) return;
       final r = await Supabase.instance.client.from('app_config').select('value')
-          .eq('org_id', orgId).eq('key', 'live_map.refresh_seconds').isFilter('branch_id', null).maybeSingle();
-      final n = int.tryParse('${r?['value'] ?? ''}');
+          .eq('org_id', orgId).eq('key', 'live_map.refresh_seconds').limit(1);
+      final n = int.tryParse((r as List).isEmpty ? '' : '${r.first['value']}');
       if (n != null && n >= 0) _refreshSec = n;
     } catch (_) {}
   }
@@ -340,8 +340,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         _groupColors.clear();
         for (var i = 0; i < groups.length; i++) { _groupColors[groups[i]] = _groupPalette[i % _groupPalette.length]; }
         try {
-          final gc = await c.from('app_config').select('value').eq('org_id', orgId).eq('key', 'live_map.group_colors').maybeSingle();
-          final saved = jsonDecode('${gc?['value'] ?? '{}'}');
+          final gc = await c.from('app_config').select('value').eq('org_id', orgId).eq('key', 'live_map.group_colors').limit(1);
+          final saved = jsonDecode((gc as List).isEmpty ? '{}' : '${gc.first['value']}');
           if (saved is Map) {
             saved.forEach((k, v) {
               final n = v is int ? v : int.tryParse('$v');
@@ -1527,8 +1527,11 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         'key': 'live_map.group_colors',
         'value': jsonEncode({for (final e in draft.entries) e.key: e.value.value}),
       }, onConflict: 'key,org_id,branch_id');
+      final back = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', orgId).eq('key', 'live_map.group_colors').limit(1);
+      if ((back as List).isEmpty) throw StateError('not kept');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Colours changed here but could not be saved for others.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Colours changed here but could not be saved for others ($e).')));
     }
   }
 
