@@ -176,6 +176,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   _Reason? _chip;
   String? _selUser;
   bool _showTracks = true, _showRouteShops = true, _showOther = false;
+  bool _onlySel = false; // only the selected salesperson's (route's) shops
   double _zoom = 11;
   _Pin? _cardPin;
   _Flag? _cardFlag;
@@ -1186,7 +1187,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   Widget _otherDot(_Shop s) => GestureDetector(
         onTap: () => setState(() { _cardFlag = null; _cardPin = _Pin(s, 0, null, {}); }),
-        child: Center(child: Container(width: 7, height: 7, decoration: BoxDecoration(color: _byGroup ? _groupCol(s.group) : const Color(0xFFCBD5E1), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1)))),
+        child: Center(child: Container(width: 11, height: 11, decoration: BoxDecoration(color: (_byGroup || _fGroup != null) ? _groupCol(s.group) : const Color(0xFF94A3B8), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 2)]))),
       );
 
   /// Shows every item when zoomed in; groups close ones into a numbered circle when zoomed out.
@@ -1295,10 +1296,11 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     final sel = _selUser;
     final selCard = _selCard;
     final dimOthers = sel != null;
-    final others = _showOther
+    final others = _showOther && !(_onlySel && _selUser != null)
         ? [for (final s in _shops.values) if (_groupOkShop(s) && !_pins.any((p) => p.shop.id == s.id)) s]
         : const <_Shop>[];
-    final shopPins = _showRouteShops ? _pins : const <_Pin>[];
+    final onlySel = _onlySel && _selUser != null;
+    final shopPins = !_showRouteShops ? const <_Pin>[] : (onlySel ? _pins.where((p) => p.owners.contains(_selUser)).toList() : _pins);
     final replay = selCard == null || _playT <= 0 && !_playing ? null : _playAt(selCard.path, _playT);
 
     // The stop the replay has reached
@@ -1342,7 +1344,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
             CircleLayer(circles: [
               CircleMarker(point: _shops[_cardFlag!.v.customerId]!.p, radius: _radiusM, useRadiusInMeter: true, color: _cOutside.withOpacity(0.08), borderColor: _cOutside, borderStrokeWidth: 2),
             ]),
-          if (others.isNotEmpty) MarkerLayer(markers: _markers<_Shop>(others, (s) => s.p, _otherDot, size: 12)),
+          if (others.isNotEmpty) MarkerLayer(markers: _markers<_Shop>(others, (s) => s.p, _otherDot, size: 16)),
           if (shopPins.isNotEmpty)
             MarkerLayer(markers: _markers<_Pin>(shopPins, (p) => p.shop.p, _pinWidget, size: 26, never: (p) => p.state == 3)),
           if (_cardFlag?.v.p != null && _cardFlag!.reason == _Reason.outside)
@@ -1394,7 +1396,9 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         const SizedBox(height: 4),
         row('Tracks', _showTracks, (v) => _showTracks = v),
         row('Shops on today\u2019s routes (${_pins.length})', _showRouteShops, (v) => _showRouteShops = v),
-        row('Other shops ($other)', _showOther, (v) => _showOther = v),
+        row('Other shops ($other)', _showOther && !(_onlySel && _selUser != null), (v) => _showOther = v),
+        const Divider(height: 10),
+        row(_selUser == null ? 'Only the selected salesperson\u2019s shops (pick one)' : 'Only ${_selCard?.sp.first ?? 'the selected salesperson'}\u2019s shops', _onlySel, (v) => _onlySel = v),
       ]),
     );
   }
