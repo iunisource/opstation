@@ -8,7 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../../auth/auth_controller.dart';
 
-/// Dealer incentive schemes: Fixed % or Slab on a dealer's eligible net sales. Offer-based rewards stay in
+/// Dealer incentive programs: Fixed % or Slab on a dealer's eligible net sales. Offer-based rewards stay in
 /// Schemes & Offers. Needs SQL 533.
 class ErpIncentiveSchemesScreen extends ConsumerStatefulWidget {
   const ErpIncentiveSchemesScreen({super.key});
@@ -78,7 +78,7 @@ class _State extends ConsumerState<ErpIncentiveSchemesScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      _snack(friendlyError('Could not load incentive schemes', e));
+      _snack(friendlyError('Could not load incentive programs', e));
     }
   }
 
@@ -128,7 +128,7 @@ class _State extends ConsumerState<ErpIncentiveSchemesScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete incentive scheme?'),
+        title: const Text('Delete incentive program?'),
         content: Text('"${s['name']}" will be removed. Past reports will no longer use it.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -150,9 +150,9 @@ class _State extends ConsumerState<ErpIncentiveSchemesScreen> {
       padding: const EdgeInsets.all(24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Text('Incentive Schemes', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+          const Text('Incentive Programs', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
           const Spacer(),
-          ElevatedButton.icon(onPressed: _loading ? null : () => _edit(), icon: const Icon(Icons.add, size: 18), label: const Text('New incentive scheme')),
+          ElevatedButton.icon(onPressed: _loading ? null : () => _edit(), icon: const Icon(Icons.add, size: 18), label: const Text('New incentive program')),
         ]),
         const SizedBox(height: 4),
         const Text('Dealer incentive on eligible net sales. Lines that used a scheme marked "not counted" are left out. Offer-based rewards stay in Schemes & Offers.',
@@ -162,7 +162,7 @@ class _State extends ConsumerState<ErpIncentiveSchemesScreen> {
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _schemes.isEmpty
-                  ? const Center(child: Text('No incentive schemes yet.', style: TextStyle(color: AppTheme.textSecondary)))
+                  ? const Center(child: Text('No incentive programs yet.', style: TextStyle(color: AppTheme.textSecondary)))
                   : ListView.separated(
                       itemCount: _schemes.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -399,7 +399,7 @@ class _SchemeDialogState extends State<_SchemeDialog> {
             child: Row(children: [
               const Icon(Icons.emoji_events_outlined, color: AppTheme.primary),
               const SizedBox(width: 8),
-              Text(widget.scheme == null ? 'New incentive scheme' : 'Edit incentive scheme', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              Text(widget.scheme == null ? 'New incentive program' : 'Edit incentive program', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const Spacer(),
               IconButton(icon: const Icon(Icons.close), onPressed: _saving ? null : () => Navigator.pop(context)),
             ]),

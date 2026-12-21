@@ -238,7 +238,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       }
     }
 
-    // Incentive schemes: which lines fall under which scheme, then the % (fixed, or the slab reached).
+    // Incentive programs: which lines fall under which program, then the % (fixed, or the slab reached).
     Future<void> applyIncentives() async {
       final sch = await c.from('incentive_schemes').select('*').eq('org_id', _orgId!).eq('is_active', true).order('created_at', ascending: false);
       final slabRows = await _all((a, b) => c.from('incentive_scheme_slabs').select('*').eq('org_id', _orgId!).order('id').range(a, b));
@@ -326,7 +326,7 @@ class _State extends ConsumerState<ErpDealerIncentiveReportScreen> {
       });
 
   // ── table ──────────────────────────────────────────────────────────────────
-  static const _heads = ['Code', 'Party', 'City', 'Sale Qty', 'Sale', 'Sale Return Qty', 'Sale Return', 'Net Sales', 'Incentive Eligible Sales', 'Not Counted (Scheme)', 'Incentive Scheme', 'Incentive %', 'Incentive'];
+  static const _heads = ['Code', 'Party', 'City', 'Sale Qty', 'Sale', 'Sale Return Qty', 'Sale Return', 'Net Sales', 'Incentive Eligible Sales', 'Not Counted (Scheme)', 'Incentive Program', 'Incentive %', 'Incentive'];
   static const _flex = [2, 5, 3, 2, 2, 2, 2, 2, 3, 3, 4, 2, 3];
   static const _nCols = 13;
 

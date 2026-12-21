@@ -4028,8 +4028,26 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
   bool _custUsePriceList = false;
   Map<String, double> _custPriceMap = {}; // product_id -> agreed price
   bool _schemesEnabled = false; // org.schemes_enabled — slab-discount schemes on the SI
-  // Incentive tags/summary only where an incentive exists: schemes are on, or a line on this invoice is tagged.
-  bool get _showIncentive => _schemesEnabled || _items.any((i) => i['incentive_excluded'] == true);
+  // Incentive tags/summary show only while an Incentive Program is live (active, within its dates), or a line on this invoice is already tagged.
+  bool _hasLiveProgram = false;
+  bool get _showIncentive => _hasLiveProgram || _items.any((i) => i['incentive_excluded'] == true);
+  Future<void> _loadLiveProgram() async {
+    try {
+      final orgId = ref.read(currentUserProvider)?.orgId;
+      if (orgId == null) return;
+      final r = await Supabase.instance.client.from('incentive_schemes').select('valid_from, valid_to')
+          .eq('org_id', orgId).eq('is_active', true);
+      final today = DateTime.now();
+      final d0 = DateTime(today.year, today.month, today.day);
+      bool live = false;
+      for (final x in r as List) {
+        final f = x['valid_from'] != null ? DateTime.tryParse('${x['valid_from']}') : null;
+        final t = x['valid_to'] != null ? DateTime.tryParse('${x['valid_to']}') : null;
+        if ((f == null || !d0.isBefore(DateTime(f.year, f.month, f.day))) && (t == null || !d0.isAfter(DateTime(t.year, t.month, t.day)))) { live = true; break; }
+      }
+      if (mounted && live != _hasLiveProgram) setState(() => _hasLiveProgram = live);
+    } catch (_) {}
+  }
   bool _schemeBusy = false;
   List<Map<String, dynamic>> _appliedSchemes = []; // scheme_redemptions on this SI
   List<Map<String, dynamic>> _soSchemes = []; // schemes applied on the Sales Order this invoice came from
@@ -4230,6 +4248,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
         _priceEditable = priceEditable;
         _schemesEnabled = schemesOn;
         _appliedSchemes = appliedSchemes;
+        _loadLiveProgram();
         _detail = Map<String,dynamic>.from(inv);
         _items = List<Map<String,dynamic>>.from(items);
         _meta = meta;
@@ -4492,6 +4511,70 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
           ]),
         ),
       );
+
+  // Free-of-charge lines, kept out of the priced table (same split as the printed invoice).
+  Widget _focGoodsCard() {
+    final foc = _items.where((it) => it['is_foc'] == true).toList();
+    double totalQty = 0;
+    for (final it in foc) { totalQty += (it['qty_delivered'] as num?)?.toDouble() ?? 0; }
+    const amberDark = Color(0xFF92400E);
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFCD34D)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          color: const Color(0xFFFEF3C7),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(children: [
+            const Icon(Icons.card_giftcard_outlined, size: 17, color: amberDark),
+            const SizedBox(width: 8),
+            const Text('FOC goods (free of charge)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: amberDark)),
+            const Spacer(),
+            Text('${foc.length} free line${foc.length == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12, color: amberDark)),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(children: [
+            Expanded(flex: 5, child: Text('PRODUCT', style: ErpLook.th())),
+            Expanded(flex: 1, child: Text('UOM', style: ErpLook.th())),
+            Expanded(flex: 2, child: Text('QTY', style: ErpLook.th())),
+            Expanded(flex: 3, child: Text('SCHEME', style: ErpLook.th())),
+          ]),
+        ),
+        ...foc.map((item) => Column(children: [
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(children: [
+              Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(item['products']?['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                if (item['products']?['sku'] != null)
+                  Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+              ])),
+              Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary))),
+              Expanded(flex: 2, child: Text(_n4((item['qty_delivered'] as num?)?.toDouble() ?? 0), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+              Expanded(flex: 3, child: Text((item['scheme_name'] as String?) ?? '', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
+            ]),
+          ),
+        ])),
+        const Divider(height: 1),
+        Container(
+          color: const Color(0xFFF8FAFC),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(children: [
+            const Expanded(flex: 6, child: Text('Total free pieces', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+            Expanded(flex: 2, child: Text(_n4(totalQty), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+            const Expanded(flex: 3, child: Text('Value 0', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
+          ]),
+        ),
+      ]),
+    );
+  }
 
   Future<void> _printSI({bool share = false, bool? standard}) async {
     // Admin toggle org.si_print_choice: ask which version to print. Print-level only, nothing is saved.
@@ -5529,7 +5612,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                   ]),
                 ),
                 const Divider(height: 1),
-                ..._items.map((item) {
+                ..._items.where((it) => it['is_foc'] != true).map((item) {
                   final qty = (item['qty_delivered'] as num?)?.toDouble() ?? 0;
                   final price = _siPrice(item);
                   final discPct = (double.tryParse(_discountCtrl[item['id'] as String]?.text ?? '0') ?? 0).clamp(0.0, 100.0);
@@ -5681,6 +5764,10 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                 if (_showIncentive) incentiveSummary(_items),
               ]),
             ),
+            if (_items.any((it) => it['is_foc'] == true)) ...[
+              const SizedBox(height: 16),
+              _focGoodsCard(),
+            ],
 
             if (_soSchemes.isNotEmpty) ...[
               const SizedBox(height: 16),
