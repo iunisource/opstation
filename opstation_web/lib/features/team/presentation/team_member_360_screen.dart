@@ -2462,6 +2462,15 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
   late Future<List<Map<String, dynamic>>> _future = _load();
   List<Map<String, dynamic>> _log = [];
   bool _deciding = false;
+  Map<String, String> _models = {}; // device id -> model (lower case)
+
+  /// The new phone has the same model as the phone it replaced: most likely the
+  /// app was reinstalled (its saved phone id was lost), not a different handset.
+  bool _sameModel(Map<String, dynamic> r) {
+    final now = '${r['device_model'] ?? ''}'.trim().toLowerCase();
+    final before = _models['${r['old_device'] ?? ''}'] ?? '';
+    return now.isNotEmpty && before.isNotEmpty && now == before;
+  }
 
   Future<void> _loadLog() async {
     try {
@@ -2472,8 +2481,8 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
     }
   }
 
-  Future<void> _decide(Map<String, dynamic> r, String decision) async {
-    final noteCtrl = TextEditingController();
+  Future<void> _decide(Map<String, dynamic> r, String decision, {String? presetNote}) async {
+    final noteCtrl = TextEditingController(text: presetNote ?? '');
     final label = decision == 'approved' ? 'Approve' : decision == 'rejected' ? 'Reject' : 'Mark reviewed';
     final ok = await showDialog<bool>(
       context: context,
@@ -2565,12 +2574,28 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
         _kv('Signed in', _at(r['created_at'])),
         if (where != null) _kv('Signed in at', where),
         _kv('Supervision', approval ? 'Approval needed before routes' : 'Review (phone works meanwhile)'),
+        if (pending && _sameModel(r))
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
+            child: const Text(
+                'Same phone model as the one before. This is most likely the same phone with the app reinstalled or its data cleared.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+          ),
         if (!pending)
           _kv('Decided by', '${r['decided_by_name'] ?? '—'} · ${_at(r['decided_at'])}'),
         if ((r['note'] ?? '').toString().isNotEmpty) _kv('Note', '${r['note']}'),
         if (canDecide) ...[
           const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (_sameModel(r))
+              ElevatedButton.icon(
+                onPressed: () => _decide(r, approval ? 'approved' : 'reviewed',
+                    presetNote: 'Same phone (app reinstalled)'),
+                icon: const Icon(Icons.phone_android, size: 18),
+                label: const Text('Same phone'),
+              ),
             if (approval) ...[
               ElevatedButton.icon(
                 onPressed: () => _decide(r, 'approved'),
@@ -2606,6 +2631,10 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
     }
     final rows = await Supabase.instance.client.rpc('user_devices', params: {'p_user': widget.userId});
     final list = [for (final r in rows as List) Map<String, dynamic>.from(r as Map)];
+    _models = {
+      for (final d in list)
+        if ('${d['device_id'] ?? ''}'.isNotEmpty) '${d['device_id']}': '${d['device_model'] ?? ''}'.trim().toLowerCase(),
+    };
     await _loadLog();
     for (final d in _log) {
       final lat = (d['signin_lat'] as num?)?.toDouble();
