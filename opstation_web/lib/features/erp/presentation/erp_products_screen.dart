@@ -1035,7 +1035,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     return '$prefix${(BigInt.parse(bestN) + BigInt.one).toString().padLeft(bestN.length, '0')}';
   }
 
-  Future<void> _showDialog(BuildContext context, Map<String, dynamic>? product) async {
+  Future<void> _showDialog(BuildContext context, Map<String, dynamic>? product, {Map<String, dynamic>? template}) async {
     final orgIdPre = ref.read(currentUserProvider)?.orgId;
     // New product: suggest the next SKU (editable).
     String suggestedSku = '';
@@ -1051,7 +1051,10 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         }
       } catch (_) {}
     }
-    final Set<String> selectedBranches = {...existingStock.keys};
+    final Set<String> selectedBranches = {
+      ...existingStock.keys,
+      if (template != null) ...[for (final b in (template['_branches'] as List? ?? const [])) '$b'],
+    };
     // The supplier's outer-carton (master pack) barcode, if one is set.
     var packBarcode0 = '';
     if (product != null && orgIdPre != null) {
@@ -1081,33 +1084,34 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       } catch (_) {}
     }
     if (!context.mounted) return;
-    final nameCtrl = TextEditingController(text: product?['name'] ?? '');
+    final src = product ?? template;
+    final nameCtrl = TextEditingController(text: product?['name'] ?? (template?['name'] ?? ''));
     final skuCtrl = TextEditingController(text: product?['sku'] ?? suggestedSku);
     final barcodeCtrl = TextEditingController(text: product?['barcode'] ?? '');
     final sellPriceCtrl = TextEditingController(
-        text: product?['selling_price']?.toString() ?? '0');
+        text: src?['selling_price']?.toString() ?? '0');
     final costPriceCtrl = TextEditingController(
-        text: product?['cost_price']?.toString() ?? '0');
+        text: src?['cost_price']?.toString() ?? '0');
     final lowStockCtrl = TextEditingController(
-        text: product?['low_stock_limit']?.toString() ?? '0');
-    String? uomId = product?['base_uom_id'] as String?;
-    String? productType = product?['product_type'] as String?;
-    String? mainGroup = product?['product_main_group'] as String?;
-    String? group = product?['product_group'] as String?;
-    String? subGroup = product?['product_sub_group'] as String?;
-    String? productClass = product?['product_class'] as String?;
-    String? movementCategory = product?['product_movement_category'] as String?;
-    bool movementLocked = product?['movement_category_locked'] == true;
-    bool isConsignment = product?['is_consignment'] == true;
-    bool isService = product?['is_service'] == true;
-    bool freeText = product?['is_free_text'] == true;
-    String tracking = '${product?['batch_tracking'] ?? 'none'}';
+        text: src?['low_stock_limit']?.toString() ?? '0');
+    String? uomId = src?['base_uom_id'] as String?;
+    String? productType = src?['product_type'] as String?;
+    String? mainGroup = src?['product_main_group'] as String?;
+    String? group = src?['product_group'] as String?;
+    String? subGroup = src?['product_sub_group'] as String?;
+    String? productClass = src?['product_class'] as String?;
+    String? movementCategory = src?['product_movement_category'] as String?;
+    bool movementLocked = src?['movement_category_locked'] == true;
+    bool isConsignment = src?['is_consignment'] == true;
+    bool isService = src?['is_service'] == true;
+    bool freeText = src?['is_free_text'] == true;
+    String tracking = '${src?['batch_tracking'] ?? 'none'}';
     if (!const ['none', 'batch', 'serial'].contains(tracking)) tracking = 'none';
-    final warrantyCtrl = TextEditingController(text: product?['warranty_months']?.toString() ?? '');
-    final perCartonCtrl = TextEditingController(text: product?['units_per_carton']?.toString() ?? '');
+    final warrantyCtrl = TextEditingController(text: src?['warranty_months']?.toString() ?? '');
+    final perCartonCtrl = TextEditingController(text: src?['units_per_carton']?.toString() ?? '');
     final packBarcodeCtrl = TextEditingController(text: packBarcode0);
     // Pack name (Ctn, Bundle, Box ...) — what the salesperson app calls one pack.
-    final packName0 = '${product?['pack_name'] ?? ''}'.trim();
+    final packName0 = '${src?['pack_name'] ?? ''}'.trim();
     String? packName = packName0.isEmpty ? null : packName0;
     final packNameOptions = <String>[];
     for (final n in [
@@ -1124,7 +1128,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     }
     // Optional. Nullable by design — thousands of products exist with no image,
     // and every surface must render cleanly without one.
-    String? imageUrl = product?['image_url'] as String?;
+    String? imageUrl = src?['image_url'] as String?;
 
     Widget _taxonomyDropdown(String type, String label, String? value, void Function(String?) onChanged) {
       final items = _taxonomies[type] ?? [];
@@ -1578,6 +1582,42 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
             ),
           ),
           actions: [
+            if (product != null)
+              Tooltip(
+                message: 'Open a new product with these details to edit and save',
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: AppTheme.textSecondary),
+                  icon: const Icon(Icons.copy_outlined, size: 15),
+                  label: const Text('Duplicate', style: TextStyle(fontSize: 12.5)),
+                  onPressed: () {
+                    final copy = <String, dynamic>{
+                      'name': '${nameCtrl.text.trim()} (copy)',
+                      'selling_price': double.tryParse(sellPriceCtrl.text.trim()) ?? 0,
+                      'cost_price': double.tryParse(costPriceCtrl.text.trim()) ?? 0,
+                      'low_stock_limit': double.tryParse(lowStockCtrl.text.trim()) ?? 0,
+                      'base_uom_id': uomId,
+                      'product_type': productType,
+                      'product_main_group': mainGroup,
+                      'product_group': group,
+                      'product_sub_group': subGroup,
+                      'product_class': productClass,
+                      'product_movement_category': movementCategory,
+                      'movement_category_locked': movementLocked,
+                      'is_consignment': isConsignment,
+                      'is_service': isService,
+                      'is_free_text': freeText,
+                      'batch_tracking': tracking,
+                      'warranty_months': int.tryParse(warrantyCtrl.text.trim()),
+                      'units_per_carton': int.tryParse(perCartonCtrl.text.trim()),
+                      'pack_name': packName,
+                      'image_url': imageUrl,
+                      '_branches': selectedBranches.toList(),
+                    };
+                    Navigator.of(ctx, rootNavigator: true).pop();
+                    _showDialog(context, null, template: copy);
+                  },
+                ),
+              ),
             TextButton(
                 onPressed: () =>
                     Navigator.of(ctx, rootNavigator: true).pop(),
