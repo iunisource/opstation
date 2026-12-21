@@ -834,8 +834,17 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
           onChanged: _saveInstantIncentive,
           dense: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          title: const Text('Instant incentive customer',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          title: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Instant incentive customer', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            if (_incPending > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                decoration: BoxDecoration(color: AppTheme.danger, borderRadius: BorderRadius.circular(10)),
+                child: Text('$_incPending to supervise', style: const TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ]),
           subtitle: Text(
               'This customer gets their incentive on the invoice, so they are not eligible for the month-end incentive.'
               '${_instantInfo.isEmpty ? '' : '\n$_instantInfo'}',
@@ -850,7 +859,8 @@ class _Customer360ScreenState extends ConsumerState<Customer360Screen>
             style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
             onPressed: _showIncentiveHistory,
             icon: const Icon(Icons.history, size: 15),
-            label: const Text('Change history', style: TextStyle(fontSize: 12)),
+            label: Text(_incPending > 0 ? 'Change history · $_incPending waiting for supervision' : 'Change history',
+                style: TextStyle(fontSize: 12, color: _incPending > 0 ? AppTheme.danger : null, fontWeight: _incPending > 0 ? FontWeight.w700 : null)),
           ),
         ),
       ),
