@@ -39,10 +39,11 @@ const _groupPalette = <Color>[
 ];
 const _noGroupColor = Color(0xFF94A3B8);
 
-enum _Reason { outside, notVerified, skipped }
+enum _Reason { outside, notVerified, skipped, rapid }
 
-Color _reasonColor(_Reason r) => r == _Reason.outside ? _cOutside : (r == _Reason.skipped ? _cSkipped : _cNotVerified);
-String _reasonLabel(_Reason r) => r == _Reason.outside ? 'Outside the shop' : (r == _Reason.skipped ? 'Skipped' : 'Not verified');
+const _cRapid = Color(0xFF7C3AED);
+Color _reasonColor(_Reason r) => r == _Reason.outside ? _cOutside : (r == _Reason.skipped ? _cSkipped : (r == _Reason.rapid ? _cRapid : _cNotVerified));
+String _reasonLabel(_Reason r) => r == _Reason.outside ? 'Outside the shop' : (r == _Reason.skipped ? 'Skipped' : (r == _Reason.rapid ? 'Too fast' : 'Not verified'));
 
 enum _St { onRoute, notStarted, closed }
 
@@ -146,6 +147,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   List<_Sp> _sps = [];
   List<_Trip> _trips = [];
   List<_Vis> _visits = [];
+  final Map<String, DateTime> _synced = {}; // visit id -> when the server received it (if the column is available)
   final Map<String, double> _orderAmt = {}; // 'user|customer' -> amount
   final Map<String, int> _orderCnt = {};
   final Map<String, String> _routeNames = {};
@@ -377,6 +379,26 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         }
       }
 
+      // When each visit reached the server (separate query: if the column is missing, the map still works).
+      final synced = <String, DateTime>{};
+      try {
+        for (final part in _chunks(ids, 60)) {
+          final rows = await _paged((a, b) => c
+              .from('visits')
+              .select('id, created_at')
+              .inFilter('user_id', part)
+              .gte('timestamp', _dayStartIso)
+              .lt('timestamp', _dayEndIso)
+              .order('timestamp')
+              .range(a, b));
+          for (final r in rows) {
+            final d = _ts(r['created_at']);
+            if (d != null) synced['${r['id']}'] = d;
+          }
+        }
+      } catch (_) {}
+      _synced..clear()..addAll(synced);
+
       // Routes: names, who is assigned, and each route's shops (the plan).
       final routeNames = <String, String>{};
       try {
@@ -468,6 +490,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         if (v.status == 'noLocation' || v.status == 'no_location') return 'This shop has no saved location, so the visit could not be checked';
         final d = v.dist;
         return d != null && d > 0 ? 'Visit saved ${d >= 1000 ? '${(d / 1000).toStringAsFixed(1)} km' : '${d.round()} m'} from the shop' : 'Visit saved away from the shop';
+      case _Reason.rapid:
+        return 'Marked too soon after the previous visit';
       case _Reason.skipped:
         final s = v.skipReason.trim();
         final ok = s.isNotEmpty && s != 'free' && s != 'adhoc';
@@ -529,6 +553,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         if (t.endedAt != null && (seen == null || t.endedAt!.isAfter(seen))) seen = t.endedAt;
       }
       final sorted = [...vis]..sort((a, b) => (a.at ?? DateTime(2000)).compareTo(b.at ?? DateTime(2000)));
+      _Vis? prevShopVisit;
       for (final v in sorted) {
         if (!_groupOk(v.customerId) && v.customerId.isNotEmpty) continue;
         if (v.p != null && v.at != null) pts.add((v.p!, v.at!));
@@ -537,11 +562,28 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         final shop = v.customerId.isEmpty ? 'Free stop' : (_shops[v.customerId]?.name ?? 'Shop');
         if (v.customerId.isNotEmpty && !isSkip) cd.visited.add(v.customerId);
         final key = '$uid|${v.customerId}';
-        final reason = _reasonOf(v);
+        var reason = _reasonOf(v);
+        String? rapidDetail;
+        // Two far-apart shops marked within two minutes of each other cannot both have been visited in person.
+        if (v.customerId.isNotEmpty && !isSkip) {
+          final prev = prevShopVisit;
+          if (reason == null && prev != null && prev.at != null && v.at != null && prev.customerId != v.customerId) {
+            final a = _shops[prev.customerId]?.p, b = _shops[v.customerId]?.p;
+            final gap = v.at!.difference(prev.at!).inSeconds;
+            if (a != null && b != null && gap >= 0 && gap <= 120) {
+              final m = const Distance().as(LengthUnit.Meter, a, b);
+              if (m > 500) {
+                reason = _Reason.rapid;
+                rapidDetail = 'Marked ${gap < 60 ? '$gap s' : '${(gap / 60).toStringAsFixed(1)} min'} after the previous visit, but that shop is ${m >= 1000 ? '${(m / 1000).toStringAsFixed(1)} km' : '${m.round()} m'} away';
+              }
+            }
+          }
+          prevShopVisit = v;
+        }
         String result;
         Color col;
         if (reason != null) {
-          final f = _Flag(v, reason, _detailOf(v, reason));
+          final f = _Flag(v, reason, rapidDetail ?? _detailOf(v, reason));
           cd.flags.add(f);
           result = '${_reasonLabel(reason)}: ${f.detail}';
           col = _reasonColor(reason);
@@ -925,7 +967,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
       _tile(w, 'Routes started', '$_tTrips', '$_tClosed closed · ${_tTrips - _tClosed} still open'),
       _tile(w, 'Shops visited of planned', '$_tVisited of $_tPlanned', _tPlanned == 0 ? 'No planned shops' : '${(_tVisited * 100 / _tPlanned).round()}% done', progress: _tPlanned == 0 ? 0 : _tVisited / _tPlanned),
       _tile(w, 'Orders taken', '$_tOrders', '${_money(_tAmount)} booked'),
-      _tile(w, 'Visits to check', '${_allFlags.length}', '${cnt(_Reason.outside)} outside · ${cnt(_Reason.notVerified)} not verified · ${cnt(_Reason.skipped)} skipped',
+      _tile(w, 'Visits to check', '${_allFlags.length}', '${cnt(_Reason.outside)} outside · ${cnt(_Reason.notVerified)} not verified · ${cnt(_Reason.skipped)} skipped · ${cnt(_Reason.rapid)} too fast',
           color: _allFlags.isEmpty ? null : _cOutside, onTap: () => setState(() => _tab = 1)),
     ]);
   }
@@ -1092,11 +1134,22 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(s.shop, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                 Text(s.result, style: TextStyle(fontSize: 11.5, color: s.color == _cNoOrder ? const Color(0xFF92400E) : s.color)),
+                if (_stopExtra(s.v) != null) Text(_stopExtra(s.v)!, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
               ])),
             ]),
           ),
         ),
     ]);
+  }
+
+  // Distance from the shop when the visit was saved, and, if it reached the server late, when.
+  String? _stopExtra(_Vis v) {
+    final parts = <String>[];
+    final d = v.dist;
+    if (d != null && v.customerId.isNotEmpty) parts.add('${d >= 1000 ? '${(d / 1000).toStringAsFixed(1)} km' : '${d.round()} m'} from the shop');
+    final sy = _synced[v.id];
+    if (sy != null && v.at != null && sy.difference(v.at!).inMinutes >= 3) parts.add('reached the server ${_t(sy)}');
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 
   Widget _checkTab(List<_Flag> flags) {
@@ -1115,7 +1168,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-        child: Wrap(children: [chip('All', null, flags.length), chip('Outside the shop', _Reason.outside, n(_Reason.outside)), chip('Not verified', _Reason.notVerified, n(_Reason.notVerified)), chip('Skipped', _Reason.skipped, n(_Reason.skipped))]),
+        child: Wrap(children: [chip('All', null, flags.length), chip('Outside the shop', _Reason.outside, n(_Reason.outside)), chip('Not verified', _Reason.notVerified, n(_Reason.notVerified)), chip('Skipped', _Reason.skipped, n(_Reason.skipped)), chip('Too fast', _Reason.rapid, n(_Reason.rapid))]),
       ),
       Expanded(
         child: list.isEmpty
