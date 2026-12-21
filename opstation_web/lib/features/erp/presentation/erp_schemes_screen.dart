@@ -691,7 +691,9 @@ class _SchemeFormDialogState extends State<_SchemeFormDialog> {
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) setState(() => _saving = false);
-      _snack(friendlyError('Could not save the scheme', e));
+      _snack(e is PostgrestException
+          ? 'Could not save the scheme: ${e.message}${(e.code ?? '').isEmpty ? '' : ' (${e.code})'}'
+          : friendlyError('Could not save the scheme', e));
     }
   }
 
