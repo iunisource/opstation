@@ -29,6 +29,70 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
   bool _showArchived = false;
   String? _roleFilter; // null = all user types
 
+  // Storekeepers are bound to branches (counts they see + pushes they get).
+  List<Map<String, dynamic>> _branches = [];
+  Map<String, Set<String>> _skBranches = {}; // storekeeper user id -> branch ids
+
+  Future<void> _loadBranches(String orgId, List<Map<String, dynamic>> users) async {
+    try {
+      final c = Supabase.instance.client;
+      final br = await c.from('branches').select('id, name, is_virtual, is_active').eq('org_id', orgId).order('name');
+      _branches = [
+        for (final b in br as List)
+          if (b['is_virtual'] != true && b['is_active'] != false) Map<String, dynamic>.from(b as Map)
+      ];
+      final sk = [for (final u in users) if (u['role'] == 'storekeeper') '${u['id']}'];
+      final m = <String, Set<String>>{for (final id in sk) id: <String>{}};
+      if (sk.isNotEmpty) {
+        final rows = await c.from('erp_user_branches').select('user_id, branch_id').inFilter('user_id', sk);
+        for (final r in rows as List) { m['${r['user_id']}']?.add('${r['branch_id']}'); }
+        for (final u in users) {
+          final old = u['branch_id'];
+          if (u['role'] == 'storekeeper' && old != null && '$old'.isNotEmpty) m['${u['id']}']?.add('$old');
+        }
+      }
+      if (mounted) setState(() => _skBranches = m);
+    } catch (_) {}
+  }
+
+  /// Save a storekeeper's branches: the assignment table plus the single branch on the user.
+  Future<void> _saveStorekeeperBranches(String orgId, String userId, Set<String> sel) async {
+    final c = Supabase.instance.client;
+    final ex = await c.from('erp_user_branches').select('branch_id').eq('user_id', userId);
+    final have = {for (final r in ex as List) '${r['branch_id']}'};
+    final add = sel.difference(have), drop = have.difference(sel);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    var n = 0;
+    if (add.isNotEmpty) {
+      await c.from('erp_user_branches').insert([
+        for (final b in add) {'id': 'eub_${stamp}_${n++}', 'org_id': orgId, 'user_id': userId, 'branch_id': b},
+      ]);
+    }
+    if (drop.isNotEmpty) {
+      await c.from('erp_user_branches').delete().eq('user_id', userId).inFilter('branch_id', drop.toList());
+    }
+    await c.from('users').update({'branch_id': sel.isEmpty ? null : sel.first}).eq('id', userId);
+  }
+
+  Widget _branchPicker(Set<String> sel, void Function(VoidCallback) setS, {bool required = false}) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(required ? 'Branch *' : 'Branch', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+      const SizedBox(height: 2),
+      const Text('This storekeeper only sees stock counts of these branches and gets their notifications.',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+      const SizedBox(height: 6),
+      if (_branches.isEmpty) const Text('No branches found.', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        for (final b in _branches)
+          FilterChip(
+            label: Text('${b['name']}'),
+            selected: sel.contains('${b['id']}'),
+            onSelected: (v) => setS(() { if (v) { sel.add('${b['id']}'); } else { sel.remove('${b['id']}'); } }),
+          ),
+      ]),
+    ]);
+  }
+
   List<Map<String, dynamic>> get _filteredUsers {
     final q = _search.trim().toLowerCase();
     // Archived members are hidden unless "Show archived" is on.
@@ -83,6 +147,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
           .neq('role', 'retailer')
           .order('name');
       setState(() { _users = List<Map<String, dynamic>>.from(rows); _loading = false; });
+      _loadBranches(orgId, _users);
       _openFocus();
     } catch (_) { setState(() => _loading = false); }
   }
@@ -343,6 +408,21 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                                 ),
                                 const SizedBox(width: 10),
                                 Flexible(child: Text(u['name'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis)),
+                                if (role == 'storekeeper' && (_skBranches['${u['id']}']?.isEmpty ?? true)) ...[
+                                  const SizedBox(width: 8),
+                                  Tooltip(
+                                    message: 'No branch set: this storekeeper sees the counts of every branch. Open Edit to set one.',
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(10)),
+                                      child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                                        Icon(Icons.warning_amber_rounded, size: 12, color: Color(0xFF92400E)),
+                                        SizedBox(width: 3),
+                                        Text('No branch', style: TextStyle(color: Color(0xFF92400E), fontSize: 11, fontWeight: FontWeight.w700)),
+                                      ]),
+                                    ),
+                                  ),
+                                ],
                                 if ((ref.watch(deviceChangePendingProvider).valueOrNull?[u['id']] ?? 0) > 0) ...[
                                   const SizedBox(width: 8),
                                   Tooltip(
@@ -584,6 +664,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
     final phoneCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     String role = roles.contains('salesperson') ? 'salesperson' : roles.first;
+    final Set<String> selBranches = {};
 
     await showDialog(
       context: context,
@@ -610,6 +691,10 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                 items: roles.map((r) => DropdownMenuItem(value: r, child: Text(_roleLabel(r)))).toList(),
                 onChanged: (v) => setS(() => role = v ?? role),
               ),
+              if (role == 'storekeeper') ...[
+                const SizedBox(height: 12),
+                Align(alignment: Alignment.centerLeft, child: _branchPicker(selBranches, setS, required: true)),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: passCtrl,
@@ -630,6 +715,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
               if (name.isEmpty) { _showSnack('Name is required'); return; }
               if (email.isEmpty || !email.contains('@')) { _showSnack('A valid email is required'); return; }
               if (passCtrl.text.length < 6) { _showSnack('Password must be at least 6 characters'); return; }
+              if (role == 'storekeeper' && selBranches.isEmpty) { _showSnack('Pick the branch this storekeeper works in'); return; }
               if (!await _withinUserLimit(orgId)) {
                 _showSnack('User limit reached for this organization. Deactivate someone or contact your administrator.');
                 return;
@@ -647,8 +733,16 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                 if (data == null || data['userId'] == null) {
                   throw Exception(_friendlyError(data?['error']) ?? 'Failed to create member');
                 }
+                var branchNote = '';
+                if (role == 'storekeeper') {
+                  try {
+                    await _saveStorekeeperBranches(orgId, '${data['userId']}', selBranches);
+                  } catch (_) {
+                    branchNote = ' (branch not saved: set it from Edit)';
+                  }
+                }
                 if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
-                _showSnack('Member added');
+                _showSnack('Member added$branchNote');
                 _load();
               } on FunctionException catch (e) {
                 // invoke() throws on any non-2xx; the body carries our error code.
@@ -704,6 +798,8 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
     final nameCtrl = TextEditingController(text: user['name'] ?? '');
     final phoneCtrl = TextEditingController(text: user['phone'] ?? '');
     String role = user['role'] ?? 'salesperson';
+    final Set<String> selBranches = {...(_skBranches['${user['id']}'] ?? <String>{})};
+    final orgIdForEdit = ref.read(currentUserProvider)?.orgId;
     // Only offer roles the viewer may assign, but always keep the member's
     // current role selectable so the dropdown value stays valid.
     final roleOptions = <String>{..._assignableRoles(viewerRole), role}.toList();
@@ -741,6 +837,10 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                       .toList(),
                   onChanged: (v) => setS(() => role = v!),
                 ),
+                if (role == 'storekeeper') ...[
+                  const SizedBox(height: 12),
+                  Align(alignment: Alignment.centerLeft, child: _branchPicker(selBranches, setS)),
+                ],
               ]),
             ),
           ),
@@ -759,6 +859,9 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                     'phone': phoneCtrl.text.trim(),
                     'role': role,
                   }).eq('id', user['id']);
+                  if (role == 'storekeeper' && orgIdForEdit != null) {
+                    await _saveStorekeeperBranches(orgIdForEdit, '${user['id']}', selBranches);
+                  }
                   if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
                   _showSnack('Member updated');
                   _load();

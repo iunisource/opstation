@@ -716,6 +716,55 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
     'counting': 'Counting', 'recount': 'Recounting', 'review': 'To approve', 'posted': 'Posted', 'voided': 'Voided',
   };
 
+  /// A count cancelled before posting is stored as 'voided' with cancelled_at filled in.
+  String _statusText(Map<String, dynamic> c, String st) =>
+      (st == 'voided' && c['cancelled_at'] != null) ? 'Cancelled' : (_statusLabel[st] ?? st);
+
+  Future<void> _cancelCount() async {
+    final ctl = TextEditingController();
+    String? err;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+        title: const Text('Cancel this count?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Storekeepers will no longer see it. Stock is not changed. The reason is kept on the count.'),
+          const SizedBox(height: 10),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            onChanged: (_) { if (err != null) setD(() => err = null); },
+            decoration: InputDecoration(labelText: 'Reason (required)', isDense: true, border: const OutlineInputBorder(), errorText: err),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep count')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF991B1B), foregroundColor: Colors.white),
+            onPressed: () {
+              if (ctl.text.trim().isEmpty) { setD(() => err = 'Enter a reason first'); return; }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Cancel count'),
+          ),
+        ],
+      )),
+    );
+    final reason = ctl.text.trim();
+    ctl.dispose();
+    if (ok != true || reason.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await _c.rpc('cancel_count', params: {'p_count': '${_open!['id']}', 'p_reason': reason});
+      _snack('Count cancelled.');
+      await _refreshOpen();
+    } catch (e) {
+      _snack(friendlyError('Could not cancel the count', e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Color _statusColor(String s) {
     switch (s) {
       case 'review': return const Color(0xFFB45309);
@@ -774,7 +823,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(color: _statusColor(st).withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
-                          child: Text(_statusLabel[st] ?? st, style: TextStyle(color: _statusColor(st), fontWeight: FontWeight.w700, fontSize: 12)),
+                          child: Text(_statusText(c, st), style: TextStyle(color: _statusColor(st), fontWeight: FontWeight.w700, fontSize: 12)),
                         ),
                       ]),
                     );
@@ -1181,13 +1230,29 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
           if (status == 'recount' && !blocked) _chip('Counted once', const Color(0xFFFEF3C7), const Color(0xFF92400E)),
           if (blocked) _chip('Recount blocked', const Color(0xFFFEE2E2), const Color(0xFF991B1B)),
           if (skipped) _chip('Not recounted', const Color(0xFFFEF3C7), const Color(0xFF92400E)),
-          _chip(_statusLabel[status] ?? status, _statusColor(status).withOpacity(0.12), _statusColor(status)),
+          _chip(_statusText(c, status), _statusColor(status).withOpacity(0.12), _statusColor(status)),
         ]),
         if (_whoLine('${c['id']}').isNotEmpty)
           Padding(padding: const EdgeInsets.only(left: 48, top: 2), child: Text(_whoLine('${c['id']}'), style: const TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w600))),
         if (skipped)
           Padding(padding: const EdgeInsets.only(left: 48, top: 2), child: Text('Recount skipped: ${c['recount_skipped_reason']}', style: const TextStyle(color: Color(0xFF92400E)))),
         const SizedBox(height: 14),
+        if (status == 'voided' && c['cancelled_at'] != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('Cancelled by ${c['cancelled_by_name'] ?? 'someone'}: ${c['cancel_reason'] ?? ''}',
+                style: const TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w600)),
+          ),
+        if (status == 'counting' || status == 'recount' || status == 'review')
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : _cancelCount,
+              icon: const Icon(Icons.block, size: 16),
+              label: const Text('Cancel count'),
+              style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF991B1B)),
+            ),
+          ),
         _stepper(status, skipped, blocked),
         if (blocked) ...[const SizedBox(height: 14), _blockedBanner()],
         if (status == 'counting') const Padding(padding: EdgeInsets.only(top: 10), child: Text('Storekeepers are still counting. Differences appear after they finish.', style: TextStyle(color: AppTheme.textSecondary))),
