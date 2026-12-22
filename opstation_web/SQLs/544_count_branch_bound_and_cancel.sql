@@ -1,6 +1,6 @@
 -- 544: stock counts are branch-bound for storekeepers, and a count can be cancelled with a reason.
---   * A storekeeper's branches = the ones assigned on the Team screen (erp_user_branches) plus the
---     single branch on the user. No branch at all = sees every branch (as before; Team shows a warning).
+--   * A storekeeper's branches = the ones assigned to them (erp_user_branches: Team screen / ERP Users > Branch Access).
+--     No branch at all = sees every branch (as before; Team shows a warning).
 --   * my_count_tasks (what the phone and the web keeper view call) now only returns tasks of those branches.
 --   * The "new count" push (542) only goes to storekeepers of that count's branch.
 --   * cancel_count(count, reason): admins / reviewers, while the count is counting, recounting or to approve.
@@ -12,18 +12,15 @@ alter table public.stock_counts add column if not exists cancelled_by      text;
 alter table public.stock_counts add column if not exists cancelled_by_name text;
 alter table public.stock_counts add column if not exists cancel_reason     text;
 
--- branches of one user; NULL = not restricted (not a storekeeper, or no branch set)
+-- branches of one user (the Branch Access assignment); NULL = not restricted
+-- (not a storekeeper, or no branch assigned)
 create or replace function public._count_user_branches(p_user text)
 returns text[] language plpgsql stable security definer set search_path to 'public' as $$
 declare u record; v text[];
 begin
-  select id, role, branch_id into u from users where id = p_user;
+  select id, role into u from users where id = p_user;
   if not found or u.role is distinct from 'storekeeper' then return null; end if;
-  select array_agg(distinct b) into v from (
-    select e.branch_id as b from erp_user_branches e where e.user_id = u.id
-    union
-    select u.branch_id where u.branch_id is not null and u.branch_id <> ''
-  ) x where b is not null;
+  select array_agg(distinct e.branch_id) into v from erp_user_branches e where e.user_id = u.id;
   if v is null or cardinality(v) = 0 then return null; end if;
   return v;
 end $$;

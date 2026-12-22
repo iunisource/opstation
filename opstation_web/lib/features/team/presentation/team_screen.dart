@@ -46,16 +46,12 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
       if (sk.isNotEmpty) {
         final rows = await c.from('erp_user_branches').select('user_id, branch_id').inFilter('user_id', sk);
         for (final r in rows as List) { m['${r['user_id']}']?.add('${r['branch_id']}'); }
-        for (final u in users) {
-          final old = u['branch_id'];
-          if (u['role'] == 'storekeeper' && old != null && '$old'.isNotEmpty) m['${u['id']}']?.add('$old');
-        }
       }
       if (mounted) setState(() => _skBranches = m);
     } catch (_) {}
   }
 
-  /// Save a storekeeper's branches: the assignment table plus the single branch on the user.
+  /// Save a storekeeper's branches (the same Branch Access assignment the ERP Users screen edits).
   Future<void> _saveStorekeeperBranches(String orgId, String userId, Set<String> sel) async {
     final c = Supabase.instance.client;
     final ex = await c.from('erp_user_branches').select('branch_id').eq('user_id', userId);
@@ -71,7 +67,6 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
     if (drop.isNotEmpty) {
       await c.from('erp_user_branches').delete().eq('user_id', userId).inFilter('branch_id', drop.toList());
     }
-    await c.from('users').update({'branch_id': sel.isEmpty ? null : sel.first}).eq('id', userId);
   }
 
   Widget _branchPicker(Set<String> sel, void Function(VoidCallback) setS, {bool required = false}) {
