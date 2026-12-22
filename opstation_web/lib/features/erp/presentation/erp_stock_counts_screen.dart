@@ -785,7 +785,8 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
 
   // ── count settings (gear) ────────────────────────────────────────────────
   Future<void> _scoreSettings() async {
-    const keys = ['org.count_score_on', 'org.count_score_close_qty', 'org.count_score_close_pct', 'org.count_score_close_credit', 'org.count_score_last'];
+    const keys = ['org.count_score_on', 'org.count_score_close_qty', 'org.count_score_close_pct', 'org.count_score_close_credit', 'org.count_score_last',
+      'org.count_auto_on', 'org.count_auto_time', 'org.count_auto_branches'];
     final vals = <String, String>{};
     try {
       final r = await _c.from('app_config').select('key, value').eq('org_id', widget.orgId).inFilter('key', keys);
@@ -796,14 +797,19 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
     final pct = TextEditingController(text: vals['org.count_score_close_pct'] ?? '2');
     final credit = TextEditingController(text: vals['org.count_score_close_credit'] ?? '50');
     final last = TextEditingController(text: vals['org.count_score_last'] ?? '10');
+    var autoOn = (vals['org.count_auto_on'] ?? 'false') == 'true';
+    final autoTime = TextEditingController(text: vals['org.count_auto_time'] ?? '11:00');
+    final autoBranches = <String>{
+      ...(vals['org.count_auto_branches'] ?? '').split(',').map((e) => e.trim()).where((e) => e.isNotEmpty),
+    };
     InputDecoration dec(String l, String suffix) => InputDecoration(labelText: l, suffixText: suffix, isDense: true, border: const OutlineInputBorder());
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
-        title: const Text('Counting accuracy score'),
+        title: const Text('Count settings'),
         content: SizedBox(
-          width: 420,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          width: 460,
+          child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SwitchListTile(contentPadding: EdgeInsets.zero, value: on, onChanged: (v) => setD(() => on = v), title: const Text('Show the score to counters')),
             const Text('Each item is compared with the final figure (the recount, or the book when nothing was recounted). '
                 'Same number = exact. Within the limits below = close. Anything else = off.',
@@ -822,7 +828,38 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
             ]),
             const SizedBox(height: 8),
             const Text('Score = (exact + close × credit) ÷ items counted. Only posted counts are scored.', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-          ]),
+            const Divider(height: 28),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: autoOn,
+              onChanged: (v) => setD(() => autoOn = v),
+              title: const Text('Auto daily stock count'),
+              subtitle: const Text('Each day a quick count is created by itself and every storekeeper is told (push and ringer).'),
+            ),
+            if (autoOn) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: 200,
+                child: TextField(controller: autoTime, decoration: dec('Create it at (Karachi time)', 'HH:mm')),
+              ),
+              const SizedBox(height: 12),
+              const Text('Branches', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              const SizedBox(height: 2),
+              const Text('Pick none to count every branch.', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                for (final e in _branchNames.entries)
+                  FilterChip(
+                    label: Text(e.value),
+                    selected: autoBranches.contains(e.key),
+                    onSelected: (v) => setD(() { if (v) { autoBranches.add(e.key); } else { autoBranches.remove(e.key); } }),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              const Text('A branch is skipped if it already has a count open, or already had its automatic count today.',
+                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+            ],
+          ])),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -836,15 +873,21 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
       'org.count_score_close_pct': '${(double.tryParse(pct.text.trim()) ?? 2).clamp(0, 100)}',
       'org.count_score_close_credit': '${(double.tryParse(credit.text.trim()) ?? 50).clamp(0, 100).round()}',
       'org.count_score_last': '${(int.tryParse(last.text.trim()) ?? 10).clamp(1, 100)}',
+      'org.count_auto_on': autoOn ? 'true' : 'false',
+      'org.count_auto_time': () {
+        final m = RegExp(r'^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$').firstMatch(autoTime.text);
+        return m == null ? '11:00' : '${m.group(1)!.padLeft(2, '0')}:${m.group(2)}';
+      }(),
+      'org.count_auto_branches': autoBranches.join(','),
     };
-    qty.dispose(); pct.dispose(); credit.dispose(); last.dispose();
+    qty.dispose(); pct.dispose(); credit.dispose(); last.dispose(); autoTime.dispose();
     if (ok != true) return;
     try {
       for (final e in out.entries) {
         final v = e.value.endsWith('.0') ? e.value.substring(0, e.value.length - 2) : e.value;
         await _c.from('app_config').upsert({'key': e.key, 'value': v, 'org_id': widget.orgId}, onConflict: 'key,org_id,branch_id');
       }
-      _snack('Score settings saved.');
+      _snack('Count settings saved.');
       await _loadCounts();
     } catch (e) {
       _snack(friendlyError('Could not save the settings', e));
