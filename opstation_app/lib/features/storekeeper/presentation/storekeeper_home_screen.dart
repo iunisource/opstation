@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/audio/alarm_sound.dart';
 import '../../../core/services/notification_service.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../data/count_api.dart';
@@ -18,6 +21,10 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
   Map<String, dynamic>? _role;
   Map<String, dynamic>? _acc; // accuracy score; null until loaded (or on an older database)
   bool _loading = true;
+  Timer? _poll;
+  bool _inForeground = true;
+  Set<String>? _knownTasks; // count+round pairs seen so far; null until the first load
+
 
   String? get _org => ref.read(authControllerProvider).valueOrNull?.organizationId;
 
@@ -27,6 +34,36 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
     NotificationService.countAssignedTick.addListener(_onCountAssigned);
+    // Check for new / cancelled counts by itself every 20 s while the app is open,
+    // so nothing depends on a pull-down or on the push arriving.
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _quickRefresh());
+  }
+
+  Set<String> _taskKeys() => {
+        for (final t in ref.read(scanQueueProvider).tasks) '${t['count_id']}|${t['round']}',
+      };
+
+  /// After the task list is refreshed: ring when a count appeared that was not there before.
+  void _checkForNewCounts() {
+    final now = _taskKeys();
+    final before = _knownTasks;
+    _knownTasks = now;
+    if (before == null) return; // first load: nothing is "new"
+    if (now.difference(before).isNotEmpty) {
+      AlarmSound.instance.playLong(seconds: 5);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New stock count to do')));
+      }
+    }
+  }
+
+  Future<void> _quickRefresh() async {
+    final org = _org;
+    if (!mounted || org == null || !_inForeground) return;
+    try {
+      await ref.read(scanQueueProvider).refreshTasks(org);
+      _checkForNewCounts();
+    } catch (_) {}
   }
 
   void _onCountAssigned() {
@@ -35,6 +72,7 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
 
   @override
   void dispose() {
+    _poll?.cancel();
     NotificationService.countAssignedTick.removeListener(_onCountAssigned);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -42,6 +80,7 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    _inForeground = s == AppLifecycleState.resumed;
     if (s == AppLifecycleState.resumed) {
       ref.read(scanQueueProvider).flush();
       _load();
@@ -62,6 +101,7 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
       if (mounted) setState(() => _acc = a);
     } catch (_) {} // offline or older database: keep what is shown, or nothing
     await q.refreshTasks(org);
+    _checkForNewCounts();
     if (mounted) setState(() => _loading = false);
   }
 
