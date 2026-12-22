@@ -38,6 +38,7 @@ const List<_Cat> _kCatalog = [
     _Card('Sales Dashboard', '/erp/sales-dashboard', Icons.space_dashboard_outlined, 'Headline sales KPIs at a glance'),
     _Card('Customer Ledger', '/erp/customer-ledger', Icons.menu_book_outlined, 'Every transaction for a customer'),
     _Card('Customer Aging', '/erp/customer-aging', Icons.hourglass_bottom_outlined, 'Receivables by age bucket'),
+    _Card('Balance Alert Overrides', '/erp/balance-alert-overrides', Icons.shield_outlined, 'Delivery Orders created over a credit or aging alert'),
     _Card('Customer Balance', '/erp/customer-balance-report', Icons.account_balance_wallet_outlined, 'Outstanding balance per customer'),
     _Card('Margin Report', '/reports/margin', Icons.percent_outlined, 'Gross margin by product / sale'),
   ]),

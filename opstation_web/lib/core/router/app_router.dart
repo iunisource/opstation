@@ -109,6 +109,7 @@ import '../../features/erp/presentation/erp_sales_screen.dart' deferred as _s093
 import '../../features/erp/presentation/erp_pdf_import_screen.dart' deferred as _s991;
 import '../../features/erp/presentation/erp_stock_counts_screen.dart' deferred as _s992;
 import '../../features/erp/presentation/erp_item_lookup_screen.dart' deferred as _s993;
+import '../../features/erp/presentation/erp_balance_alert_overrides_screen.dart' deferred as _s994;
 import '../../features/erp/presentation/erp_field_orders_screen.dart' deferred as _s094;
 import '../../features/erp/presentation/erp_retailer_orders_screen.dart' deferred as _s095;
 import '../../features/erp/presentation/erp_npl_screen.dart' deferred as _sNpl;
@@ -622,6 +623,7 @@ final webRouterProvider = Provider<GoRouter>((ref) {
             seedQty: state.uri.queryParameters['seedQty'],
             seedBranchId: state.uri.queryParameters['seedBranch']))),
           GoRoute(path: '/erp/pdf-import', builder: (_, __) => _deferred('_s991', _s991.loadLibrary, () => _s991.ErpPdfImportScreen())),
+          GoRoute(path: '/erp/balance-alert-overrides', builder: (_, __) => _deferred('_s994', _s994.loadLibrary, () => _s994.ErpBalanceAlertOverridesScreen())),
           GoRoute(path: '/erp/item-lookup', builder: (_, __) => _deferred('_s993', _s993.loadLibrary, () => _s993.ErpItemLookupScreen())),
           GoRoute(path: '/erp/stock-counts', builder: (_, __) => _deferred('_s992', _s992.loadLibrary, () => _s992.ErpStockCountsScreen())),
           GoRoute(path: '/erp/sales',     builder: (_, state) => _deferred('_s093', _s093.loadLibrary, () => _s093.ErpSalesScreen(focusId: state.uri.queryParameters['focus']))),
@@ -991,6 +993,7 @@ final Map<String, Future<void> Function()> _allScreens = {
   '_s131': _s131.loadLibrary,
   '_s132': _s132.loadLibrary,
   '_s133': _s133.loadLibrary,
+  '_s994': _s994.loadLibrary,
   '_s134': _s134.loadLibrary,
   '_s135': _s135.loadLibrary,
   '_s136': _s136.loadLibrary,

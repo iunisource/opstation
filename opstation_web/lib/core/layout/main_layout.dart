@@ -1692,6 +1692,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/erp/dispatch-summary')) _menuItem(context, 'Dispatch Summary',     Icons.local_shipping_outlined,    '/erp/dispatch-summary',       location),
       if (show('/erp/schemes-report')) _menuItem(context, 'Scheme Performance',   Icons.local_offer_outlined,       '/erp/schemes-report',         location),
       if (show('/erp/scheme-vouchers-report')) _menuItem(context, 'Scheme Vouchers Report',   Icons.fact_check_outlined,       '/erp/scheme-vouchers-report',         location),
+      if (show('/erp/balance-alert-overrides')) _menuItem(context, 'Balance Alert Overrides', Icons.shield_outlined, '/erp/balance-alert-overrides', location),
     ];
     final salesItems = <Widget>[
       if (modules.contains('sales')) ...[
@@ -1703,7 +1704,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
           _CollapsibleMenuGroup(label: 'Ledgers & Reports', icon: Icons.insights_outlined, location: location, items: salesLedgersReports, paths: const [
             '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sales-report', '/erp/sale-vs-recovery',
             '/erp/incentive-schemes', '/erp/dealer-incentive-report', '/erp/post-incentives', '/erp/sales-return-report', '/erp/dispatch-summary',
-            '/erp/schemes-report', '/erp/scheme-vouchers-report',
+            '/erp/schemes-report', '/erp/scheme-vouchers-report', '/erp/balance-alert-overrides',
           ]),
       ],
     ];
@@ -1870,7 +1871,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (_hasItems(salesItems))
         _navMenu(context, 'Sales', Icons.receipt_long_outlined, location,
           ['/customers', '/erp/quotation', '/erp/sales', '/erp/pdf-import', '/erp/field-orders', '/erp/retailer-orders', '/erp/fulfillment', '/erp/delivery-orders', '/erp/sales-invoices', '/erp/schemes', '/erp/npl',
-           '/erp/field-returns', '/erp/sales-returns', '/erp/sales-return-invoices', '/erp/sales-report', '/erp/sales-return-report', '/erp/dealer-incentive-report', '/erp/post-incentives', '/erp/incentive-schemes', '/erp/dispatch-summary', '/erp/schemes-report', '/erp/scheme-vouchers-report',
+           '/erp/field-returns', '/erp/sales-returns', '/erp/sales-return-invoices', '/erp/sales-report', '/erp/sales-return-report', '/erp/dealer-incentive-report', '/erp/post-incentives', '/erp/incentive-schemes', '/erp/dispatch-summary', '/erp/schemes-report', '/erp/scheme-vouchers-report', '/erp/balance-alert-overrides',
            '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sale-vs-recovery'],
           _trimDividers(salesItems), badge: fieldOrdersPending + fieldReturnsPending + retailerOrdersPending + shopNewOrders + siReviewPending + customerSupervisePending + doRemarkPending + doSupervisePending + siSupervisePending + sriSupervisePending + siRemarkPending),
       if (_hasItems(posItems))

@@ -114,6 +114,7 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('npl', 'New Product Launch (NPL)', PermKind.doc, '/erp/npl'),
     PermItem('schemes_report', 'Scheme Performance', PermKind.report, '/erp/schemes-report'),
     PermItem('scheme_vouchers_report', 'Scheme Vouchers Report', PermKind.report, '/erp/scheme-vouchers-report'),
+    PermItem('balance_alert_overrides', 'Balance Alert Overrides', PermKind.report, '/erp/balance-alert-overrides'),
   ]),
   PermModule('pos', 'POS', Icons.storefront_outlined, [
     PermItem('pos_config', 'Configuration', PermKind.doc, '/erp/pos-config'),

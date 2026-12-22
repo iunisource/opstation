@@ -345,13 +345,75 @@ void _openDoc(BuildContext context, WidgetRef ref, String route, String label, S
   context.go('$route?focus=$id');
 }
 
-/// Returns true to proceed with DO creation, false if the user cancels at the
-/// credit-limit / overdue-aging alert. Reuses the Customer Aging RPCs so the
-/// figures match the Customer Aging screen exactly. Controlled by the
-/// org-level toggles in Admin Settings (app_config).
-Future<bool> passesCreditAndAgingCheck(
+/// One alert shown at the credit-limit / overdue-aging check, with the figures
+/// that are saved in the override trail if the user proceeds.
+class CreditIssue {
+  final String type; // 'credit_limit' | 'aging'
+  final String title;
+  final String detail;
+  final double? creditLimit, outstanding, agedAmount;
+  final int? agedCount, agedDays;
+  const CreditIssue(this.type, this.title, this.detail,
+      {this.creditLimit, this.outstanding, this.agedAmount, this.agedCount, this.agedDays});
+}
+
+/// Result of the credit / aging check. [proceed] false = user cancelled.
+/// When the user proceeded over an alert, [save] writes the override trail.
+class BalanceAlertOutcome {
+  final bool proceed;
+  final List<CreditIssue> issues;
+  final String? reasonCode, reasonNote;
+  final String customerId, customerName;
+  const BalanceAlertOutcome(this.proceed,
+      {this.issues = const [], this.reasonCode, this.reasonNote, this.customerId = '', this.customerName = ''});
+
+  /// Saves who overrode what, when and why. Returns false if it could not be
+  /// saved (the Delivery Order itself is not rolled back).
+  Future<bool> save({
+    required String orgId, String? branchId,
+    required String doId, required String doNumber,
+    required String? userId, required String? userName,
+  }) async {
+    if (issues.isEmpty || reasonCode == null) return true;
+    try {
+      await Supabase.instance.client.from('balance_alert_overrides').insert([
+        for (final i in issues)
+          {
+            'org_id': orgId, 'branch_id': branchId,
+            'delivery_order_id': doId, 'do_number': doNumber,
+            'customer_id': customerId, 'customer_name': customerName,
+            'issue_type': i.type,
+            'credit_limit': i.creditLimit, 'outstanding': i.outstanding,
+            'over_by': (i.creditLimit != null && i.outstanding != null) ? i.outstanding! - i.creditLimit! : null,
+            'aged_amount': i.agedAmount, 'aged_invoice_count': i.agedCount, 'aged_days': i.agedDays,
+            'reason_code': reasonCode, 'reason_note': (reasonNote ?? '').trim().isEmpty ? null : reasonNote!.trim(),
+            'overridden_by': userId, 'overridden_by_name': userName,
+          }
+      ]);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+const kOverrideReasons = <String>[
+  'Payment promised this week',
+  'Cheque in clearing',
+  'Owner approved',
+  'Other',
+];
+
+/// Checks the credit limit and overdue aging for a customer before a Delivery
+/// Order is created. `proceed` is false if the user cancels at the alert. If
+/// they proceed over an alert they must give a reason, which is saved with
+/// their name and the time (see [BalanceAlertOutcome.save]). Reuses the
+/// Customer Aging RPCs so the figures match the Customer Aging screen exactly.
+/// Controlled by the org-level toggles in Admin Settings (app_config).
+Future<BalanceAlertOutcome> passesCreditAndAgingCheck(
     BuildContext dctx, String orgId, String? customerId, String customerName) async {
-  if (customerId == null) return true; // walk-in / no customer
+  const ok = BalanceAlertOutcome(true);
+  if (customerId == null) return ok; // walk-in / no customer
   final client = Supabase.instance.client;
 
   // 1) Read the org toggles.
@@ -370,12 +432,12 @@ Future<bool> passesCreditAndAgingCheck(
     agingOn = map['org.aging_alert'] == 'true';
     agingDays = int.tryParse(map['org.aging_alert_days'] ?? '') ?? 0;
   } catch (_) {}
-  if (!creditOn && !agingOn) return true;
+  if (!creditOn && !agingOn) return ok;
 
   final fmt = NumberFormat('#,##0');
   final asOf = DateFormat('yyyy-MM-dd').format(DateTime.now());
   final params = {'p_org_id': orgId, 'p_as_of': asOf};
-  final issues = <_CreditIssue>[];
+  final issues = <CreditIssue>[];
 
   // 2) Credit limit: outstanding (GL-true 1210 balance) vs customers.credit_limit.
   if (creditOn) {
@@ -400,10 +462,13 @@ Future<bool> passesCreditAndAgingCheck(
         }
       } catch (_) {}
       if (balance > creditLimit) {
-        issues.add(_CreditIssue(
+        issues.add(CreditIssue(
+          'credit_limit',
           'Credit limit exceeded',
           'Limit ${fmt.format(creditLimit)}  •  Outstanding ${fmt.format(balance)}  •  '
               'Over by ${fmt.format(balance - creditLimit)}',
+          creditLimit: creditLimit,
+          outstanding: balance,
         ));
       }
     }
@@ -428,62 +493,113 @@ Future<bool> passesCreditAndAgingCheck(
       }
     } catch (_) {}
     if (agedCount > 0) {
-      issues.add(_CreditIssue(
+      issues.add(CreditIssue(
+        'aging',
         'Overdue aging',
         '$agedCount invoice(s) totaling ${fmt.format(agedAmt)} aged $agingDays+ days  •  '
             'oldest $oldest days',
+        agedAmount: agedAmt,
+        agedCount: agedCount,
+        agedDays: agingDays,
       ));
     }
   }
 
-  if (issues.isEmpty) return true;
-  if (!dctx.mounted) return false;
+  if (issues.isEmpty) return ok;
+  if (!dctx.mounted) return const BalanceAlertOutcome(false);
 
-  // 4) Overridable alert.
+  // 4) Overridable alert: a reason is required to proceed.
+  String? reason;
+  final noteCtrl = TextEditingController();
+  String? error;
   final proceed = await showDialog<bool>(
     context: dctx,
     barrierDismissible: false,
-    builder: (adCtx) => AlertDialog(
-      title: Row(children: const [
-        Icon(Icons.warning_amber_rounded, color: AppTheme.danger),
-        SizedBox(width: 10),
-        Text('Credit / Aging Alert'),
-      ]),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(customerName,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-          const SizedBox(height: 12),
-          for (final iss in issues) ...[
-            Text(iss.title,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                    color: AppTheme.danger)),
-            const SizedBox(height: 2),
-            Text(iss.detail,
-                style: const TextStyle(
-                    fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35)),
-            const SizedBox(height: 12),
-          ],
-          const Text('Create this Delivery Order anyway?',
-              style: TextStyle(fontSize: 12.5)),
+    builder: (adCtx) => StatefulBuilder(
+      builder: (adCtx, setD) => AlertDialog(
+        title: Row(children: const [
+          Icon(Icons.warning_amber_rounded, color: AppTheme.danger),
+          SizedBox(width: 10),
+          Text('Credit / Aging Alert'),
+        ]),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(customerName,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              const SizedBox(height: 12),
+              for (final iss in issues) ...[
+                Text(iss.title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        color: AppTheme.danger)),
+                const SizedBox(height: 2),
+                Text(iss.detail,
+                    style: const TextStyle(
+                        fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35)),
+                const SizedBox(height: 12),
+              ],
+              const Text('Reason for overriding (saved with your name and the time)',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                value: reason,
+                isExpanded: true,
+                isDense: true,
+                hint: const Text('Choose a reason'),
+                decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                items: [for (final r in kOverrideReasons) DropdownMenuItem(value: r, child: Text(r))],
+                onChanged: (v) => setD(() { reason = v; error = null; }),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: noteCtrl,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  hintText: reason == 'Other' ? 'Write the reason (required)' : 'Note (optional)',
+                ),
+                onChanged: (_) { if (error != null) setD(() => error = null); },
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 6),
+                Text(error!, style: const TextStyle(color: AppTheme.danger, fontSize: 12)),
+              ],
+              const SizedBox(height: 12),
+              const Text('Create this Delivery Order anyway?',
+                  style: TextStyle(fontSize: 12.5)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
+              onPressed: () {
+                if (reason == null) { setD(() => error = 'Choose a reason to continue'); return; }
+                if (reason == 'Other' && noteCtrl.text.trim().isEmpty) {
+                  setD(() => error = 'Write the reason');
+                  return;
+                }
+                Navigator.of(adCtx, rootNavigator: true).pop(true);
+              },
+              child: const Text('Proceed anyway')),
         ],
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(false),
-            child: const Text('Cancel')),
-        ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
-            onPressed: () => Navigator.of(adCtx, rootNavigator: true).pop(true),
-            child: const Text('Proceed anyway')),
-      ],
     ),
   );
-  return proceed ?? false;
+  final note = noteCtrl.text;
+  noteCtrl.dispose();
+  if (proceed != true) return const BalanceAlertOutcome(false);
+  return BalanceAlertOutcome(true,
+      issues: issues, reasonCode: reason, reasonNote: note,
+      customerId: customerId, customerName: customerName);
 }
 
 class ErpSalesScreen extends ConsumerStatefulWidget {
@@ -1745,8 +1861,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     setState(() => _doCreateBusy = true);
     try {
       // The same credit-limit / overdue check as creating a Delivery Order from its own screen.
-      final pass = await passesCreditAndAgingCheck(context, orgId, _detail['customer_id'] as String?, custName);
-      if (!pass || !mounted) return;
+      final balAlert = await passesCreditAndAgingCheck(context, orgId, _detail['customer_id'] as String?, custName);
+      if (!balAlert.proceed || !mounted) return;
       final client = Supabase.instance.client;
       final voucherNum = await client.rpc('next_voucher_number',
           params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': DateTime.now().year});
@@ -1760,6 +1876,9 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
         'status': 'saved', 'is_locked': false,
         'created_by': ref.read(currentUserProvider)?.id,
       });
+      final logged1 = await balAlert.save(orgId: orgId, branchId: branchId, doId: id, doNumber: '$voucherNum',
+          userId: ref.read(currentUserProvider)?.id, userName: ref.read(currentUserProvider)?.name);
+      if (!logged1 && mounted) _showSnack('The Delivery Order was created, but the override could not be recorded. Tell your admin.');
       if (!mounted) return;
       _openDoc(context, ref, '/erp/delivery-orders', 'Delivery Orders', id);
     } catch (e) {
@@ -2109,6 +2228,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   List<Map<String, dynamic>> _items = [];
   List<Map<String, dynamic>> _soItems = [];
   List<Map<String, dynamic>> _soSchemes = []; // schemes applied on the linked Sales Order
+  List<Map<String, dynamic>> _overrides = []; // credit / aging alert overrides saved for this DO
   VoucherMeta _meta = VoucherMeta();
   bool _listLoading = true;
   bool _detailLoading = false;
@@ -2303,6 +2423,13 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             .eq('voucher_type', 'SO').eq('voucher_id', soId).order('applied_at', ascending: true));
       } catch (_) {}
 
+      List<Map<String, dynamic>> overrides = [];
+      try {
+        overrides = List<Map<String, dynamic>>.from(await client.from('balance_alert_overrides')
+            .select('issue_type, reason_code, reason_note, overridden_by_name, overridden_at')
+            .eq('delivery_order_id', id).order('overridden_at', ascending: true));
+      } catch (_) {}
+
       String? linkedSiId;
       final live = ((await sisF) as List).where((s) => s['is_voided'] != true).toList();
       if (live.isNotEmpty) linkedSiId = live.first['id'] as String?;
@@ -2313,6 +2440,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         _soItems = List<Map<String,dynamic>>.from(soItems);
         _linkedSo = Map<String,dynamic>.from(so);
         _soSchemes = soSchemes;
+        _overrides = overrides;
         _stockByProduct = stockMap;
         _meta = meta;
         _collectAmount = (do_['collect_amount'] as num?);
@@ -2713,9 +2841,9 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       }
                     } catch (_) {}
                     final custName = (so['customers']?['shop_name'] as String?) ?? 'this customer';
-                    final ok = await passesCreditAndAgingCheck(
+                    final balAlert = await passesCreditAndAgingCheck(
                         ctx, orgId, so['customer_id'] as String?, custName);
-                    if (!ok) { creating = false; if (ctx.mounted) setS(() {}); return; } // user cancelled at the credit/aging alert
+                    if (!balAlert.proceed) { creating = false; if (ctx.mounted) setS(() {}); return; } // user cancelled at the credit/aging alert
                     if (!ctx.mounted) return;
                     final voucherNum = await Supabase.instance.client.rpc('next_voucher_number',
                         params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year});
@@ -2729,6 +2857,9 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       'status': 'saved', 'is_locked': false,
                       'created_by': ref.read(currentUserProvider)?.id,
                     });
+                    final logged2 = await balAlert.save(orgId: orgId, branchId: branchId, doId: id, doNumber: '$voucherNum',
+                        userId: ref.read(currentUserProvider)?.id, userName: ref.read(currentUserProvider)?.name);
+                    if (!logged2 && mounted) _showSnack('The Delivery Order was created, but the override could not be recorded. Tell your admin.');
                     if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
                     await _loadList();
                   _loadDetail(id);
@@ -3542,6 +3673,30 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     );
   }
 
+  Widget _overrideBanner() {
+    final first = _overrides.first;
+    final types = _overrides.map((o) => o['issue_type'] == 'aging' ? 'aging' : 'credit limit').toSet().join(' and ');
+    final who = (first['overridden_by_name'] as String?) ?? 'a user';
+    final at = DateTime.tryParse('${first['overridden_at']}')?.toLocal();
+    final when = at == null ? '' : ' on ${DateFormat('d MMM, h:mm a').format(at)}';
+    final note = ((first['reason_note'] as String?) ?? '').trim();
+    final reason = '${first['reason_code']}${note.isEmpty ? '' : ' ($note)'}';
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(color: AppTheme.warning.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.shield_outlined, size: 16, color: Color(0xFF92400E)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text('Created over a $types alert, overridden by $who$when. Reason: $reason.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF92400E))),
+        ),
+      ]),
+    );
+  }
+
   Widget _buildDetail() => ErpLook.page(_buildDetailBody());
 
   Widget _buildDetailBody() {
@@ -3640,6 +3795,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
 
     return Column(children: [
       if (ErpLook.modern) doHero,
+      if (_overrides.isNotEmpty) _overrideBanner(),
       // AppBar
       if (!ErpLook.modern) Container(
         padding: EdgeInsets.symmetric(horizontal: MediaQuery.of(context).size.width < 700 ? 14 : 24, vertical: 12),
@@ -6294,8 +6450,3 @@ class _TotalsRow extends StatelessWidget {
 }
 
 /// A single credit/aging warning line shown in the DO creation alert.
-class _CreditIssue {
-  final String title;
-  final String detail;
-  const _CreditIssue(this.title, this.detail);
-}
