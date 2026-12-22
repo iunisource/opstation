@@ -364,6 +364,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
   bool _loading = true, _busy = false;
   List<Map<String, dynamic>> _counts = [];
   Map<String, String> _branchNames = {};
+  Set<String> _virtualBranchIds = {}; // processors / off-site places: never counted
   Map<String, dynamic>? _open;
   bool _loadingLines = false;
   // product id -> round -> line
@@ -399,7 +400,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
     setState(() => _loading = true);
     try {
       final rows = await _c.from('stock_counts').select().eq('org_id', widget.orgId).order('created_at', ascending: false).limit(200);
-      final br = await _c.from('branches').select('id, name').eq('org_id', widget.orgId);
+      final br = await _c.from('branches').select('id, name, is_virtual').eq('org_id', widget.orgId);
       final ppl = <String, Map<int, List<String>>>{};
       try {
         final pr = await _c.rpc('count_people', params: {'p_org': widget.orgId});
@@ -422,6 +423,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
         _people = ppl;
         _counts = (rows as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
         _branchNames = {for (final b in br as List) '${b['id']}': '${b['name']}'};
+        _virtualBranchIds = {for (final b in br) if (b['is_virtual'] == true) '${b['id']}'};
         _loading = false;
       });
     } catch (e) {
@@ -849,6 +851,7 @@ class _ReviewerViewState extends ConsumerState<_ReviewerView> {
               const SizedBox(height: 6),
               Wrap(spacing: 8, runSpacing: 6, children: [
                 for (final e in _branchNames.entries)
+                  if (!_virtualBranchIds.contains(e.key))
                   FilterChip(
                     label: Text(e.value),
                     selected: autoBranches.contains(e.key),

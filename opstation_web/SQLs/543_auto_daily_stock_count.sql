@@ -46,7 +46,8 @@ begin
 
       for b in
         select id from branches
-         where org_id = o.org_id and (v_ids is null or id = any (v_ids))
+         where org_id = o.org_id and coalesce(is_virtual, false) = false
+           and (v_ids is null or id = any (v_ids))
       loop
         -- already had its automatic count today?
         if not p_force and exists (
