@@ -116,6 +116,15 @@ class NotificationService {
     });
   }
 
+  /// Bumped when a stock-count assignment push arrives with the app open, so
+  /// the Storekeeper's list reloads at once.
+  static final ValueNotifier<int> countAssignedTick = ValueNotifier<int>(0);
+
+  bool _isCountAlert(RemoteMessage m) {
+    final u = '${m.data['url'] ?? m.data['link_url'] ?? ''}';
+    return u.contains('stock-counts');
+  }
+
   bool _isJobAlert(RemoteMessage m) {
     final t = m.data['type'];
     return t == 'delivery_assigned' || t == 'pickup_assigned';
@@ -146,6 +155,11 @@ class NotificationService {
       AlarmSound.instance.play();
       // Fire-and-forget; the Drift .watch() in driver_home reacts when rows land.
       pullOrgNow();
+    }
+    // Stock count handed to a storekeeper: ring and refresh their list.
+    if (_isCountAlert(message)) {
+      AlarmSound.instance.playLong(seconds: 5);
+      countAssignedTick.value++;
     }
     final notification = message.notification;
     if (notification == null) return;

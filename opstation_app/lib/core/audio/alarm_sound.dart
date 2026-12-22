@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 
 /// Plays the distinct "new job" alarm for drivers.
@@ -18,6 +19,36 @@ class AlarmSound {
     await _player.setPlayerMode(PlayerMode.lowLatency);
     await _player.setReleaseMode(ReleaseMode.stop);
     _ready = true;
+  }
+
+  // A second player for the long, loud alert (stock counts): looped for several
+  // seconds at full volume on the phone's ALARM volume, so it is heard even when
+  // the media volume is low.
+  final AudioPlayer _longPlayer = AudioPlayer();
+  Timer? _longTimer;
+
+  /// Ring the same alarm on repeat for [seconds] (default 5) at full volume.
+  /// Never throws.
+  Future<void> playLong({int seconds = 5}) async {
+    try {
+      _longTimer?.cancel();
+      await _longPlayer.stop();
+      await _longPlayer.setAudioContext(AudioContext(
+        android: const AudioContextAndroid(
+          usageType: AndroidUsageType.alarm,
+          contentType: AndroidContentType.sonification,
+          audioFocus: AndroidAudioFocus.gain,
+        ),
+      ));
+      await _longPlayer.setReleaseMode(ReleaseMode.loop);
+      await _longPlayer.setVolume(1.0);
+      await _longPlayer.play(AssetSource('sounds/new_job_alarm.wav'));
+      _longTimer = Timer(Duration(seconds: seconds), () {
+        _longPlayer.stop();
+      });
+    } catch (_) {
+      // Swallow: a busy or missing player must not break message handling.
+    }
   }
 
   /// Play the alarm once. Safe to call from a notification handler —

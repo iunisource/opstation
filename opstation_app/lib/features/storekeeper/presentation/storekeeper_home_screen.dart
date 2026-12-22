@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/services/notification_service.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../data/count_api.dart';
 import '../data/scan_queue.dart';
@@ -25,10 +26,16 @@ class _StorekeeperHomeScreenState extends ConsumerState<StorekeeperHomeScreen> w
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    NotificationService.countAssignedTick.addListener(_onCountAssigned);
+  }
+
+  void _onCountAssigned() {
+    if (mounted) _load();
   }
 
   @override
   void dispose() {
+    NotificationService.countAssignedTick.removeListener(_onCountAssigned);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
