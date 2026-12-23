@@ -32,7 +32,8 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
   List<Map<String, dynamic>> _suppliers = [];
   bool _loading = true;
   bool _refreshing = false; // the refresh button is working
-  Timer? _autoTimer; // keeps the list current (a route closed, a stop failed ...)
+  Timer? _debounce; // groups a burst of changes into one reload
+  RealtimeChannel? _channel; // the server tells us when a job or stop changes
   // org.delivery_flow_enabled (default ON if unset).
   bool _flowOn = true;
 
@@ -49,16 +50,26 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
     super.initState();
     _searchCtrl.addListener(_filter);
     _load();
-    // Every 15 seconds the jobs and their stops are read again, quietly (no spinner, and the
-    // customer / supplier lists are not fetched again), so a status changes on its own.
-    _autoTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    // No polling: the server pushes a message only when a job or a stop actually changes
+    // (route started / closed, stop delivered or failed); the list then reloads once, quietly.
+    _channel = Supabase.instance.client
+        .channel('deliveries_list_${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'deliveries', callback: (_) => _soon())
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'delivery_stops', callback: (_) => _soon())
+        .subscribe();
+  }
+
+  void _soon() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 1200), () {
       if (mounted && !_loading && !_refreshing) _load(silent: true);
     });
   }
 
   @override
   void dispose() {
-    _autoTimer?.cancel();
+    _debounce?.cancel();
+    if (_channel != null) Supabase.instance.client.removeChannel(_channel!);
     _searchCtrl.dispose();
     super.dispose();
   }
