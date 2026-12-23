@@ -1400,11 +1400,10 @@ Future<void> _openStopInMaps(
   }
 }
 
+/// The location button works only when the party has saved coordinates (an address alone is not enough).
 bool _canOpenMaps(DeliveryStop s, Customer? c) =>
     (s.targetLat != null && s.targetLng != null) ||
-    (c != null &&
-        ((c.latitude != null && c.longitude != null) ||
-            c.address.trim().isNotEmpty));
+    (c != null && c.latitude != null && c.longitude != null);
 
 /// Call: white with a blue border and the call icon; grey with "No number" when there is no number.
 /// It opens the phone's dialer; it never dials by itself.
