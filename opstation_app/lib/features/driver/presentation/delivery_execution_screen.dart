@@ -1,22 +1,22 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/services/device_gps_service.dart';
 import '../../../core/services/sound_controller.dart';
-import '../../../core/theme/app_colors.dart';
-import '../../../core/storage/photo_url.dart';
 import '../../../shared/widgets/slide_to_confirm.dart';
 import 'delivery_bottom_action.dart';
+import 'driver_language_page.dart';
+import 'driver_stop_screens.dart';
+import '../ui/driver_colors.dart';
+import '../ui/driver_i18n.dart';
+import '../ui/driver_widgets.dart';
 import 'vehicle_scan_flow.dart';
 import '../services/vehicle_scan_service.dart';
-import '../services/pod_photo_setting.dart';
 import '../services/dua_safar.dart';
 import '../../audit/data/audit_repository.dart';
 import '../../auth/providers/auth_controller.dart';
@@ -28,7 +28,6 @@ import '../../dispatch/pdf/delivery_pdf_builder.dart';
 import '../services/driver_report_context_builder.dart';
 import '../../../shared/widgets/generating_overlay.dart';
 import '../../uploads/data/upload_queue_repository.dart';
-import '../services/delivery_photo_capture_service.dart';
 import '../../../core/services/sms_service.dart';
 import '../../../core/database/app_database_provider.dart';
 
@@ -59,6 +58,7 @@ class _DeliveryExecutionScreenState
   bool _starting = false;
   bool _ending = false;
   String? _startError;
+  String? _currentId; // the stop the driver picked as current (otherwise the first pending one)
   bool _scanStart = false; // company setting: the driver scans the vehicle QR to start (replaces the slide)
 
   /// Pre-loaded snapshot of all customers, keyed by id. Used synchronously
@@ -77,9 +77,12 @@ class _DeliveryExecutionScreenState
     final repo = ref.read(deliveryRepositoryProvider);
     final d = await repo.byId(widget.deliveryId);
     final scanStart = await VehicleScan.required(
-        ref.read(appDatabaseProvider), ref.read(authControllerProvider).valueOrNull?.organizationId);
-    final allCustomers =
-        await ref.read(customerRepositoryProvider).all(includeInactive: true);
+      ref.read(appDatabaseProvider),
+      ref.read(authControllerProvider).valueOrNull?.organizationId,
+    );
+    final allCustomers = await ref
+        .read(customerRepositoryProvider)
+        .all(includeInactive: true);
     if (!mounted) return;
     setState(() {
       _delivery = d;
@@ -90,8 +93,12 @@ class _DeliveryExecutionScreenState
     // The saved switch may be out of date (it was changed on the web a moment ago): read it
     // again and change the bottom bar when it differs.
     final org = ref.read(authControllerProvider).valueOrNull?.organizationId;
-    final fresh = await VehicleScan.fetchSetting(ref.read(appDatabaseProvider), org);
-    if (fresh != null && mounted && fresh != _scanStart) setState(() => _scanStart = fresh);
+    final fresh = await VehicleScan.fetchSetting(
+      ref.read(appDatabaseProvider),
+      org,
+    );
+    if (fresh != null && mounted && fresh != _scanStart)
+      setState(() => _scanStart = fresh);
   }
 
   /// Triggered by the slide-to-start at the bottom of an assigned
@@ -114,10 +121,17 @@ class _DeliveryExecutionScreenState
       // for GPS or for the network.
       final gps = ref.read(deviceGpsServiceProvider);
       final quick = await gps.getQuickFix();
-      await repo.startDelivery(id: d.id, driverId: user.id, lat: quick?.lat, lng: quick?.lng, accuracy: quick?.accuracy);
+      await repo.startDelivery(
+        id: d.id,
+        driverId: user.id,
+        lat: quick?.lat,
+        lng: quick?.lng,
+        accuracy: quick?.accuracy,
+      );
       _quietly(ref.read(auditLoggerProvider).deliveryStarted(deliveryId: d.id));
       await _startSound();
-      if (quick == null) _quietly(_recordLaterAt(repo, gps, d.id, isStart: true));
+      if (quick == null)
+        _quietly(_recordLaterAt(repo, gps, d.id, isStart: true));
       await _reload();
     } catch (e) {
       setState(() {
@@ -148,7 +162,9 @@ class _DeliveryExecutionScreenState
   }
 
   Future<void> _reload() async {
-    final d = await ref.read(deliveryRepositoryProvider).byId(widget.deliveryId);
+    final d = await ref
+        .read(deliveryRepositoryProvider)
+        .byId(widget.deliveryId);
     if (!mounted) return;
     setState(() => _delivery = d);
   }
@@ -165,11 +181,13 @@ class _DeliveryExecutionScreenState
         try {
           route = await ref.read(driverReportContextBuilderProvider).build(d);
         } catch (_) {}
-        return Uint8List.fromList(await DeliveryPdfBuilder.build(
-          delivery: d,
-          orgName: orgName,
-          route: route,
-        ));
+        return Uint8List.fromList(
+          await DeliveryPdfBuilder.build(
+            delivery: d,
+            orgName: orgName,
+            route: route,
+          ),
+        );
       });
       final filename =
           'delivery_${d.id.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}.pdf';
@@ -185,7 +203,9 @@ class _DeliveryExecutionScreenState
   /// The phone's position for a stop: a recent one at once, a live one (a few seconds at most)
   /// only when there is none.
   Future<DeviceFix?> _stopFix() async {
-    final quick = await ref.read(deviceGpsServiceProvider).getQuickFix(maxAge: const Duration(minutes: 3));
+    final quick = await ref
+        .read(deviceGpsServiceProvider)
+        .getQuickFix(maxAge: const Duration(minutes: 3));
     return quick ?? await _tryGps();
   }
 
@@ -209,7 +229,10 @@ class _DeliveryExecutionScreenState
     required List<String> localPaths,
   }) {
     final user = ref.read(authControllerProvider).valueOrNull;
-    final safeDriver = (user?.name ?? 'driver').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+    final safeDriver = (user?.name ?? 'driver').replaceAll(
+      RegExp(r'[^a-zA-Z0-9]'),
+      '_',
+    );
     final date = DateTime.now().toIso8601String().split('T').first;
     final stopIndex = _delivery?.stops.indexWhere((s) => s.id == stop.id) ?? 0;
     return [
@@ -217,22 +240,19 @@ class _DeliveryExecutionScreenState
         (
           local: localPaths[i],
           remote:
-              'deliveries/${widget.deliveryId}/${safeDriver}_${date}_stop${stopIndex + 1}_$i.${localPaths[i].split('.').last}'
+              'deliveries/${widget.deliveryId}/${safeDriver}_${date}_stop${stopIndex + 1}_$i.${localPaths[i].split('.').last}',
         ),
     ];
   }
 
   Future<void> _handleMarkDelivered(DeliveryStop stop) async {
-    final result = await showModalBottomSheet<_DeliveredResult>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => _MarkDeliveredSheet(
-        stop: stop,
-        deliveryId: widget.deliveryId,
-        isPickup: stop.isPickup,
+    final result = await Navigator.of(context).push<DeliveredResult>(
+      MaterialPageRoute<DeliveredResult>(
+        builder: (_) => DeliveredScreen(
+          stop: stop,
+          deliveryId: widget.deliveryId,
+          number: _numberOf(stop),
+        ),
       ),
     );
     if (result == null) return;
@@ -253,7 +273,9 @@ class _DeliveryExecutionScreenState
     final remotePaths = [for (final p in pathPairs) p.remote];
 
     try {
-      await ref.read(deliveryRepositoryProvider).markStopDelivered(
+      await ref
+          .read(deliveryRepositoryProvider)
+          .markStopDelivered(
             stopId: stop.id,
             cashReceived: result.cashReceived,
             lat: fix?.lat,
@@ -270,7 +292,9 @@ class _DeliveryExecutionScreenState
       );
       // Enqueue background uploads using the matching local→remote pairs.
       for (final pair in pathPairs) {
-        await ref.read(uploadQueueRepositoryProvider).enqueue(
+        await ref
+            .read(uploadQueueRepositoryProvider)
+            .enqueue(
               localPath: pair.local,
               remotePath: pair.remote,
               bucket: 'opstation-photos',
@@ -278,20 +302,28 @@ class _DeliveryExecutionScreenState
               entityId: stop.id,
             );
       }
-      _quietly(ref.read(auditLoggerProvider).stopDelivered(
-            deliveryId: widget.deliveryId,
-            stopId: stop.id,
-            customerName: stop.customerName,
-            cashReceived: result.cashReceived,
-          ));
+      _quietly(
+        ref
+            .read(auditLoggerProvider)
+            .stopDelivered(
+              deliveryId: widget.deliveryId,
+              stopId: stop.id,
+              customerName: stop.customerName,
+              cashReceived: result.cashReceived,
+            ),
+      );
       // SMS firing moved to SyncController — fires after pushDeliveryStop
       // so offline-marked stops also notify the customer once synced.
       // Same gating as before (cashReceived > 0).
       final autoCompleted = await _maybeNotifyAutoComplete();
-      ref.read(soundControllerProvider.notifier).play(
-            autoCompleted ? AppSound.routeEnd : AppSound.visitMarked,
-          );
+      ref
+          .read(soundControllerProvider.notifier)
+          .play(autoCompleted ? AppSound.routeEnd : AppSound.visitMarked);
       await _reload();
+      await _showSaved(
+        stop.isPickup ? SavedKind.pickedUp : SavedKind.delivered,
+        result.cashReceived,
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -301,15 +333,13 @@ class _DeliveryExecutionScreenState
   }
 
   Future<void> _handleMarkFailed(DeliveryStop stop) async {
-    final result = await showModalBottomSheet<_FailedResult>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => _MarkFailedSheet(
-        stop: stop,
-        deliveryId: widget.deliveryId,
+    final result = await Navigator.of(context).push<FailedResult>(
+      MaterialPageRoute<FailedResult>(
+        builder: (_) => NotDoneScreen(
+          stop: stop,
+          deliveryId: widget.deliveryId,
+          number: _numberOf(stop),
+        ),
       ),
     );
     if (result == null || result.reason.isEmpty) return;
@@ -329,7 +359,9 @@ class _DeliveryExecutionScreenState
     final remotePaths = [for (final p in pathPairs) p.remote];
 
     try {
-      await ref.read(deliveryRepositoryProvider).markStopFailed(
+      await ref
+          .read(deliveryRepositoryProvider)
+          .markStopFailed(
             stopId: stop.id,
             reason: result.reason,
             lat: fix?.lat,
@@ -338,7 +370,9 @@ class _DeliveryExecutionScreenState
             photoPaths: remotePaths, // Cloud paths, not local
           );
       for (final pair in pathPairs) {
-        await ref.read(uploadQueueRepositoryProvider).enqueue(
+        await ref
+            .read(uploadQueueRepositoryProvider)
+            .enqueue(
               localPath: pair.local,
               remotePath: pair.remote,
               bucket: 'opstation-photos',
@@ -346,23 +380,45 @@ class _DeliveryExecutionScreenState
               entityId: stop.id,
             );
       }
-      _quietly(ref.read(auditLoggerProvider).stopFailed(
-            deliveryId: widget.deliveryId,
-            stopId: stop.id,
-            customerName: stop.customerName,
-            reason: result.reason,
-          ));
+      _quietly(
+        ref
+            .read(auditLoggerProvider)
+            .stopFailed(
+              deliveryId: widget.deliveryId,
+              stopId: stop.id,
+              customerName: stop.customerName,
+              reason: result.reason,
+            ),
+      );
       final autoCompleted = await _maybeNotifyAutoComplete();
-      ref.read(soundControllerProvider.notifier).play(
-            autoCompleted ? AppSound.routeEnd : AppSound.visitMarked,
-          );
+      ref
+          .read(soundControllerProvider.notifier)
+          .play(autoCompleted ? AppSound.routeEnd : AppSound.visitMarked);
       await _reload();
+      await _showSaved(SavedKind.notDone, null);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('$e')));
       }
     }
+  }
+
+  /// Number of a stop on this screen and in the PDF: its place in the ordered list, from 1.
+  /// (The saved sequence is not changed.)
+  int _numberOf(DeliveryStop stop) {
+    final i = _delivery?.stops.indexWhere((s) => s.id == stop.id) ?? -1;
+    return i < 0 ? 1 : i + 1;
+  }
+
+  /// Full-screen green / red confirmation after a stop is saved (about 1.2 seconds), then the
+  /// next stop is current. Shown after the stop is already saved on the phone.
+  Future<void> _showSaved(SavedKind kind, int? cash) async {
+    if (!mounted) return;
+    setState(() => _currentId = null);
+    await Navigator.of(
+      context,
+    ).push(savedRoute<void>(context, StopSavedScreen(kind: kind, cash: cash)));
   }
 
   /// Emits the 'delivery completed' audit line if the repo just flipped
@@ -378,7 +434,11 @@ class _DeliveryExecutionScreenState
         fresh != null &&
         before.status == DeliveryStatus.inProgress &&
         fresh.status == DeliveryStatus.completed) {
-      _quietly(ref.read(auditLoggerProvider).deliveryCompleted(deliveryId: fresh.id, early: false));
+      _quietly(
+        ref
+            .read(auditLoggerProvider)
+            .deliveryCompleted(deliveryId: fresh.id, early: false),
+      );
       return true;
     }
     return false;
@@ -395,10 +455,21 @@ class _DeliveryExecutionScreenState
     try {
       final repo = ref.read(deliveryRepositoryProvider);
       final gps = ref.read(deviceGpsServiceProvider);
-      final quick = await gps.getQuickFix(); // the return location, without waiting
-      await repo.completeEarly(deliveryId: d.id, lat: quick?.lat, lng: quick?.lng, accuracy: quick?.accuracy);
-      _quietly(ref.read(auditLoggerProvider).deliveryCompleted(deliveryId: d.id, early: true));
-      if (quick == null) _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
+      final quick = await gps
+          .getQuickFix(); // the return location, without waiting
+      await repo.completeEarly(
+        deliveryId: d.id,
+        lat: quick?.lat,
+        lng: quick?.lng,
+        accuracy: quick?.accuracy,
+      );
+      _quietly(
+        ref
+            .read(auditLoggerProvider)
+            .deliveryCompleted(deliveryId: d.id, early: true),
+      );
+      if (quick == null)
+        _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
       ref.read(soundControllerProvider.notifier).play(AppSound.routeEnd);
       await _reload();
     } catch (e) {
@@ -419,17 +490,29 @@ class _DeliveryExecutionScreenState
     try {
       final repo = ref.read(deliveryRepositoryProvider);
       final gps = ref.read(deviceGpsServiceProvider);
-      final quick = await gps.getQuickFix(); // the return location, without waiting
-      await repo.endDelivery(deliveryId: d.id, lat: quick?.lat, lng: quick?.lng, accuracy: quick?.accuracy);
-      _quietly(ref.read(auditLoggerProvider).deliveryCompleted(deliveryId: d.id, early: false));
+      final quick = await gps
+          .getQuickFix(); // the return location, without waiting
+      await repo.endDelivery(
+        deliveryId: d.id,
+        lat: quick?.lat,
+        lng: quick?.lng,
+        accuracy: quick?.accuracy,
+      );
+      _quietly(
+        ref
+            .read(auditLoggerProvider)
+            .deliveryCompleted(deliveryId: d.id, early: false),
+      );
       ref.read(soundControllerProvider.notifier).play(AppSound.routeEnd);
       // No recent position at hand: it is taken a moment later and added to the job.
-      if (quick == null) _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
+      if (quick == null)
+        _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
       await _reload();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$e'.replaceFirst('Bad state: ', ''))));
+          SnackBar(content: Text('$e'.replaceFirst('Bad state: ', ''))),
+        );
       }
     } finally {
       if (mounted) setState(() => _ending = false);
@@ -443,13 +526,28 @@ class _DeliveryExecutionScreenState
 
   /// The start (or return) point of a job, when the phone had no recent position to give at the
   /// moment: a live fix, a few seconds later, recorded on the job.
-  Future<void> _recordLaterAt(DeliveryRepository repo, DeviceGpsService gps, String id, {required bool isStart}) async {
+  Future<void> _recordLaterAt(
+    DeliveryRepository repo,
+    DeviceGpsService gps,
+    String id, {
+    required bool isStart,
+  }) async {
     final fix = await gps.getFix(timeout: const Duration(seconds: 20));
     if (fix == null) return;
     if (isStart) {
-      await repo.recordStart(id, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy);
+      await repo.recordStart(
+        id,
+        lat: fix.lat,
+        lng: fix.lng,
+        accuracy: fix.accuracy,
+      );
     } else {
-      await repo.recordEnd(id, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy);
+      await repo.recordEnd(
+        id,
+        lat: fix.lat,
+        lng: fix.lng,
+        accuracy: fix.accuracy,
+      );
     }
   }
 
@@ -476,7 +574,8 @@ class _DeliveryExecutionScreenState
     const earth = 6371000.0;
     final dLat = _deg(bLat - aLat);
     final dLng = _deg(bLng - aLng);
-    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final h =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(_deg(aLat)) *
             math.cos(_deg(bLat)) *
             math.sin(dLng / 2) *
@@ -485,6 +584,25 @@ class _DeliveryExecutionScreenState
   }
 
   double _deg(double d) => d * math.pi / 180.0;
+
+  DeliveryStop? _currentStop(Delivery d) {
+    final pending = d.stops
+        .where((s) => s.status == DeliveryStopStatus.pending)
+        .toList();
+    if (pending.isEmpty) return null;
+    if (_currentId != null) {
+      for (final s in pending) {
+        if (s.id == _currentId) return s;
+      }
+    }
+    return pending.first; // the current stop is the first pending one
+  }
+
+  Future<void> _openLanguage() async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const DriverLanguagePage()));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -501,1646 +619,1896 @@ class _DeliveryExecutionScreenState
         body: const Center(child: Text('Delivery not found.')),
       );
     }
-    return Scaffold(
-      appBar: AppBar(
-        leading: const BackButton(),
-        title: Text(d.jobNoun,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-        actions: [
-          if (d.status == DeliveryStatus.completed)
+    final stops = d.stops;
+    final inProgress = d.status == DeliveryStatus.inProgress;
+    final current = _currentStop(d);
+    final user = ref.read(authControllerProvider).valueOrNull;
+    final isThisDriver = user != null && user.id == d.driverId;
+    final action = deliveryBottomAction(d, isThisDriver: isThisDriver);
+    final others = [
+      for (final s in stops)
+        if (s.status == DeliveryStopStatus.pending && s.id != current?.id) s,
+    ];
+    final finished = [
+      for (final s in stops)
+        if (s.status != DeliveryStopStatus.pending) s,
+    ];
+    final done = d.status == DeliveryStatus.completed;
+    final cancelled = d.status == DeliveryStatus.cancelled;
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Scaffold(
+        backgroundColor: DC.bg,
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          foregroundColor: DC.ink,
+          surfaceTintColor: Colors.white,
+          toolbarHeight: 68,
+          leading: const BackButton(),
+          title: d.isFreeRoute
+              ? Text(
+                  d.jobNoun,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                )
+              : Bi.w('job', color: DC.ink, urSize: 22, enSize: 12),
+          actions: [
             IconButton(
-              icon: const Icon(Icons.picture_as_pdf_outlined),
-              tooltip: 'Export PDF',
-              onPressed: () => _exportPdf(d),
+              icon: const Icon(Icons.translate, size: 28),
+              tooltip: 'زبان / Language',
+              constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+              onPressed: _openLanguage,
             ),
-        ],
+            if (done)
+              IconButton(
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 28),
+                tooltip: 'Export PDF',
+                constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+                onPressed: () => _exportPdf(d),
+              ),
+          ],
+        ),
+        body: RefreshIndicator(
+          onRefresh: _reload,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              if (_startError != null)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: DC.red, width: 2),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error, color: DC.red, size: 24),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _startError!,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: DC.ink,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (done) _EndPanel(d: d),
+              if (cancelled) const _EndPanel.cancelled(),
+              if (stops.isNotEmpty) ...[
+                _Road(
+                  stops: stops,
+                  currentId: current?.id,
+                  onTap: (s) {
+                    if (s.status == DeliveryStopStatus.pending) {
+                      setState(() => _currentId = s.id);
+                    } else {
+                      _showDetails(s);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+              ],
+              _Counters(d: d),
+              if (d.outsideGeofenceCount > 0 || d.noLocationCount > 0)
+                _FarLine(d: d),
+              const SizedBox(height: 14),
+              if (current != null) ...[
+                _SectionLabel('next'),
+                _CurrentCard(
+                  stop: current,
+                  number: _numberOf(current),
+                  customer: _customerIndex[current.customerId],
+                ),
+                const SizedBox(height: 16),
+              ],
+              if (others.isNotEmpty) ...[
+                _SectionLabel('others'),
+                for (final s in others)
+                  _CompactRow(
+                    stop: s,
+                    number: _numberOf(s),
+                    onTap: () => setState(() => _currentId = s.id),
+                  ),
+                const SizedBox(height: 12),
+              ],
+              if (finished.isNotEmpty) ...[
+                _SectionLabel('finished'),
+                for (final s in finished)
+                  _FinishedRow(
+                    stop: s,
+                    number: _numberOf(s),
+                    onTap: () => _showDetails(s),
+                  ),
+              ],
+              // End early: at the very bottom of the scroll, not in the fixed bar.
+              if (action == DeliveryBottomAction.complete) ...[
+                const SizedBox(height: 18),
+                _EndEarlyBlock(
+                  remaining: d.pendingCount,
+                  onConfirmed: _handleCompleteEarly,
+                ),
+              ],
+            ],
+          ),
+        ),
+        bottomNavigationBar: _buildBottomBar(d, action, current, inProgress),
       ),
-      body: RefreshIndicator(
-        onRefresh: _reload,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-          children: [
-            if (_startError != null)
-              Container(
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: AppColors.danger.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(10),
-                  border:
-                      Border.all(color: AppColors.danger.withOpacity(0.3)),
+    );
+  }
+
+  /// Fixed bottom bar (at least 80 high):
+  /// - every stop settled, job open -> green slider to END the job;
+  /// - assigned -> blue slider to start, or the blue scan-QR button when the company uses scan-to-start;
+  /// - in progress with a current stop -> small "not done" and large "delivered / picked up";
+  /// - completed / cancelled -> nothing.
+  /// Before the job starts the stops can be opened and read but not marked.
+  Widget? _buildBottomBar(
+    Delivery d,
+    DeliveryBottomAction action,
+    DeliveryStop? current,
+    bool inProgress,
+  ) {
+    Widget bar(Widget child) => Material(
+      color: Colors.white,
+      elevation: 10,
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 80),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Center(child: child),
+          ),
+        ),
+      ),
+    );
+    Widget sliderLabel(String key) => Padding(
+      padding: const EdgeInsets.only(left: 44),
+      child: Bi.w(
+        key,
+        color: Colors.white,
+        urSize: 18,
+        enSize: 12,
+        align: TextAlign.center,
+      ),
+    );
+
+    switch (action) {
+      case DeliveryBottomAction.end:
+        return bar(
+          SlideToConfirm(
+            key: const ValueKey('slide-end'),
+            label: _ending ? 'Ending...' : 'Slide to end ${d.jobNounLower}',
+            labelWidget: sliderLabel('slideend'),
+            icon: Icons.sports_score,
+            color: DC.green,
+            onConfirmed: _handleEnd,
+            disabled: _ending,
+          ),
+        );
+      case DeliveryBottomAction.start:
+        if (_scanStart) {
+          return bar(
+            SizedBox(
+              width: double.infinity,
+              height: 64,
+              child: ElevatedButton(
+                onPressed: _starting ? null : _handleScanStart,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: DC.blue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.error_outline,
-                        color: AppColors.danger, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _startError!,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.danger,
-                        ),
+                    const Icon(
+                      Icons.qr_code_scanner,
+                      size: 32,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Bi.w(
+                        'scanstart',
+                        color: Colors.white,
+                        urSize: 18,
+                        enSize: 12,
+                        align: TextAlign.center,
                       ),
                     ),
                   ],
                 ),
               ),
-            _HeaderStats(delivery: d),
-            const SizedBox(height: 16),
-            const Text(
-              'STOPS',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.0,
-                color: AppColors.textSecondaryLight,
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (final s in d.stops)
-              _StopCard(
-                stop: s,
-                customer: _customerIndex[s.customerId],
-                canAct: d.status == DeliveryStatus.inProgress,
-                isPickup: s.isPickup,
-                isVisit: s.isVisit,
-                onMarkDelivered: () => _handleMarkDelivered(s),
-                onMarkFailed: () => _handleMarkFailed(s),
-              ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: _buildBottomBar(d),
-    );
-  }
-
-  /// Bottom action area (see [deliveryBottomAction]), one of:
-  ///
-  /// - every stop settled, job still open -> slide to END the job (green): takes the
-  ///   return location. Also shown when the job still says "assigned" although all its
-  ///   stops are done, so a job whose start was lost can still be ended.
-  /// - ASSIGNED -> slide-to-start (blue). Fires [_handleStart] on release at the right
-  ///   edge; no separate confirm tap needed.
-  /// - IN_PROGRESS with pending stops -> slide-to-complete (red).
-  ///   Closes remaining pending stops as failed + stamps completedAt.
-  /// - Otherwise (completed / cancelled) -> no bottom bar.
-  Widget? _buildBottomBar(Delivery d) {
-    final user = ref.read(authControllerProvider).valueOrNull;
-    final isThisDriver = user != null && user.id == d.driverId;
-
-    switch (deliveryBottomAction(d, isThisDriver: isThisDriver)) {
-      case DeliveryBottomAction.end:
-        return SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: SlideToConfirm(
-              key: const ValueKey('slide-end'),
-              label: _ending ? 'Ending...' : 'Slide to end ${d.jobNounLower}',
-              icon: Icons.flag_outlined,
-              color: AppColors.success,
-              onConfirmed: _handleEnd,
-              disabled: _ending,
-            ),
-          ),
-        );
-      case DeliveryBottomAction.start:
-        if (_scanStart) {
-          return SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton.icon(
-                  onPressed: _starting ? null : _handleScanStart,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: Text(_starting ? 'Starting...' : 'Scan vehicle QR to start ${d.jobNounLower}'),
-                ),
-              ),
             ),
           );
         }
-        return SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: SlideToConfirm(
-              // Distinct key: otherwise the "complete" slider that replaces
-              // this one inherits its already-fired state and ignores drags.
-              key: const ValueKey('slide-start'),
-              label: _starting ? 'Starting...' : 'Slide to start ${d.jobNounLower}',
-              icon: Icons.local_shipping_outlined,
-              color: AppColors.primary,
-              onConfirmed: _handleStart,
-              disabled: _starting,
-            ),
+        return bar(
+          SlideToConfirm(
+            // Distinct key: otherwise the "complete" slider that replaces this one inherits its fired state.
+            key: const ValueKey('slide-start'),
+            label: _starting
+                ? 'Starting...'
+                : 'Slide to start ${d.jobNounLower}',
+            labelWidget: sliderLabel('slidestart'),
+            icon: Icons.local_shipping,
+            color: DC.blue,
+            onConfirmed: _handleStart,
+            disabled: _starting,
           ),
         );
       case DeliveryBottomAction.complete:
-        return SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: SlideToConfirm(
-              key: const ValueKey('slide-complete'),
-              label: 'Slide to complete (${d.pendingCount} remaining)',
-              icon: Icons.flag_outlined,
-              color: AppColors.danger,
-              onConfirmed: _handleCompleteEarly,
-            ),
+        if (current == null || !inProgress) return null;
+        return bar(
+          Row(
+            children: [
+              SizedBox(
+                width: 112,
+                height: 64,
+                child: OutlinedButton(
+                  onPressed: () => _handleMarkFailed(current),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: DC.red,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    side: const BorderSide(color: DC.red, width: 2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const GoodsIcon(
+                        badge: GoodsBadge.notDone,
+                        size: 20,
+                        color: DC.ink,
+                      ),
+                      Bi.w(
+                        'notdone',
+                        color: DC.red,
+                        urSize: 13,
+                        enSize: 10,
+                        align: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 64,
+                  child: ElevatedButton(
+                    onPressed: () => _handleMarkDelivered(current),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DC.green,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        GoodsIcon(
+                          badge: current.isPickup
+                              ? GoodsBadge.pickup
+                              : GoodsBadge.delivered,
+                          size: 30,
+                          color: Colors.white,
+                          onDark: true,
+                        ),
+                        const SizedBox(width: 12),
+                        Flexible(
+                          child: Bi.w(
+                            current.isPickup ? 'pickedup' : 'delivered',
+                            color: Colors.white,
+                            urSize: 21,
+                            enSize: 13,
+                            align: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       case DeliveryBottomAction.none:
         return null;
     }
   }
+
+  /// Details of a finished stop: reason, cash, shortage, photos, distance or no GPS, coordinates.
+  void _showDetails(DeliveryStop s) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: _StopDetails(stop: s, number: _numberOf(s)),
+      ),
+    );
+  }
 }
 
-class _HeaderStats extends StatelessWidget {
-  final Delivery delivery;
-  const _HeaderStats({required this.delivery});
+// ───────────────────────────── pieces of the main screen ─────────────────────────────
+
+class _SectionLabel extends StatelessWidget {
+  final String k;
+  const _SectionLabel(this.k);
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8, top: 2),
+    child: Bi.w(k, color: DC.ink, urSize: 20, enSize: 12),
+  );
+}
+
+/// The little circle of a stop: number while waiting, truck when current, check when done,
+/// red square with a cross when not done. The meaning never rests on colour alone.
+class _Dot extends StatelessWidget {
+  final DeliveryStop stop;
+  final int number;
+  final bool current;
+  final double size;
+  const _Dot({
+    required this.stop,
+    required this.number,
+    this.current = false,
+    this.size = 40,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final progress = delivery.stops.isEmpty
-        ? 0.0
-        : (delivery.deliveredCount + delivery.failedCount) /
-            delivery.stops.length;
-    final completed = delivery.status == DeliveryStatus.completed;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: completed
-            ? AppColors.successLight
-            : AppColors.primaryLight.withOpacity(0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                completed
-                    ? Icons.check_circle
-                    : Icons.local_shipping_outlined,
-                color: completed ? AppColors.success : AppColors.primary,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                completed ? 'Completed' : delivery.status.label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color:
-                      completed ? AppColors.successDark : AppColors.primary,
-                ),
-              ),
-            ],
+    switch (stop.status) {
+      case DeliveryStopStatus.delivered:
+        return Container(
+          width: size,
+          height: size,
+          decoration: const BoxDecoration(
+            color: DC.green,
+            shape: BoxShape.circle,
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _stat(
-                  '${delivery.deliveredCount}/${delivery.stops.length}',
-                  'DONE',
-                ),
-              ),
-              Expanded(
-                child: _stat(
-                  '${delivery.failedCount}',
-                  'FAILED',
-                ),
-              ),
-              // Cash only exists on delivery stops; a pickup-only job shows
-              // its composition here instead of a meaningless "Rs 0".
-              Expanded(
-                child: delivery.hasDeliveries
-                    ? _stat('Rs ${delivery.cashCollected}', 'COLLECTED')
-                    : _stat('${delivery.pickupCount}', 'PICKUPS'),
-              ),
-            ],
+          child: Icon(Icons.check, color: Colors.white, size: size * 0.62),
+        );
+      case DeliveryStopStatus.failed:
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: DC.red,
+            borderRadius: BorderRadius.circular(size * 0.2),
           ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 6,
-              backgroundColor: Colors.white.withOpacity(0.5),
-              color: completed ? AppColors.success : AppColors.primary,
-            ),
-          ),
-          // Verification summary — only shown when there's something to
-          // flag. Silent on the happy path so the header stays calm.
-          if (delivery.outsideGeofenceCount > 0 ||
-              delivery.noLocationCount > 0) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                const Icon(Icons.location_searching,
-                    size: 13, color: AppColors.warningDark),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _verificationSummary(delivery),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.warningDark,
-                    ),
-                  ),
+          child: Icon(Icons.close, color: Colors.white, size: size * 0.62),
+        );
+      case DeliveryStopStatus.pending:
+        if (current) {
+          return Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: stop.isPickup ? DC.purple : DC.blue,
+              shape: BoxShape.circle,
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x551D4ED8),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
                 ),
               ],
             ),
+            child: Icon(
+              Icons.local_shipping,
+              color: Colors.white,
+              size: size * 0.55,
+            ),
+          );
+        }
+        return Container(
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: DC.mute, width: 2),
+          ),
+          child: Text(
+            '$number',
+            style: TextStyle(
+              fontSize: size * 0.42,
+              fontWeight: FontWeight.w800,
+              color: DC.ink,
+            ),
+          ),
+        );
+    }
+  }
+}
+
+/// A line with one circle per stop and a flag at the end. Tappable, scrolls sideways.
+class _Road extends StatefulWidget {
+  final List<DeliveryStop> stops;
+  final String? currentId;
+  final ValueChanged<DeliveryStop> onTap;
+  const _Road({
+    required this.stops,
+    required this.currentId,
+    required this.onTap,
+  });
+
+  @override
+  State<_Road> createState() => _RoadState();
+}
+
+class _RoadState extends State<_Road> {
+  final _scroll = ScrollController();
+  static const _slot = 76.0; // width of one stop + its line
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _toCurrent());
+  }
+
+  @override
+  void didUpdateWidget(covariant _Road old) {
+    super.didUpdateWidget(old);
+    if (old.currentId != widget.currentId)
+      WidgetsBinding.instance.addPostFrameCallback((_) => _toCurrent());
+  }
+
+  void _toCurrent() {
+    if (!_scroll.hasClients) return;
+    final i = widget.stops.indexWhere((s) => s.id == widget.currentId);
+    if (i < 0) return;
+    final target =
+        (i * _slot - _scroll.position.viewportDimension / 2 + _slot / 2).clamp(
+          0.0,
+          _scroll.position.maxScrollExtent,
+        );
+    final reduce = MediaQuery.of(context).disableAnimations;
+    if (reduce) {
+      _scroll.jumpTo(target);
+    } else {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stops = widget.stops;
+    return Container(
+      height: 96,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            for (var i = 0; i < stops.length; i++) ...[
+              _item(stops[i], i),
+              // the line to the next stop (or to the flag)
+              Container(
+                width: 26,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: stops[i].status == DeliveryStopStatus.delivered
+                      ? DC.green
+                      : DC.grey,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ],
+            const SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(Icons.sports_score, size: 34, color: DC.ink),
+            ),
           ],
-        ],
+        ),
       ),
     );
   }
 
-  /// Human-readable summary like "2 outside geofence, 1 no GPS" or
-  /// "1 stop outside geofence". Returns empty if nothing to flag
-  /// (caller is expected to guard).
-  String _verificationSummary(Delivery d) {
-    final parts = <String>[];
-    if (d.outsideGeofenceCount > 0) {
-      parts.add(
-        '${d.outsideGeofenceCount} outside geofence',
-      );
-    }
-    if (d.noLocationCount > 0) {
-      parts.add('${d.noLocationCount} no GPS');
-    }
-    return parts.join(' · ');
-  }
-
-  Widget _stat(String value, String label) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+  Widget _item(DeliveryStop s, int i) {
+    final isCurrent = s.id == widget.currentId;
+    return InkWell(
+      onTap: () => widget.onTap(s),
+      borderRadius: BorderRadius.circular(30),
+      child: SizedBox(
+        width: 48,
+        height: 84,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _Dot(
+              stop: s,
+              number: i + 1,
+              current: isCurrent,
+              size: isCurrent ? 50 : 40,
+            ),
+            const SizedBox(height: 2),
+            // The number is always readable (under the truck, check or cross).
+            Text(
+              isCurrent || s.status != DeliveryStopStatus.pending
+                  ? '${i + 1}'
+                  : '',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: DC.ink,
+              ),
+            ),
+          ],
         ),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.8,
-            color: AppColors.textSecondaryLight,
+      ),
+    );
+  }
+}
+
+class _CounterBox extends StatelessWidget {
+  final Color bg;
+  final Color fg;
+  final Widget icon;
+  final String value;
+  final Widget label;
+  const _CounterBox({
+    required this.bg,
+    required this.fg,
+    required this.icon,
+    required this.value,
+    required this.label,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 96),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              icon,
+              const SizedBox(width: 6),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
+          const SizedBox(height: 2),
+          label,
+        ],
+      ),
+    );
+  }
+}
+
+/// Green "1/5", red "0", yellow "Rs 0" collected. A job with only pickups shows the pickup count
+/// (purple) in place of cash, as before.
+class _Counters extends StatelessWidget {
+  final Delivery d;
+  const _Counters({required this.d});
+
+  @override
+  Widget build(BuildContext context) {
+    final pickupsOnly = !d.hasDeliveries;
+    return Row(
+      children: [
+        Expanded(
+          child: _CounterBox(
+            bg: DC.green,
+            fg: Colors.white,
+            icon: GoodsIcon(
+              badge: pickupsOnly ? GoodsBadge.pickup : GoodsBadge.delivered,
+              size: 22,
+              color: Colors.white,
+              onDark: true,
+            ),
+            value: '${d.deliveredCount}/${d.stops.length}',
+            label: Bi.w(
+              pickupsOnly ? 'pickedup' : 'delivered',
+              color: Colors.white,
+              urSize: 13,
+              enSize: 10,
+              align: TextAlign.center,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _CounterBox(
+            bg: DC.red,
+            fg: Colors.white,
+            icon: const GoodsIcon(
+              badge: GoodsBadge.notDone,
+              size: 22,
+              color: Colors.white,
+              onDark: true,
+            ),
+            value: '${d.failedCount}',
+            label: Bi.w(
+              'notdone',
+              color: Colors.white,
+              urSize: 13,
+              enSize: 10,
+              align: TextAlign.center,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: pickupsOnly
+              ? _CounterBox(
+                  bg: DC.purple,
+                  fg: Colors.white,
+                  icon: const GoodsIcon(
+                    badge: GoodsBadge.pickup,
+                    size: 22,
+                    color: Colors.white,
+                    onDark: true,
+                  ),
+                  value: '${d.pickupCount}',
+                  label: Bi.w(
+                    'pickup',
+                    color: Colors.white,
+                    urSize: 13,
+                    enSize: 10,
+                    align: TextAlign.center,
+                  ),
+                )
+              : _CounterBox(
+                  bg: DC.yellow,
+                  fg: DC.ink,
+                  icon: const Icon(Icons.payments, size: 24, color: DC.ink),
+                  value: rs(d.cashCollected),
+                  label: Bi.w(
+                    'cashone',
+                    color: DC.ink,
+                    urSize: 13,
+                    enSize: 10,
+                    align: TextAlign.center,
+                  ),
+                ),
         ),
       ],
     );
   }
 }
 
-class _StopCard extends StatelessWidget {
-  final DeliveryStop stop;
-  final Customer? customer;
-  final bool canAct;
-  final bool isPickup;
-
-  /// A place marked on a free route: no payment, read as "Visited".
-  final bool isVisit;
-  final VoidCallback onMarkDelivered;
-  final VoidCallback onMarkFailed;
-
-  const _StopCard({
-    required this.stop,
-    required this.customer,
-    required this.canAct,
-    this.isPickup = false,
-    this.isVisit = false,
-    required this.onMarkDelivered,
-    required this.onMarkFailed,
-  });
-
-  /// Opens Google Maps (or the system default) for navigation to this
-  /// customer. Prefers saved lat/lng if we have them; falls back to a
-  /// search by address text. Uses externalApplication mode so the OS
-  /// route-chooser appears (Google Maps vs Apple Maps vs Waze).
-  Future<void> _openInMaps(BuildContext context) async {
-    Uri? uri;
-    // Prefer the snapshotted target coords (works for supplier pickups too,
-    // where there is no local customer record).
-    if (stop.targetLat != null && stop.targetLng != null) {
-      uri = Uri.parse(
-        'https://www.google.com/maps/search/?api=1&query=${stop.targetLat},${stop.targetLng}',
-      );
-    } else if (customer != null &&
-        customer!.latitude != null &&
-        customer!.longitude != null) {
-      uri = Uri.parse(
-        'https://www.google.com/maps/search/?api=1&query=${customer!.latitude},${customer!.longitude}',
-      );
-    } else if (customer != null && customer!.address.trim().isNotEmpty) {
-      final q = Uri.encodeComponent(customer!.address);
-      uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$q');
-    }
-    if (uri == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(isPickup
-              ? 'No location saved for this supplier.'
-              : 'No location or address saved for this customer.'),
-        ),
-      );
-      return;
-    }
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open maps.')),
-        );
-      }
-    }
-  }
+/// "Far from shop" / "No GPS" counts, only when there is something to flag.
+class _FarLine extends StatelessWidget {
+  final Delivery d;
+  const _FarLine({required this.d});
 
   @override
   Widget build(BuildContext context) {
-    final pending = stop.status == DeliveryStopStatus.pending;
-    final delivered = stop.status == DeliveryStopStatus.delivered;
-    final failed = stop.status == DeliveryStopStatus.failed;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: pending
-              ? AppColors.borderLight
-              : (delivered ? AppColors.success : AppColors.danger)
-                  .withOpacity(0.4),
-          width: pending ? 1 : 1.5,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 6,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CircleAvatar(
-                radius: 14,
-                backgroundColor: pending
-                    ? AppColors.primaryLight
-                    : (delivered ? AppColors.success : AppColors.danger),
-                child: Text(
-                  '${stop.sequence + 1}',
-                  style: TextStyle(
-                    fontSize: 12,
+          if (d.outsideGeofenceCount > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.location_searching, size: 22, color: DC.ink),
+                const SizedBox(width: 6),
+                Text(
+                  '${d.outsideGeofenceCount}  ',
+                  style: const TextStyle(
+                    fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: pending ? AppColors.primary : Colors.white,
+                    color: DC.ink,
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
+                Bi.w(
+                  'far',
+                  color: DC.ink,
+                  urSize: 15,
+                  enSize: 11,
+                  shrink: false,
+                ),
+              ],
+            ),
+          if (d.noLocationCount > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.location_off, size: 22, color: DC.ink),
+                const SizedBox(width: 6),
+                Text(
+                  '${d.noLocationCount}  ',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: DC.ink,
+                  ),
+                ),
+                Bi.w(
+                  'nogps',
+                  color: DC.ink,
+                  urSize: 15,
+                  enSize: 11,
+                  shrink: false,
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Completed: a large green panel with the flag and the cash collected in yellow.
+/// Cancelled: the same place, in grey.
+class _EndPanel extends StatelessWidget {
+  final Delivery? d;
+  final bool isCancelled;
+  const _EndPanel({required Delivery this.d}) : isCancelled = false;
+  const _EndPanel.cancelled() : d = null, isCancelled = true;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isCancelled) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: DC.grey,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.cancel, size: 52, color: DC.ink),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Bi.w('cancelled', color: DC.ink, urSize: 28, enSize: 16),
+            ),
+          ],
+        ),
+      );
+    }
+    final del = d!;
+    final hasCash = del.stops.any((s) => s.paymentType == PaymentType.cash);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: DC.green,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.sports_score, size: 56, color: Colors.white),
+              const SizedBox(width: 14),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                child: Bi.w(
+                  'jobdone',
+                  color: Colors.white,
+                  urSize: 28,
+                  enSize: 16,
+                ),
+              ),
+            ],
+          ),
+          if (hasCash) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: DC.yellow,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.payments, size: 32, color: DC.ink),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Bi.w(
+                      'totalcash',
+                      color: DC.ink,
+                      urSize: 17,
+                      enSize: 11,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        rs(del.cashCollected),
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w900,
+                          color: DC.ink,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Opens Google Maps (or the system default) for navigation to a stop: the coordinates saved on
+/// the stop (a customer, or a supplier for a pickup), else the customer's, else a search by address.
+Future<void> _openStopInMaps(
+  BuildContext context,
+  DeliveryStop stop,
+  Customer? customer,
+) async {
+  Uri? uri;
+  if (stop.targetLat != null && stop.targetLng != null) {
+    uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=${stop.targetLat},${stop.targetLng}',
+    );
+  } else if (customer != null &&
+      customer.latitude != null &&
+      customer.longitude != null) {
+    uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=${customer.latitude},${customer.longitude}',
+    );
+  } else if (customer != null && customer.address.trim().isNotEmpty) {
+    uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(customer.address)}',
+    );
+  }
+  if (uri == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          stop.isPickup
+              ? 'No location saved for this supplier.'
+              : 'No location or address saved for this customer.',
+        ),
+      ),
+    );
+    return;
+  }
+  try {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Could not open maps.')));
+    }
+  }
+}
+
+bool _canOpenMaps(DeliveryStop s, Customer? c) =>
+    (s.targetLat != null && s.targetLng != null) ||
+    (c != null &&
+        ((c.latitude != null && c.longitude != null) ||
+            c.address.trim().isNotEmpty));
+
+/// The one large card for the current stop.
+class _CurrentCard extends StatelessWidget {
+  final DeliveryStop stop;
+  final int number;
+  final Customer? customer;
+  const _CurrentCard({
+    required this.stop,
+    required this.number,
+    required this.customer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pickup = stop.isPickup;
+    final accent = pickup ? DC.purple : DC.blue;
+    final address = customer?.address.trim() ?? '';
+    final hasMap = _canOpenMaps(stop, customer);
+    final cash =
+        !pickup && stop.paymentType == PaymentType.cash && stop.amount > 0;
+    final credit = !pickup && stop.paymentType == PaymentType.credit;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: DC.card,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1A0F172A),
+            blurRadius: 10,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // coloured strip: blue = delivery, purple = pickup
+          Container(
+            color: accent,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    '$number',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                pickup
+                    ? const GoodsIcon(
+                        badge: GoodsBadge.pickup,
+                        size: 26,
+                        color: Colors.white,
+                        onDark: true,
+                      )
+                    : const Icon(
+                        Icons.local_shipping,
+                        size: 28,
+                        color: Colors.white,
+                      ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Bi.w(
+                    pickup ? 'pickup' : 'delivery',
+                    color: Colors.white,
+                    urSize: 19,
+                    enSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  stop.customerName,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: DC.ink,
+                    height: 1.2,
+                  ),
+                ),
+                if (stop.customerCode.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      stop.customerCode,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: DC.mute,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                if (address.isNotEmpty)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.location_on, size: 22, color: DC.ink),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          stop.customerName,
+                          address,
                           style: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w700),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                            fontSize: 15,
+                            color: DC.ink,
+                            height: 1.3,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      // Per-stop type chip — a job can mix pickups and
-                      // deliveries, so the driver sees which is which.
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: (isPickup
-                                  ? AppColors.warning
-                                  : AppColors.primary)
-                              .withOpacity(0.14),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
+                    ],
+                  ),
+                if (stop.itemDescription.trim().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      GoodsIcon(
+                        badge: pickup
+                            ? GoodsBadge.pickup
+                            : GoodsBadge.delivered,
+                        size: 24,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
                         child: Text(
-                          isVisit ? 'VISIT' : (isPickup ? 'PICKUP' : 'DELIVERY'),
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.4,
-                            color: isPickup
-                                ? AppColors.warningDark
-                                : AppColors.primary,
-                          ),
-                        ),
-                      ),
-                    ]),
-                    if (stop.customerCode.trim().isNotEmpty)
-                      Text(
-                        stop.customerCode,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textSecondaryLight,
-                        ),
-                      ),
-                    if (customer != null &&
-                        customer!.address.trim().isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.only(top: 2, right: 4),
-                            child: Icon(Icons.place_outlined,
-                                size: 13,
-                                color: AppColors.textSecondaryLight),
-                          ),
-                          Expanded(
-                            child: Text(
-                              customer!.address,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppColors.textSecondaryLight,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (customer != null &&
-                        (customer!.latitude != null ||
-                            customer!.address.trim().isNotEmpty)) ...[
-                      const SizedBox(height: 6),
-                      Builder(
-                        builder: (ctx) => InkWell(
-                          onTap: () => _openInMaps(ctx),
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: AppColors.primaryLight,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.directions,
-                                    size: 13, color: AppColors.primary),
-                                SizedBox(width: 4),
-                                Text(
-                                  'Open in Maps',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.primary,
-                                  ),
-                                ),
-                              ],
-                            ),
+                          stop.itemDescription,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: DC.ink,
                           ),
                         ),
                       ),
                     ],
-                    if (stop.itemDescription.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        stop.itemDescription,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ],
-                    if (stop.driverNote != null &&
-                        stop.driverNote!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppColors.warningLight,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                              color: AppColors.warningDark, width: 0.4),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(Icons.info_outline,
-                                size: 14, color: AppColors.warningDark),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                stop.driverNote!,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.warningDark,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    if (stop.soInvoiceNumber != null &&
-                        stop.soInvoiceNumber!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Icon(Icons.receipt_long_outlined,
-                              size: 12, color: Colors.grey.shade600),
-                          const SizedBox(width: 4),
-                          Text(
-                            'SO/Inv ${stop.soInvoiceNumber}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey.shade700,
-                              fontFamily: 'monospace',
-                            ),
+                  ),
+                ],
+                if (stop.soInvoiceNumber != null &&
+                    stop.soInvoiceNumber!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(Icons.receipt_long, size: 22, color: DC.ink),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          stop.soInvoiceNumber!,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: DC.ink,
+                            fontFamily: 'monospace',
                           ),
-                        ],
+                        ),
                       ),
                     ],
-                    if (!isPickup && !isVisit) ...[
-                    const SizedBox(height: 4),
-                    Row(
+                  ),
+                ],
+                if (stop.driverNote != null &&
+                    stop.driverNote!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: DC.black,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (stop.paymentType != PaymentType.notRequired) ...[
-                          Text(
-                            'Rs ${stop.amount}',
-                            style: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: stop.paymentType == PaymentType.cash
-                                ? AppColors.successLight
-                                : (stop.paymentType == PaymentType.notRequired
-                                    ? AppColors.borderLight.withOpacity(0.5)
-                                    : AppColors.warningLight),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
+                        const Icon(
+                          Icons.campaign,
+                          size: 26,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
                           child: Text(
-                            stop.paymentType.label.toUpperCase(),
-                            style: TextStyle(
-                              fontSize: 9,
+                            stop.driverNote!,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: Colors.white,
                               fontWeight: FontWeight.w700,
-                              color: stop.paymentType == PaymentType.cash
-                                  ? AppColors.successDark
-                                  : (stop.paymentType ==
-                                          PaymentType.notRequired
-                                      ? AppColors.textSecondaryLight
-                                      : AppColors.warningDark),
+                              height: 1.3,
                             ),
                           ),
                         ),
                       ],
                     ),
-                    ],
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _statusChip(stop.status),
-                  if (stop.status != DeliveryStopStatus.pending &&
-                      stop.verification !=
-                          DeliveryStopVerification.verified &&
-                      stop.verification !=
-                          DeliveryStopVerification.pending) ...[
-                    const SizedBox(height: 4),
-                    _verificationChip(stop.verification,
-                        stop.distanceMeters),
-                  ],
-                  // Coordinates of the actual drop-off location —
-                  // where the driver was standing when they marked
-                  // the stop. Shown on settled stops that have a GPS
-                  // fix. Tap to copy, long-press to open in Maps.
-                  if (stop.status != DeliveryStopStatus.pending &&
-                      stop.capturedLat != null &&
-                      stop.capturedLng != null) ...[
-                    const SizedBox(height: 4),
-                    _CoordsButton(
-                      lat: stop.capturedLat!,
-                      lng: stop.capturedLng!,
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-          if (delivered && stop.cashReceived != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppColors.successLight,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.payments,
-                      size: 14, color: AppColors.successDark),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Collected Rs ${stop.cashReceived}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.successDark,
-                    ),
-                  ),
-                  if (stop.paymentType == PaymentType.cash &&
-                      stop.cashReceived != stop.amount) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      '(short by Rs ${stop.amount - stop.cashReceived!})',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppColors.danger,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-          if (failed && stop.failureReason != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppColors.danger.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.error_outline,
-                      size: 14, color: AppColors.danger),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      stop.failureReason!,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.danger,
-                      ),
-                    ),
                   ),
                 ],
-              ),
-            ),
-          ],
-          // PoD photo thumbnails — shown on any settled stop that has
-          // photos. Tap a thumbnail to view full-screen.
-          if (!pending && stop.photoPaths.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            _SettledPhotoStrip(paths: stop.photoPaths),
-          ],
-          if (pending && canAct) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onMarkFailed,
-                    icon: const Icon(Icons.close, size: 16),
-                    label: const Text('Mark failed'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 40),
-                      foregroundColor: AppColors.danger,
-                      side: const BorderSide(color: AppColors.danger),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton.icon(
-                    onPressed: onMarkDelivered,
-                    icon: const Icon(Icons.check, size: 16),
-                    label: Text(isPickup ? 'Mark picked up' : 'Mark delivered'),
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(0, 40),
-                      backgroundColor: AppColors.success,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _statusChip(DeliveryStopStatus s) {
-    Color color;
-    switch (s) {
-      case DeliveryStopStatus.pending:
-        color = AppColors.textTertiaryLight;
-        break;
-      case DeliveryStopStatus.delivered:
-        color = AppColors.success;
-        break;
-      case DeliveryStopStatus.failed:
-        color = AppColors.danger;
-        break;
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        // A settled pickup reads "Picked up" rather than "Delivered".
-        (isVisit && s == DeliveryStopStatus.delivered)
-            ? 'Visited'
-            : (isPickup && s == DeliveryStopStatus.delivered) ? 'Picked up' : s.label,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  /// Verification chip shown below the status chip for stops that were
-  /// marked outside the geofence or without a GPS fix. Never shown for
-  /// verified stops — we don't want to clutter the happy path.
-  ///
-  /// For `outside`, includes the distance (rounded to the nearest
-  /// meaningful unit — e.g. "420m" or "2.4km") so the driver/admin
-  /// can immediately see how far off the mark was.
-  Widget _verificationChip(
-      DeliveryStopVerification v, int? distanceMeters) {
-    Color color;
-    IconData icon;
-    String label;
-    switch (v) {
-      case DeliveryStopVerification.outside:
-        color = AppColors.warningDark;
-        icon = Icons.location_searching;
-        final dist = distanceMeters;
-        if (dist == null) {
-          label = 'OUTSIDE';
-        } else if (dist >= 1000) {
-          label = 'OUTSIDE · ${(dist / 1000).toStringAsFixed(1)}km';
-        } else {
-          label = 'OUTSIDE · ${dist}m';
-        }
-        break;
-      case DeliveryStopVerification.noLocation:
-        color = AppColors.textSecondaryLight;
-        icon = Icons.location_off;
-        label = 'NO GPS';
-        break;
-      case DeliveryStopVerification.verified:
-      case DeliveryStopVerification.pending:
-        // Shouldn't be rendered; parent guards.
-        return const SizedBox.shrink();
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 10, color: color),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DeliveredResult {
-  /// Null for credit stops (no cash was collected).
-  final int? cashReceived;
-  final List<String> photoPaths;
-  const _DeliveredResult({
-    required this.cashReceived,
-    this.photoPaths = const [],
-  });
-}
-
-class _FailedResult {
-  final String reason;
-  final List<String> photoPaths;
-  const _FailedResult({required this.reason, this.photoPaths = const []});
-}
-
-class _MarkDeliveredSheet extends ConsumerStatefulWidget {
-  final DeliveryStop stop;
-  final String deliveryId;
-  final bool isPickup;
-  const _MarkDeliveredSheet({
-    required this.stop,
-    required this.deliveryId,
-    this.isPickup = false,
-  });
-
-  @override
-  ConsumerState<_MarkDeliveredSheet> createState() =>
-      _MarkDeliveredSheetState();
-}
-
-class _MarkDeliveredSheetState extends ConsumerState<_MarkDeliveredSheet> {
-  late final TextEditingController _cashCtrl;
-  final List<String> _photoPaths = [];
-  bool _photoOptional = false; // company switch; off = the photo is compulsory
-
-  @override
-  void initState() {
-    super.initState();
-    _loadPhotoRule();
-    _cashCtrl = TextEditingController(
-      text: widget.stop.amount.toString(),
-    );
-  }
-
-  Future<void> _loadPhotoRule() async {
-    final db = ref.read(appDatabaseProvider);
-    final org = ref.read(authControllerProvider).valueOrNull?.organizationId;
-    final saved = await PodPhotoSetting.optional(db, org);
-    if (mounted) setState(() => _photoOptional = saved);
-    final fresh = await PodPhotoSetting.fetch(db, org);
-    if (fresh != null && mounted) setState(() => _photoOptional = fresh);
-  }
-
-  @override
-  void dispose() {
-    _cashCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _addPhoto() async {
-    try {
-      final svc = ref.read(deliveryPhotoCaptureServiceProvider);
-      final path = await svc.capture(
-        deliveryId: widget.deliveryId,
-        stopId: widget.stop.id,
-      );
-      if (path != null && mounted) {
-        setState(() => _photoPaths.add(path));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Camera error: $e')),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isCredit = widget.stop.paymentType == PaymentType.credit;
-    final isNotRequired =
-        widget.stop.paymentType == PaymentType.notRequired;
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 150),
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.borderLight,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                widget.isPickup ? 'Mark picked up' : 'Mark delivered',
-                style: const TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                widget.stop.customerName,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-              const SizedBox(height: 20),
-              if (isNotRequired)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.borderLight.withOpacity(0.4),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.info_outline,
-                          size: 18, color: AppColors.textSecondaryLight),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'No payment required at this stop.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textSecondaryLight,
-                          ),
+                const SizedBox(height: 14),
+                // map button: blue; grey when there is no address or location
+                if (hasMap)
+                  SizedBox(
+                    height: 60,
+                    child: ElevatedButton(
+                      onPressed: () => _openStopInMaps(context, stop, customer),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DC.blue,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                    ],
-                  ),
-                )
-              else if (isCredit)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.warningLight,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.credit_score_outlined,
-                          size: 18, color: AppColors.warningDark),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Credit delivery — no cash collected at drop. Customer is on account.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppColors.warningDark,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.navigation,
+                            size: 30,
+                            color: Colors.white,
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else ...[
-                const Text(
-                  'CASH RECEIVED',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
-                    color: AppColors.textSecondaryLight,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _cashCtrl,
-                  keyboardType: TextInputType.number,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    prefixText: 'Rs ',
-                    hintText: '${widget.stop.amount}',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Dispatched amount: Rs ${widget.stop.amount}. Edit if the '
-                  'customer paid a different amount.',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textSecondaryLight,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              // PoD photo strip — compulsory unless the company switch makes it optional.
-              Text(
-                _photoOptional ? 'PROOF OF DELIVERY (OPTIONAL)' : 'PROOF OF DELIVERY (REQUIRED)',
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.0,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _PhotoStrip(
-                paths: _photoPaths,
-                onAdd: _addPhoto,
-                onRemove: (i) =>
-                    setState(() => _photoPaths.removeAt(i)),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 46)),
-                      child: const Text('Cancel'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton(
-                      onPressed: () {
-                        if (!_photoOptional && _photoPaths.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Take a proof-of-delivery photo first.')),
-                          );
-                          return;
-                        }
-                        int? cash;
-                        if (!isCredit && !isNotRequired) {
-                          cash = int.tryParse(_cashCtrl.text.trim());
-                          if (cash == null || cash < 0) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                    'Enter a valid cash amount (0 or more).'),
-                              ),
-                            );
-                            return;
-                          }
-                        }
-                        Navigator.of(context).pop(
-                          _DeliveredResult(
-                            cashReceived: cash,
-                            photoPaths: List.unmodifiable(_photoPaths),
-                          ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size(0, 46),
-                        backgroundColor: AppColors.success,
-                        foregroundColor: Colors.white,
-                      ),
-                      child: Text(widget.isPickup
-                          ? 'Confirm picked up'
-                          : 'Confirm delivered'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),    // Column
-        ),      // Padding
-      ),        // SafeArea
-    );          // AnimatedPadding
-  }
-}
-
-class _MarkFailedSheet extends ConsumerStatefulWidget {
-  final DeliveryStop stop;
-  final String deliveryId;
-  const _MarkFailedSheet({
-    required this.stop,
-    required this.deliveryId,
-  });
-
-  @override
-  ConsumerState<_MarkFailedSheet> createState() => _MarkFailedSheetState();
-}
-
-class _MarkFailedSheetState extends ConsumerState<_MarkFailedSheet> {
-  static const _reasons = [
-    'Customer not available',
-    'Refused delivery',
-    'Wrong address',
-    'Shop closed',
-    'Payment not ready',
-    'Vehicle issue',
-    'Other',
-  ];
-
-  String? _selected;
-  final TextEditingController _otherCtrl = TextEditingController();
-  final List<String> _photoPaths = [];
-
-  @override
-  void dispose() {
-    _otherCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _addPhoto() async {
-    try {
-      final svc = ref.read(deliveryPhotoCaptureServiceProvider);
-      final path = await svc.capture(
-        deliveryId: widget.deliveryId,
-        stopId: widget.stop.id,
-      );
-      if (path != null && mounted) {
-        setState(() => _photoPaths.add(path));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Camera error: $e')),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.85,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (_, scrollCtrl) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          controller: scrollCtrl,
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.borderLight,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Mark failed',
-                style:
-                    TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Reason (required)',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-              const SizedBox(height: 16),
-              for (final r in _reasons)
-                RadioListTile<String>(
-                  value: r,
-                  groupValue: _selected,
-                  onChanged: (v) => setState(() => _selected = v),
-                  title: Text(r, style: const TextStyle(fontSize: 14)),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              if (_selected == 'Other') ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _otherCtrl,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    hintText: 'Describe what happened',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  maxLines: 2,
-                ),
-              ],
-              const SizedBox(height: 16),
-              const Text(
-                'PHOTO (REQUIRED)',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.0,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _PhotoStrip(
-                paths: _photoPaths,
-                onAdd: _addPhoto,
-                onRemove: (i) => setState(() => _photoPaths.removeAt(i)),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 46)),
-                      child: const Text('Cancel'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton(
-                      onPressed: () {
-                        if (_selected == null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Pick a reason.'),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Bi.w(
+                              'maps',
+                              color: Colors.white,
+                              urSize: 20,
+                              enSize: 12,
+                              align: TextAlign.center,
                             ),
-                          );
-                          return;
-                        }
-                        String finalReason = _selected!;
-                        if (_selected == 'Other') {
-                          final note = _otherCtrl.text.trim();
-                          if (note.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content:
-                                    Text('Describe what happened.'),
-                              ),
-                            );
-                            return;
-                          }
-                          finalReason = 'Other: $note';
-                        }
-                        if (_photoPaths.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Take a photo first.'),
-                            ),
-                          );
-                          return;
-                        }
-                        Navigator.of(context).pop(
-                          _FailedResult(
-                            reason: finalReason,
-                            photoPaths: List.unmodifiable(_photoPaths),
                           ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size(0, 46),
-                        backgroundColor: AppColors.danger,
-                        foregroundColor: Colors.white,
+                        ],
                       ),
-                      child: const Text('Confirm failed'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Compact coordinates chip for settled stops. Shows lat/lng truncated
-/// to 5 decimal places (~1m precision — more than enough for PoD).
-///
-/// Tap  → copies "lat, lng" to clipboard + shows a brief snackbar.
-/// Long-press → opens Google Maps at the captured location.
-class _CoordsButton extends StatelessWidget {
-  final double lat;
-  final double lng;
-  const _CoordsButton({required this.lat, required this.lng});
-
-  String get _formatted =>
-      '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
-
-  Future<void> _copy(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: _formatted));
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Coordinates copied to clipboard'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-    }
-  }
-
-  Future<void> _openMaps(BuildContext context) async {
-    final uri = Uri.parse(
-      'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
-    );
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open maps.')),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _copy(context),
-      onLongPress: () => _openMaps(context),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          color: AppColors.primaryLight,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(
-            color: AppColors.primary.withOpacity(0.25),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.my_location,
-              size: 9,
-              color: AppColors.primary,
-            ),
-            const SizedBox(width: 3),
-            Text(
-              _formatted,
-              style: const TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w600,
-                color: AppColors.primary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Read-only photo thumbnail strip for settled stops.
-/// Tap any thumbnail to open a full-screen viewer.
-class _SettledPhotoStrip extends StatelessWidget {
-  final List<String> paths;
-  const _SettledPhotoStrip({required this.paths});
-
-  static const _size = 64.0;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: _size,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: paths.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
-        itemBuilder: (_, i) {
-          return GestureDetector(
-            onTap: () => _viewFull(context, i),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: PhotoUrl.isRemote(paths[i])
-                  ? Image.network(
-                      PhotoUrl.build(paths[i]),
-                      width: _size,
-                      height: _size,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        width: _size,
-                        height: _size,
-                        color: AppColors.borderLight,
-                        alignment: Alignment.center,
-                        child: const Icon(Icons.broken_image_outlined,
-                            size: 20, color: AppColors.textTertiaryLight),
-                      ),
-                    )
-                  : Image.file(
-                      File(paths[i]),
-                      width: _size,
-                      height: _size,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        width: _size,
-                        height: _size,
-                        color: AppColors.borderLight,
-                        alignment: Alignment.center,
-                        child: const Icon(Icons.broken_image_outlined,
-                            size: 20, color: AppColors.textTertiaryLight),
-                      ),
-                    ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  void _viewFull(BuildContext context, int initialIndex) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => _PhotoViewer(
-          paths: paths,
-          initialIndex: initialIndex,
-        ),
-      ),
-    );
-  }
-}
-
-/// Full-screen swipeable photo viewer. Shown when the driver or admin
-/// taps a thumbnail on a settled stop.
-class _PhotoViewer extends StatefulWidget {
-  final List<String> paths;
-  final int initialIndex;
-  const _PhotoViewer({required this.paths, required this.initialIndex});
-
-  @override
-  State<_PhotoViewer> createState() => _PhotoViewerState();
-}
-
-class _PhotoViewerState extends State<_PhotoViewer> {
-  late final PageController _ctrl;
-  late int _current;
-
-  @override
-  void initState() {
-    super.initState();
-    _current = widget.initialIndex;
-    _ctrl = PageController(initialPage: widget.initialIndex);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(
-          '${_current + 1} / ${widget.paths.length}',
-          style: const TextStyle(color: Colors.white, fontSize: 16),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.close, color: Colors.white),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
-      body: PageView.builder(
-        controller: _ctrl,
-        onPageChanged: (i) => setState(() => _current = i),
-        itemCount: widget.paths.length,
-        itemBuilder: (_, i) => InteractiveViewer(
-          child: Center(
-            child: PhotoUrl.isRemote(widget.paths[i])
-                ? Image.network(
-                    PhotoUrl.build(widget.paths[i]),
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Center(
-                      child: Icon(Icons.broken_image_outlined,
-                          size: 48, color: Colors.white54),
                     ),
                   )
-                : Image.file(
-                    File(widget.paths[i]),
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Center(
-                      child: Icon(Icons.broken_image_outlined,
-                          size: 48, color: Colors.white54),
+                else
+                  Container(
+                    height: 60,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: DC.grey,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.location_off, size: 30, color: DC.ink),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Bi.w(
+                            'noaddr',
+                            color: DC.ink,
+                            urSize: 18,
+                            enSize: 12,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                const SizedBox(height: 10),
+                // money row: yellow with a large amount when cash is to be taken, otherwise grey
+                if (cash)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DC.yellow,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.payments, size: 34, color: DC.ink),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Bi.w(
+                            'takecash',
+                            color: DC.ink,
+                            urSize: 19,
+                            enSize: 12,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              rs(stop.amount),
+                              style: const TextStyle(
+                                fontSize: 34,
+                                fontWeight: FontWeight.w900,
+                                color: DC.ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Container(
+                    height: 60,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: DC.grey,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          credit ? Icons.menu_book : Icons.money_off,
+                          size: 30,
+                          color: DC.ink,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Bi.w(
+                            credit ? 'credit' : 'nopay',
+                            color: DC.ink,
+                            urSize: 18,
+                            enSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A pending stop that is not the current one: tapping it makes it current.
+class _CompactRow extends StatelessWidget {
+  final DeliveryStop stop;
+  final int number;
+  final VoidCallback onTap;
+  const _CompactRow({
+    required this.stop,
+    required this.number,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cash =
+        !stop.isPickup &&
+        stop.paymentType == PaymentType.cash &&
+        stop.amount > 0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 64),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                _Dot(stop: stop, number: number),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    stop.customerName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: DC.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                stop.isPickup
+                    ? const GoodsIcon(
+                        badge: GoodsBadge.pickup,
+                        size: 24,
+                        color: DC.purple,
+                      )
+                    : const Icon(
+                        Icons.local_shipping,
+                        size: 26,
+                        color: DC.blue,
+                      ),
+                if (cash) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DC.yellow,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      rs(stop.amount),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: DC.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 }
-/// Max 3 photos — enough for PoD without overwhelming the UI.
-class _PhotoStrip extends StatelessWidget {
-  final List<String> paths;
-  final VoidCallback onAdd;
-  final ValueChanged<int> onRemove;
 
-  const _PhotoStrip({
-    required this.paths,
-    required this.onAdd,
-    required this.onRemove,
-  });
-
-  static const _maxPhotos = 3;
-  static const _size = 72.0;
+/// The failure reason as shown: the saved English text translated for display; a note after "Other:".
+class _ReasonText extends StatelessWidget {
+  final String reason;
+  final Color color;
+  const _ReasonText(this.reason, {this.color = DC.ink});
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: _size,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          if (paths.length < _maxPhotos)
-            GestureDetector(
-              onTap: onAdd,
-              child: Container(
-                width: _size,
-                height: _size,
-                margin: const EdgeInsets.only(right: 8),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryLight,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: AppColors.primary.withOpacity(0.4),
-                    width: 1.5,
-                  ),
-                ),
-                child: const Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.add_a_photo_outlined,
-                        size: 22, color: AppColors.primary),
-                    SizedBox(height: 4),
-                    Text(
-                      'Add photo',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+    final isOther = reason.startsWith('Other');
+    final base = isOther ? 'Other' : reason;
+    final note = isOther && reason.length > 6
+        ? reason.substring(reason.indexOf(':') + 1).trim()
+        : '';
+    final key = kReasonKeys[base];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (key != null)
+          Bi.w(key, color: color, urSize: 16, enSize: 11)
+        else
+          Text(
+            reason,
+            style: TextStyle(
+              fontSize: 14,
+              color: color,
+              fontWeight: FontWeight.w700,
             ),
-          for (int i = 0; i < paths.length; i++)
-            Stack(
+          ),
+        if (note.isNotEmpty)
+          Text(
+            note,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: color),
+          ),
+      ],
+    );
+  }
+}
+
+/// A finished stop: green border when done, red when not done; the amount collected and the
+/// amount short, or the reason with its icon. Tap for the details.
+class _FinishedRow extends StatelessWidget {
+  final DeliveryStop stop;
+  final int number;
+  final VoidCallback onTap;
+  const _FinishedRow({
+    required this.stop,
+    required this.number,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = stop.status == DeliveryStopStatus.delivered;
+    final short =
+        ok &&
+            stop.paymentType == PaymentType.cash &&
+            stop.cashReceived != null &&
+            stop.cashReceived! < stop.amount
+        ? stop.amount - stop.cashReceived!
+        : 0;
+    final reason = stop.failureReason;
+    final ri = reason == null ? null : reasonIconFor(reason);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 64),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: ok ? DC.green : DC.red, width: 2.5),
+            ),
+            child: Row(
               children: [
-                Container(
-                  width: _size,
-                  height: _size,
-                  margin: const EdgeInsets.only(right: 8),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    image: DecorationImage(
-                      image: FileImage(File(paths[i])),
-                      fit: BoxFit.cover,
-                    ),
+                _Dot(stop: stop, number: number),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        stop.customerName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: DC.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      if (ok && stop.isVisit)
+                        Bi.w('visited', color: DC.green, urSize: 15, enSize: 11)
+                      else if (ok)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (stop.cashReceived != null &&
+                                stop.paymentType == PaymentType.cash)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DC.yellow,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.payments,
+                                      size: 16,
+                                      color: DC.ink,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      rs(stop.cashReceived!),
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        color: DC.ink,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (short > 0)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.remove_circle,
+                                    size: 18,
+                                    color: DC.red,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${enWord('short')} ${rs(short)}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: DC.red,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            Bi.w(
+                              stop.isPickup ? 'pickedup' : 'delivered',
+                              color: DC.green,
+                              urSize: 14,
+                              enSize: 10,
+                              shrink: false,
+                            ),
+                          ],
+                        )
+                      else if (reason != null)
+                        Row(
+                          children: [
+                            BadgedIcon(
+                              icon: ri!.icon,
+                              badge: ri.badge,
+                              size: 24,
+                              color: DC.ink,
+                              badgeBg: DC.ink,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(child: _ReasonText(reason)),
+                          ],
+                        )
+                      else
+                        Bi.w('notdone', color: DC.red, urSize: 14, enSize: 10),
+                    ],
                   ),
                 ),
-                Positioned(
-                  top: 2,
-                  right: 10,
-                  child: GestureDetector(
-                    onTap: () => onRemove(i),
-                    child: Container(
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.6),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.close,
-                          size: 12, color: Colors.white),
+                const Icon(Icons.chevron_right, size: 26, color: DC.mute),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Details of a finished stop.
+class _StopDetails extends StatelessWidget {
+  final DeliveryStop stop;
+  final int number;
+  const _StopDetails({required this.stop, required this.number});
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = stop.status == DeliveryStopStatus.delivered;
+    final short =
+        ok &&
+            stop.paymentType == PaymentType.cash &&
+            stop.cashReceived != null &&
+            stop.cashReceived! < stop.amount
+        ? stop.amount - stop.cashReceived!
+        : 0;
+    final v = stop.verification;
+    final far = v == DeliveryStopVerification.outside;
+    final noGps = v == DeliveryStopVerification.noLocation;
+    final dist = stop.distanceMeters;
+    final distText = dist == null
+        ? ''
+        : (dist >= 1000 ? '${(dist / 1000).toStringAsFixed(1)} km' : '$dist m');
+    final reason = stop.failureReason;
+    final ri = reason == null ? null : reasonIconFor(reason);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                _Dot(stop: stop, number: number, size: 44),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    stop.customerName,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: DC.ink,
                     ),
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: 14),
+            if (ok)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DC.green,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    GoodsIcon(
+                      badge: stop.isPickup
+                          ? GoodsBadge.pickup
+                          : GoodsBadge.delivered,
+                      size: 28,
+                      color: Colors.white,
+                      onDark: true,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: stop.isVisit
+                          ? Bi.w(
+                              'visited',
+                              color: Colors.white,
+                              urSize: 19,
+                              enSize: 12,
+                            )
+                          : Bi.w(
+                              stop.isPickup ? 'pickedup' : 'delivered',
+                              color: Colors.white,
+                              urSize: 19,
+                              enSize: 12,
+                            ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DC.red,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const GoodsIcon(
+                      badge: GoodsBadge.notDone,
+                      size: 28,
+                      color: Colors.white,
+                      onDark: true,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Bi.w(
+                        'notdone',
+                        color: Colors.white,
+                        urSize: 19,
+                        enSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (reason != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  BadgedIcon(
+                    icon: ri!.icon,
+                    badge: ri.badge,
+                    size: 30,
+                    color: DC.ink,
+                    badgeBg: DC.ink,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: _ReasonText(reason)),
+                ],
+              ),
+            ],
+            if (ok &&
+                stop.cashReceived != null &&
+                stop.paymentType == PaymentType.cash) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DC.yellow,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.payments, size: 30, color: DC.ink),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Bi.w(
+                        'cashone',
+                        color: DC.ink,
+                        urSize: 17,
+                        enSize: 11,
+                      ),
+                    ),
+                    Text(
+                      rs(stop.cashReceived!),
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w900,
+                        color: DC.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (short > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.remove_circle, size: 24, color: DC.red),
+                      const SizedBox(width: 8),
+                      Bi.w(
+                        'short',
+                        color: DC.red,
+                        urSize: 17,
+                        enSize: 11,
+                        shrink: false,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        rs(short),
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: DC.red,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (stop.photoPaths.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: const [
+                  Icon(Icons.photo_camera, size: 24, color: DC.ink),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SettledPhotoStrip(paths: stop.photoPaths),
+            ],
+            if (far || noGps) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Icon(
+                    far ? Icons.location_searching : Icons.location_off,
+                    size: 26,
+                    color: DC.ink,
+                  ),
+                  const SizedBox(width: 10),
+                  Bi.w(
+                    far ? 'far' : 'nogps',
+                    color: DC.ink,
+                    urSize: 17,
+                    enSize: 11,
+                    shrink: false,
+                  ),
+                  if (far && distText.isNotEmpty) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      distText,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: DC.ink,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+            if (stop.capturedLat != null && stop.capturedLng != null) ...[
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: CoordsButton(
+                  lat: stop.capturedLat!,
+                  lng: stop.capturedLng!,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// End early: a red slider with one red box per remaining stop and the words that they will be
+/// marked not done. Same handler as the old "Slide to complete".
+class _EndEarlyBlock extends StatelessWidget {
+  final int remaining;
+  final VoidCallback onConfirmed;
+  const _EndEarlyBlock({required this.remaining, required this.onConfirmed});
+
+  @override
+  Widget build(BuildContext context) {
+    const maxBoxes = 6;
+    final shown = remaining > maxBoxes ? maxBoxes : remaining;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: DC.red, width: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (var i = 0; i < shown; i++)
+                const GoodsIcon(
+                  badge: GoodsBadge.notDone,
+                  size: 28,
+                  color: DC.red,
+                ),
+              if (remaining > maxBoxes)
+                Text(
+                  '+${remaining - maxBoxes}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: DC.red,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Bi(
+            ur: 'باقی $remaining رہ جائیں گے',
+            en: '$remaining will be marked not done',
+            color: DC.ink,
+            urSize: 17,
+            enSize: 12,
+          ),
+          const SizedBox(height: 10),
+          SlideToConfirm(
+            key: const ValueKey('slide-complete'),
+            label: 'Slide to complete ($remaining remaining)',
+            labelWidget: Padding(
+              padding: const EdgeInsets.only(left: 44),
+              child: Bi.w(
+                'endnow',
+                color: Colors.white,
+                urSize: 18,
+                enSize: 12,
+                align: TextAlign.center,
+              ),
+            ),
+            icon: Icons.sports_score,
+            color: DC.red,
+            onConfirmed: onConfirmed,
+          ),
         ],
       ),
     );

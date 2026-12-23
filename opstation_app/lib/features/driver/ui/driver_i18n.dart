@@ -1,0 +1,236 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/database/app_database_provider.dart';
+import '../../auth/providers/auth_controller.dart';
+
+/// Language of the driver Job screens: Urdu + English (default), Urdu only, or English.
+/// Saved on the phone for the signed-in driver (key driver.lang.<userId>), so it works offline.
+enum DriverLang { both, urdu, english }
+
+const _urduFont = 'NotoNastaliqUrdu';
+
+/// Loads the bundled Noto Nastaliq Urdu font once (an asset, so it also works offline).
+final driverFontProvider = FutureProvider<bool>((ref) async {
+  try {
+    final loader = FontLoader(_urduFont)..addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu.ttf'));
+    await loader.load();
+    return true;
+  } catch (_) {
+    return false;
+  }
+});
+
+class DriverLangController extends Notifier<DriverLang> {
+  String? _userId;
+
+  @override
+  DriverLang build() {
+    _userId = ref.watch(authControllerProvider).valueOrNull?.id;
+    _load();
+    return DriverLang.both;
+  }
+
+  String get _key => 'driver.lang.$_userId';
+
+  Future<void> _load() async {
+    final id = _userId;
+    if (id == null) return;
+    try {
+      final v = await ref.read(appDatabaseProvider).getConfig(_key);
+      final lang = switch (v) {
+        'urdu' => DriverLang.urdu,
+        'english' => DriverLang.english,
+        'both' => DriverLang.both,
+        _ => null,
+      };
+      if (lang != null && lang != state) state = lang;
+    } catch (_) {}
+  }
+
+  Future<void> set(DriverLang lang) async {
+    state = lang;
+    final id = _userId;
+    if (id == null) return;
+    try {
+      await ref.read(appDatabaseProvider).setConfig(_key, lang.name);
+    } catch (_) {}
+  }
+}
+
+final driverLangProvider = NotifierProvider<DriverLangController, DriverLang>(DriverLangController.new);
+
+/// Everyday words, [Urdu, English]. Failure reasons are SAVED in English with the same text as
+/// before; this only changes what is shown.
+const Map<String, List<String>> kDriverWords = {
+  'job': ['کام', 'Job'],
+  'delivery': ['ڈیلیوری دینی ہے', 'Delivery'],
+  'pickup': ['مال اٹھانا ہے', 'Pickup'],
+  'maps': ['لوکیشن دیکھیں', 'Open in Maps'],
+  'noaddr': ['ایڈریس نہیں ہے', 'No address saved'],
+  'takecash': ['کیش لینا ہے', 'Take cash'],
+  'credit': ['ادھار، کیش نہیں لینا', 'Credit, take no cash'],
+  'nopay': ['کیش نہیں لینا', 'No payment'],
+  'delivered': ['ڈیلیور ہو گیا', 'Delivered'],
+  'pickedup': ['مال اٹھا لیا', 'Picked up'],
+  'notdone': ['نہیں ہوا', 'Not done'],
+  'next': ['اگلا اسٹاپ', 'Next stop'],
+  'others': ['باقی اسٹاپ', 'Other stops'],
+  'finished': ['پچھلے اسٹاپ', 'Finished stops'],
+  'slidestart': ['کام شروع کریں', 'Slide to start job'],
+  'scanstart': ['گاڑی کا کیو آر اسکین کریں', 'Scan vehicle QR to start job'],
+  'slideend': ['کام ختم کریں', 'Slide to end job'],
+  'endnow': ['ابھی کام ختم کریں', 'Slide to end now'],
+  'cashgot': ['کتنا کیش ملا؟', 'Cash received'],
+  'full': ['پورا کیش', 'Full amount'],
+  'change': ['رقم تبدیل کریں', 'Change amount'],
+  'short': ['کم ملا', 'Short'],
+  'takephoto': ['فوٹو لیں', 'Take photo'],
+  'onemore': ['ایک اور فوٹو', 'One more'],
+  'photofirst': ['پہلے فوٹو لیں', 'Photo first'],
+  'amountfirst': ['پہلے رقم لکھیں', 'Amount first'],
+  'reasonfirst': ['پہلے وجہ بتائیں', 'Reason first'],
+  'confirmdel': ['ڈیلیوری کنفرم کریں', 'Confirm delivered'],
+  'confirmpick': ['پک اپ کنفرم کریں', 'Confirm picked up'],
+  'confirmnot': ['کنفرم کریں', 'Confirm not done'],
+  'why': ['کیا وجہ ہے؟', 'Why not?'],
+  'r_na': ['دکاندار نہیں ملا', 'Customer not available'],
+  'r_refused': ['مال لینے سے منع کیا', 'Refused delivery'],
+  'r_closed': ['دکان بند ہے', 'Shop closed'],
+  'r_pay': ['پیمنٹ تیار نہیں', 'Payment not ready'],
+  'r_addr': ['ایڈریس غلط ہے', 'Wrong address'],
+  'r_veh': ['گاڑی خراب ہو گئی', 'Vehicle issue'],
+  'r_other': ['کوئی اور وجہ', 'Other'],
+  'describe': ['کیا مسئلہ ہوا؟', 'Describe what happened'],
+  'endedearly': ['کام پہلے ختم کر دیا', 'Job ended early by driver'],
+  'jobdone': ['کام مکمل ہو گیا', 'Job completed'],
+  'totalcash': ['کل کیش', 'Cash collected (whole job)'],
+  'cashone': ['کیش ملا', 'Cash collected (one stop)'],
+  'far': ['دکان سے دور', 'Far from shop'],
+  'nogps': ['لوکیشن نہیں ملی', 'No GPS'],
+  'visited': ['وزٹ ہو گیا', 'Visited'],
+  'cancelled': ['کینسل ہو گیا', 'Cancelled'],
+  'language': ['زبان چنیں', 'Language'],
+};
+
+/// The English text a failure reason is saved as -> its word key.
+const Map<String, String> kReasonKeys = {
+  'Customer not available': 'r_na',
+  'Refused delivery': 'r_refused',
+  'Shop closed': 'r_closed',
+  'Payment not ready': 'r_pay',
+  'Wrong address': 'r_addr',
+  'Vehicle issue': 'r_veh',
+  'Other': 'r_other',
+  'Job ended early by driver': 'endedearly',
+};
+
+String urWord(String k) => kDriverWords[k]?[0] ?? k;
+String enWord(String k) => kDriverWords[k]?[1] ?? k;
+
+/// "Rs 12,500".
+String rs(num n) {
+  final neg = n < 0;
+  final s = n.abs().round().toString();
+  final b = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+    b.write(s[i]);
+  }
+  return '${neg ? '-' : ''}Rs $b';
+}
+
+/// A label in the driver's language: Urdu large and English small (or one of them alone).
+/// The layout stays left to right in all three; only the Urdu text itself runs right to left.
+/// One line, shrunk to fit.
+class Bi extends ConsumerWidget {
+  final String ur;
+  final String en;
+  final Color color;
+  final double urSize;
+  final double enSize;
+  final bool bold;
+  final TextAlign align;
+  final bool shrink;
+  final int maxLines;
+
+  const Bi({
+    super.key,
+    required this.ur,
+    required this.en,
+    this.color = const Color(0xFF0F172A),
+    this.urSize = 20,
+    this.enSize = 12,
+    this.bold = true,
+    this.align = TextAlign.left,
+    this.shrink = true,
+    this.maxLines = 1,
+  });
+
+  /// From the word list.
+  Bi.w(
+    String key, {
+    Key? key2,
+    this.color = const Color(0xFF0F172A),
+    this.urSize = 20,
+    this.enSize = 12,
+    this.bold = true,
+    this.align = TextAlign.left,
+    this.shrink = true,
+    this.maxLines = 1,
+  })  : ur = urWord(key),
+        en = enWord(key),
+        super(key: key2);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(driverFontProvider); // rebuilds once the font is ready
+    final lang = ref.watch(driverLangProvider);
+    final weight = bold ? FontWeight.w800 : FontWeight.w500;
+    Text urText(double size) => Text(
+          ur,
+          textDirection: TextDirection.rtl,
+          textAlign: align,
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: _urduFont,
+            fontSize: size,
+            height: 1.9,
+            color: color,
+            fontWeight: weight,
+            fontVariations: [FontVariation('wght', bold ? 700 : 500)],
+          ),
+        );
+    Text enText(double size) => Text(
+          en,
+          textDirection: TextDirection.ltr,
+          textAlign: align,
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: size, height: 1.2, color: color, fontWeight: weight),
+        );
+    final cross = switch (align) {
+      TextAlign.center => CrossAxisAlignment.center,
+      TextAlign.right || TextAlign.end => CrossAxisAlignment.end,
+      _ => CrossAxisAlignment.start,
+    };
+    final Widget body = switch (lang) {
+      DriverLang.urdu => urText(urSize),
+      DriverLang.english => enText(enSize * 1.45 < 14 ? 14 : enSize * 1.45),
+      DriverLang.both => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: cross,
+          children: [urText(urSize), enText(enSize)],
+        ),
+    };
+    if (!shrink) return body;
+    final fitAlign = switch (align) {
+      TextAlign.center => Alignment.center,
+      TextAlign.right || TextAlign.end => Alignment.centerRight,
+      _ => Alignment.centerLeft,
+    };
+    return FittedBox(fit: BoxFit.scaleDown, alignment: fitAlign, child: body);
+  }
+}

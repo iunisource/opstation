@@ -19,6 +19,9 @@ class SlideToConfirm extends StatefulWidget {
   final VoidCallback onConfirmed;
   final bool disabled;
 
+  /// Replaces the text label when given (the driver screens show Urdu + English). Others leave it null.
+  final Widget? labelWidget;
+
   const SlideToConfirm({
     super.key,
     required this.label,
@@ -27,6 +30,7 @@ class SlideToConfirm extends StatefulWidget {
     required this.onConfirmed,
     this.foregroundColor,
     this.disabled = false,
+    this.labelWidget,
   });
 
   @override
@@ -137,7 +141,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Flexible(
-                            child: Text(
+                            child: widget.labelWidget ?? Text(
                               widget.label,
                               style: TextStyle(
                                 fontSize: 15,

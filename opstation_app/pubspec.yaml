@@ -78,6 +78,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/sounds/
+    - assets/fonts/
     - assets/splash/
 flutter_launcher_icons:
   android: true

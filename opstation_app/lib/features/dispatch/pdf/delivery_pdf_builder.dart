@@ -281,7 +281,7 @@ class DeliveryPdfBuilder {
           ],
         ),
         // Data rows
-        for (final s in d.stops)
+        for (final (stopNo, s) in d.stops.indexed)
           pw.TableRow(
             decoration: pw.BoxDecoration(
               color: s.status == DeliveryStopStatus.delivered
@@ -292,7 +292,7 @@ class DeliveryPdfBuilder {
             ),
             children: [
               // #
-              _td('${s.sequence + 1}',
+              _td('${stopNo + 1}', // by position in the job, from 1 (the saved sequence is not shown)
                   pw.TextStyle(fontSize: 8)),
 
               // Customer name + code + timestamp

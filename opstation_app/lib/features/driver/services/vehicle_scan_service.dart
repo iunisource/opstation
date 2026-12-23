@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/database/app_database.dart';
+import 'driver_flags.dart';
 
 /// "Scan the vehicle QR to start a route" (SQL 546).
 ///
@@ -25,21 +26,8 @@ class VehicleScan {
   /// Reads the switch from the server now and saves it. Null when the phone cannot reach the
   /// server (the saved value stays).
   static Future<bool?> fetchSetting(AppDatabase db, String? orgId) async {
-    if (orgId == null || orgId.isEmpty) return null;
-    try {
-      final cfg = await _c
-          .from('app_config')
-          .select('value')
-          .eq('org_id', orgId)
-          .eq('key', 'org.fleet_scan_start')
-          .limit(1)
-          .timeout(const Duration(seconds: 5));
-      final on = (cfg as List).isNotEmpty && '${cfg.first['value']}' == 'true';
-      await db.setConfig(_onKey(orgId), on ? 'true' : 'false');
-      return on;
-    } catch (_) {
-      return null;
-    }
+    if (!await DriverFlags.refresh(db, orgId)) return null;
+    return (await db.getConfig(_onKey(orgId!))) == 'true';
   }
 
   /// The switch is read every time (it is small); the vehicle list at most every 10 minutes.
