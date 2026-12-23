@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -849,9 +850,39 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
 
     if (!mounted) return;
 
+    var saving = false; // Save / Save & Assign in progress: buttons show it and wait
+    var savingStatus = '';
+
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(builder: (ctx, setS) {
+        Future<void> run(String status) async {
+          if (saving) return;
+          setS(() {
+            saving = true;
+            savingStatus = status;
+          });
+          try {
+            await _saveDelivery(
+              ctx,
+              existing: existing,
+              stops: stops,
+              driverId: driverId,
+              driverName: driverName,
+              notes: notesCtrl.text.trim(),
+              targetStatus: status,
+            );
+          } finally {
+            if (ctx.mounted) setS(() => saving = false);
+          }
+        }
+
+        Widget busy(String label, Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: color)),
+              const SizedBox(width: 8),
+              Text(label),
+            ]);
+
         // Money only comes from delivery stops; pickups collect goods.
         int totalCash = 0;
         int totalCredit = 0;
@@ -874,7 +905,7 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
         return AlertDialog(
           title: Text(isEdit ? 'Edit Job' : 'Create Job'),
           content: SizedBox(
-            width: 720,
+            width: 820,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 // Driver
@@ -968,7 +999,7 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
                                       fontWeight: FontWeight.w700,
                                       color: AppTheme.textSecondary))),
                           Expanded(
-                              flex: 2,
+                              flex: 3,
                               child: Text('Payment',
                                   style: TextStyle(
                                       fontSize: 11,
@@ -994,6 +1025,16 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
                           onChanged: () => setS(() {}),
                           onRemove: () =>
                               setS(() => stops.removeAt(i)),
+                          onNext: () {
+                            if (i + 1 < stops.length) {
+                              stops[i + 1].partyFocus.requestFocus();
+                            } else {
+                              final d = _StopDraft();
+                              setS(() => stops.add(d));
+                              WidgetsBinding.instance.addPostFrameCallback(
+                                  (_) => d.partyFocus.requestFocus());
+                            }
+                          },
                         ),
                     ]),
                   ),
@@ -1003,8 +1044,12 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Add Stop'),
-                    onPressed: () =>
-                        setS(() => stops.add(_StopDraft())),
+                    onPressed: () {
+                      final d = _StopDraft();
+                      setS(() => stops.add(d));
+                      WidgetsBinding.instance
+                          .addPostFrameCallback((_) => d.partyFocus.requestFocus());
+                    },
                   ),
                 ),
                 if (hasDeliveries) ...[
@@ -1033,37 +1078,20 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
           ),
           actions: [
             TextButton(
-                onPressed: () =>
-                    Navigator.of(ctx, rootNavigator: true).pop(),
+                onPressed: saving ? null : () => Navigator.of(ctx, rootNavigator: true).pop(),
                 child: const Text('Cancel')),
             // Save Draft button: only shown for new + draft edits.
             // Once a delivery is assigned, we don't want to "downgrade"
             // it back to draft via this dialog.
             if (!isEdit || currentStatus == 'draft')
               OutlinedButton(
-                  onPressed: () => _saveDelivery(
-                        ctx,
-                        existing: existing,
-                        stops: stops,
-                        driverId: driverId,
-                        driverName: driverName,
-                        notes: notesCtrl.text.trim(),
-                        targetStatus: 'draft',
-                      ),
-                  child: const Text('Save Draft')),
+                  onPressed: saving ? null : () => run('draft'),
+                  child: saving && savingStatus == 'draft' ? busy('Saving...', AppTheme.primary) : const Text('Save Draft')),
             ElevatedButton(
-                onPressed: () => _saveDelivery(
-                      ctx,
-                      existing: existing,
-                      stops: stops,
-                      driverId: driverId,
-                      driverName: driverName,
-                      notes: notesCtrl.text.trim(),
-                      targetStatus: 'assigned',
-                    ),
-                child: Text(isEdit && currentStatus == 'assigned'
-                    ? 'Save'
-                    : 'Save & Assign')),
+                onPressed: saving ? null : () => run('assigned'),
+                child: saving && savingStatus == 'assigned'
+                    ? busy(isEdit && currentStatus == 'assigned' ? 'Saving...' : 'Saving and assigning...', Colors.white)
+                    : Text(isEdit && currentStatus == 'assigned' ? 'Save' : 'Save & Assign')),
           ],
         );
       }),
@@ -1313,6 +1341,7 @@ class _StopEditorRow extends StatelessWidget {
   final List<Map<String, dynamic>> suppliers;
   final VoidCallback onChanged;
   final VoidCallback onRemove;
+  final VoidCallback onNext; // Enter on the last field: next stop (a new one after the last)
   const _StopEditorRow({
     required this.index,
     required this.draft,
@@ -1320,6 +1349,7 @@ class _StopEditorRow extends StatelessWidget {
     required this.suppliers,
     required this.onChanged,
     required this.onRemove,
+    required this.onNext,
   });
 
   bool get _isPickup => draft.isPickup;
@@ -1329,6 +1359,81 @@ class _StopEditorRow extends StatelessWidget {
   String _label(Map<String, dynamic> p) => _isPickup
       ? (p['name'] as String? ?? '')
       : '${p['code'] ?? ''} · ${p['shop_name'] ?? ''}';
+
+
+  String get _shown => draft.customerName == null
+      ? ''
+      : (_isPickup ? draft.customerName! : '${draft.customerCode ?? ''} · ${draft.customerName}');
+
+  Future<void> _openPicker(BuildContext context, {String initial = ''}) async {
+    final p = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _PartyPickerDialog(
+        parties: _parties,
+        isPickup: _isPickup,
+        initialQuery: initial,
+        selectedId: draft.customerId,
+      ),
+    );
+    if (p == null) {
+      draft.partyFocus.requestFocus();
+      return;
+    }
+    draft.customerId = p['id'] as String;
+    draft.customerCode = _isPickup ? '' : (p['code'] as String? ?? '');
+    draft.customerName = (_isPickup ? p['name'] : p['shop_name']) as String? ?? '';
+    draft.targetLat = (p['latitude'] as num?)?.toDouble();
+    draft.targetLng = (p['longitude'] as num?)?.toDouble();
+    onChanged();
+    WidgetsBinding.instance.addPostFrameCallback((_) => draft.descFocus.requestFocus());
+  }
+
+  /// The customer / supplier cell: click it, or tab to it and press Enter (or start typing), and a
+  /// pick list opens (up / down / Enter, search by code or name). After a pick the cursor moves on.
+  Widget _partyField(BuildContext context) {
+    return Focus(
+      focusNode: draft.partyFocus,
+      onKeyEvent: (node, e) {
+        if (e is! KeyDownEvent) return KeyEventResult.ignored;
+        final k = e.logicalKey;
+        if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.arrowDown) {
+          _openPicker(context);
+          return KeyEventResult.handled;
+        }
+        final ch = e.character;
+        if (ch != null && ch.trim().isNotEmpty && ch.codeUnitAt(0) >= 32 &&
+            !HardwareKeyboard.instance.isControlPressed && !HardwareKeyboard.instance.isMetaPressed) {
+          _openPicker(context, initial: ch);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: AnimatedBuilder(
+        animation: draft.partyFocus,
+        builder: (ctx, _) => InkWell(
+          onTap: () {
+            draft.partyFocus.requestFocus();
+            _openPicker(context);
+          },
+          child: InputDecorator(
+            isFocused: draft.partyFocus.hasFocus,
+            decoration: const InputDecoration(
+              isDense: true,
+              border: OutlineInputBorder(),
+              suffixIcon: Icon(Icons.search, size: 18),
+              suffixIconConstraints: BoxConstraints(minWidth: 32, minHeight: 20),
+            ),
+            child: Text(
+              _shown.isEmpty ? (_isPickup ? 'Select supplier' : 'Select customer') : _shown,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _shown.isEmpty ? AppTheme.textSecondary : null),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1372,57 +1477,22 @@ class _StopEditorRow extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           flex: 3,
-          child: Autocomplete<Map<String, dynamic>>(
-            // Keyed on type so the field rebuilds (and clears) when the type
-            // flips between customer and supplier lists.
-            key: ValueKey('party-${draft.stopType}-$index'),
-            displayStringForOption: _label,
-            optionsBuilder: (TextEditingValue v) {
-              final q = v.text.toLowerCase().trim();
-              if (q.isEmpty) return _parties;
-              return _parties.where((p) {
-                final code = (p['code'] as String? ?? '').toLowerCase();
-                final name = ((_isPickup ? p['name'] : p['shop_name'])
-                            as String? ??
-                        '')
-                    .toLowerCase();
-                return code.contains(q) || name.contains(q);
-              });
-            },
-            initialValue: TextEditingValue(
-                text: draft.customerName == null
-                    ? ''
-                    : (_isPickup
-                        ? draft.customerName!
-                        : '${draft.customerCode ?? ''} · ${draft.customerName}')),
-            onSelected: (p) {
-              draft.customerId = p['id'] as String;
-              draft.customerCode =
-                  _isPickup ? '' : (p['code'] as String? ?? '');
-              draft.customerName =
-                  (_isPickup ? p['name'] : p['shop_name']) as String? ?? '';
-              draft.targetLat = (p['latitude'] as num?)?.toDouble();
-              draft.targetLng = (p['longitude'] as num?)?.toDouble();
-              onChanged();
-            },
-            fieldViewBuilder: (ctx, ctrl, focus, onFieldSubmitted) {
-              return TextField(
-                controller: ctrl,
-                focusNode: focus,
-                decoration: InputDecoration(
-                  hintText: _isPickup ? 'Search supplier' : 'Search code or name',
-                  isDense: true,
-                  border: const OutlineInputBorder(),
-                ),
-              );
-            },
-          ),
+          child: _partyField(context),
         ),
         const SizedBox(width: 8),
         Expanded(
           flex: 3,
           child: TextField(
             controller: draft.descriptionCtrl,
+            focusNode: draft.descFocus,
+            textInputAction: TextInputAction.next,
+            onSubmitted: (_) {
+              if (!_isPickup && draft.paymentType == 'cash') {
+                draft.amountFocus.requestFocus();
+              } else {
+                onNext();
+              }
+            },
             decoration: InputDecoration(
               hintText: _isPickup ? 'what to pick up' : 'optional',
               isDense: true,
@@ -1434,21 +1504,22 @@ class _StopEditorRow extends StatelessWidget {
         // Payment + Amount: only meaningful for deliveries. For pickups the
         // cells stay in the grid (so columns line up) but read "—".
         Expanded(
-          flex: 2,
+          flex: 3,
           child: _isPickup
               ? const _DashCell()
               : DropdownButtonFormField<String>(
                   value: draft.paymentType,
                   isDense: true,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
                   items: const [
-                    DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                    DropdownMenuItem(value: 'credit', child: Text('Credit')),
+                    DropdownMenuItem(value: 'cash', child: Text('Cash', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: 'credit', child: Text('Credit', overflow: TextOverflow.ellipsis)),
                     DropdownMenuItem(
-                        value: 'not_required', child: Text('Not Required')),
+                        value: 'not_required', child: Text('Not required', overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (v) {
                     draft.paymentType = v ?? 'cash';
@@ -1463,6 +1534,9 @@ class _StopEditorRow extends StatelessWidget {
               ? const _DashCell()
               : TextField(
                   controller: draft.amountCtrl,
+                  focusNode: draft.amountFocus,
+                  textInputAction: TextInputAction.next,
+                  onSubmitted: (_) => onNext(),
                   enabled: draft.paymentType == 'cash',
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
@@ -1491,6 +1565,159 @@ class _StopEditorRow extends StatelessWidget {
   }
 }
 
+/// Pick list for a stop's customer / supplier: type to search (code or name), up / down to move,
+/// Enter to choose, Esc to close.
+class _PartyPickerDialog extends StatefulWidget {
+  final List<Map<String, dynamic>> parties;
+  final bool isPickup;
+  final String initialQuery;
+  final String? selectedId;
+  const _PartyPickerDialog({
+    required this.parties,
+    required this.isPickup,
+    required this.initialQuery,
+    required this.selectedId,
+  });
+
+  @override
+  State<_PartyPickerDialog> createState() => _PartyPickerDialogState();
+}
+
+class _PartyPickerDialogState extends State<_PartyPickerDialog> {
+  static const double _rowH = 52;
+  late final TextEditingController _q = TextEditingController(text: widget.initialQuery);
+  final ScrollController _scroll = ScrollController();
+  late final FocusNode _focus = FocusNode(onKeyEvent: _onKey);
+  int _hi = 0;
+  List<Map<String, dynamic>> _list = [];
+
+  String _title(Map<String, dynamic> p) => widget.isPickup
+      ? (p['name'] as String? ?? '')
+      : '${p['code'] ?? ''} · ${p['shop_name'] ?? ''}';
+
+  @override
+  void initState() {
+    super.initState();
+    _q.selection = TextSelection.collapsed(offset: _q.text.length);
+    _filter();
+    final i = _list.indexWhere((p) => p['id'] == widget.selectedId);
+    if (i >= 0 && widget.initialQuery.isEmpty) _hi = i;
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    _scroll.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _filter() {
+    final q = _q.text.toLowerCase().trim();
+    final l = q.isEmpty
+        ? widget.parties
+        : widget.parties.where((p) {
+            final code = (p['code'] as String? ?? '').toLowerCase();
+            final name = ((widget.isPickup ? p['name'] : p['shop_name']) as String? ?? '').toLowerCase();
+            return code.contains(q) || name.contains(q);
+          }).toList();
+    _list = l.length > 300 ? l.sublist(0, 300) : List<Map<String, dynamic>>.from(l);
+    _hi = 0;
+  }
+
+  void _move(int d) {
+    if (_list.isEmpty) return;
+    setState(() => _hi = (_hi + d).clamp(0, _list.length - 1));
+    if (!_scroll.hasClients) return;
+    final top = _hi * _rowH, bottom = top + _rowH;
+    final view = _scroll.position.viewportDimension;
+    if (top < _scroll.offset) {
+      _scroll.jumpTo(top);
+    } else if (bottom > _scroll.offset + view) {
+      _scroll.jumpTo(bottom - view);
+    }
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    if (e.logicalKey == LogicalKeyboardKey.arrowDown) {
+      _move(1);
+      return KeyEventResult.handled;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
+      _move(-1);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _choose() {
+    if (_list.isEmpty) return;
+    Navigator.pop(context, _list[_hi]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final what = widget.isPickup ? 'supplier' : 'customer';
+    return AlertDialog(
+      title: Text('Select $what'),
+      content: SizedBox(
+        width: 520,
+        height: 440,
+        child: Column(children: [
+          TextField(
+            controller: _q,
+            focusNode: _focus,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: 'Search code or name',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(_filter),
+            onSubmitted: (_) => _choose(),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _list.isEmpty
+                ? Center(child: Text('No $what matches.', style: const TextStyle(color: AppTheme.textSecondary)))
+                : ListView.builder(
+                    controller: _scroll,
+                    itemExtent: _rowH,
+                    itemCount: _list.length,
+                    itemBuilder: (ctx, i) {
+                      final p = _list[i];
+                      final sel = i == _hi;
+                      return InkWell(
+                        onTap: () => Navigator.pop(context, p),
+                        child: Container(
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: sel ? AppTheme.primary.withOpacity(0.10) : null,
+                            border: const Border(bottom: BorderSide(color: AppTheme.border, width: 0.5)),
+                          ),
+                          child: Text(_title(p), maxLines: 2, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: sel ? FontWeight.w700 : FontWeight.w500, fontSize: 13.5)),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          const SizedBox(height: 6),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Text('↑ ↓ to move · Enter to choose · Esc to close',
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+          ),
+        ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
+    );
+  }
+}
+
 /// Placeholder cell for columns that don't apply to a pickup stop.
 class _DashCell extends StatelessWidget {
   const _DashCell();
@@ -1510,6 +1737,9 @@ class _StopDraft {
   double? targetLng;
   final TextEditingController descriptionCtrl = TextEditingController();
   final TextEditingController amountCtrl = TextEditingController();
+  final FocusNode partyFocus = FocusNode();
+  final FocusNode descFocus = FocusNode();
+  final FocusNode amountFocus = FocusNode();
 
   bool get isPickup => stopType == 'pickup';
   int get amount => int.tryParse(amountCtrl.text.trim()) ?? 0;
