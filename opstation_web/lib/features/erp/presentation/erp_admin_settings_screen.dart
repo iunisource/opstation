@@ -982,6 +982,14 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.pod_photo_optional',
+    'Proof-of-delivery photo is optional',
+    'Off (default): the driver must take a photo before marking a stop delivered or picked up. '
+        'On: the photo is optional and the driver can confirm without one. '
+        'A photo is always required when a stop is marked failed.',
+  ),
+
+  _AdminToggle(
     'org.fleet_scan_start',
     'Drivers scan the vehicle QR to start a route',
     'On: the driver app has no "Slide to start" for delivery jobs and free routes. The driver scans the QR '
@@ -1370,6 +1378,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
   _ToggleGroup('Logistics & Fleet', Icons.local_shipping_outlined, [
     'org.fleet_alerts',
     'org.fleet_scan_start',
+    'org.pod_photo_optional',
   ]),
   _ToggleGroup('App Updates', Icons.system_update_outlined, [
     'org.web_update_prompt',

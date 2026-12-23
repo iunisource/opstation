@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,8 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
   List<Map<String, dynamic>> _customers = [];
   List<Map<String, dynamic>> _suppliers = [];
   bool _loading = true;
+  bool _refreshing = false; // the refresh button is working
+  Timer? _autoTimer; // keeps the list current (a route closed, a stop failed ...)
   // org.delivery_flow_enabled (default ON if unset).
   bool _flowOn = true;
 
@@ -45,10 +49,16 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
     super.initState();
     _searchCtrl.addListener(_filter);
     _load();
+    // Every 15 seconds the jobs and their stops are read again, quietly (no spinner, and the
+    // customer / supplier lists are not fetched again), so a status changes on its own.
+    _autoTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted && !_loading && !_refreshing) _load(silent: true);
+    });
   }
 
   @override
   void dispose() {
+    _autoTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -60,10 +70,10 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
     return r == 'superAdmin' || r == 'masterAdmin' || r == 'admin';
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
     final orgId = ref.read(currentUserProvider)?.orgId;
     if (orgId == null) return;
-    setState(() => _loading = true);
+    if (!silent) setState(() => _loading = true);
     try {
       final client = Supabase.instance.client;
       try {
@@ -101,14 +111,12 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
         }
       }
 
-      final drivers = await client
-          .from('users')
-          .select('id, name')
-          .eq('org_id', orgId)
-          .eq('role', 'driver');
+      final drivers = silent
+          ? _drivers
+          : await client.from('users').select('id, name').eq('org_id', orgId).eq('role', 'driver');
       // Paginate past PostgREST's 1000-row default cap
-      final List<Map<String, dynamic>> customers = [];
-      {
+      final List<Map<String, dynamic>> customers = silent ? _customers : [];
+      if (!silent) {
         const pageSize = 1000;
         var offset = 0;
         while (true) {
@@ -125,8 +133,8 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
       }
 
       // Suppliers (for the Create Pickups modal). Paginated the same way.
-      final List<Map<String, dynamic>> suppliers = [];
-      {
+      final List<Map<String, dynamic>> suppliers = silent ? _suppliers : [];
+      if (!silent) {
         const pageSize = 1000;
         var offset = 0;
         while (true) {
@@ -142,6 +150,7 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
         }
       }
 
+      if (!mounted) return;
       setState(() {
         _all = [
           for (final d in (deliveries as List))
@@ -159,7 +168,18 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
       });
       _filter();
     } catch (_) {
-      setState(() => _loading = false);
+      if (mounted && !silent) setState(() => _loading = false);
+    }
+  }
+
+  /// The refresh button: reads the jobs again now.
+  Future<void> _manualRefresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await _load(silent: true);
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
     }
   }
 
@@ -256,6 +276,14 @@ class _DeliveriesScreenState extends ConsumerState<DeliveriesScreen> {
           const Text('Deliveries',
               style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
           const Spacer(),
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _refreshing ? null : _manualRefresh,
+            icon: _refreshing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+          ),
+          const SizedBox(width: 8),
           ElevatedButton.icon(
               onPressed: () => _showDeliveryDialog(context, existing: null),
               icon: const Icon(Icons.add, size: 18),
