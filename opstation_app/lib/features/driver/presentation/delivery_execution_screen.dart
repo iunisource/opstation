@@ -14,6 +14,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/storage/photo_url.dart';
 import '../../../shared/widgets/slide_to_confirm.dart';
 import 'delivery_bottom_action.dart';
+import 'vehicle_scan_flow.dart';
+import '../services/vehicle_scan_service.dart';
 import '../../audit/data/audit_repository.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../customers/data/customer_repository.dart';
@@ -55,6 +57,7 @@ class _DeliveryExecutionScreenState
   bool _starting = false;
   bool _ending = false;
   String? _startError;
+  bool _scanStart = false; // company setting: the driver scans the vehicle QR to start (replaces the slide)
 
   /// Pre-loaded snapshot of all customers, keyed by id. Used synchronously
   /// by stop cards to show the customer's saved address and to offer an
@@ -71,11 +74,14 @@ class _DeliveryExecutionScreenState
   Future<void> _init() async {
     final repo = ref.read(deliveryRepositoryProvider);
     final d = await repo.byId(widget.deliveryId);
+    final scanStart = await VehicleScan.required(
+        ref.read(appDatabaseProvider), ref.read(authControllerProvider).valueOrNull?.organizationId);
     final allCustomers =
         await ref.read(customerRepositoryProvider).all(includeInactive: true);
     if (!mounted) return;
     setState(() {
       _delivery = d;
+      _scanStart = scanStart;
       _customerIndex = {for (final c in allCustomers) c.id: c};
       _loading = false;
     });
@@ -112,6 +118,16 @@ class _DeliveryExecutionScreenState
         _starting = false;
       });
     }
+  }
+
+  /// Scan-to-start (company setting): scanning the vehicle QR assigns the vehicle to this driver
+  /// and starts the job, in place of the slide.
+  Future<void> _handleScanStart() async {
+    if (_starting) return;
+    setState(() => _startError = null);
+    final v = await scanVehicleForStart(context, ref);
+    if (v == null || !mounted) return;
+    await _handleStart();
   }
 
   Future<void> _reload() async {
@@ -569,6 +585,23 @@ class _DeliveryExecutionScreenState
           ),
         );
       case DeliveryBottomAction.start:
+        if (_scanStart) {
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _starting ? null : _handleScanStart,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: Text(_starting ? 'Starting...' : 'Scan vehicle QR to start ${d.jobNounLower}'),
+                ),
+              ),
+            ),
+          );
+        }
         return SafeArea(
           top: false,
           child: Padding(
@@ -1675,7 +1708,7 @@ class _MarkFailedSheetState extends ConsumerState<_MarkFailedSheet> {
               ],
               const SizedBox(height: 16),
               const Text(
-                'PHOTOS (OPTIONAL)',
+                'PHOTO (REQUIRED)',
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
@@ -1726,6 +1759,14 @@ class _MarkFailedSheetState extends ConsumerState<_MarkFailedSheet> {
                             return;
                           }
                           finalReason = 'Other: $note';
+                        }
+                        if (_photoPaths.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Take a photo first.'),
+                            ),
+                          );
+                          return;
                         }
                         Navigator.of(context).pop(
                           _FailedResult(

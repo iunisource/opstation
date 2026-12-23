@@ -22,6 +22,8 @@ import '../../auth/models/user_role.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../dispatch/data/delivery_repository.dart';
 import '../../dispatch/models/delivery.dart';
+import '../services/vehicle_scan_service.dart';
+import 'vehicle_scan_flow.dart';
 
 /// Driver's daily home: assigned & in-progress deliveries at top,
 /// recent history at the bottom.
@@ -253,6 +255,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
   Future<_DriverHomeData> _load() async {
     final user = ref.read(authControllerProvider).valueOrNull;
+    if (user != null) {
+      // Keep the scan-to-start switch and the vehicle QR list on the phone (never waits, never fails).
+      VehicleScan.refresh(ref.read(appDatabaseProvider), user.organizationId ?? '');
+    }
     if (user == null) {
       return const _DriverHomeData(
           assigned: [], inProgress: null, recentCompleted: []);
@@ -300,6 +306,17 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   Future<void> _openFreeRoute() async {
     final messenger = ScaffoldMessenger.of(context);
     void say(String m) => messenger.showSnackBar(SnackBar(content: Text(m)));
+    // Scan-to-start (company setting): a new free route starts only after the vehicle QR is scanned.
+    // A free route that is already running just opens.
+    final me = ref.read(authControllerProvider).valueOrNull;
+    if (me != null && await VehicleScan.required(ref.read(appDatabaseProvider), me.organizationId)) {
+      final running = await ref.read(deliveryRepositoryProvider).list(statuses: {DeliveryStatus.inProgress}, driverId: me.id);
+      if (!running.any((r) => r.isFreeRoute)) {
+        if (!mounted) return;
+        final v = await scanVehicleForStart(context, ref);
+        if (v == null || !mounted) return;
+      }
+    }
     final nav = Navigator.of(context, rootNavigator: true);
     showDialog<void>(
       context: context,
