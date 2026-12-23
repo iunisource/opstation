@@ -777,7 +777,7 @@ class _ErpSkippedReceiptsReportScreenState
                                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                             if (_isAdmin)
                               IconButton(
-                                tooltip: 'Correct / release this CR#',
+                                tooltip: 'Fix this CR#',
                                 visualDensity: VisualDensity.compact,
                                 icon: const Icon(Icons.edit_note, size: 20),
                                 onPressed: () async {

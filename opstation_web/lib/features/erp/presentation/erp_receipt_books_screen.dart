@@ -770,7 +770,7 @@ class _State extends ConsumerState<ErpReceiptBooksScreen> {
                 final org = ref.read(currentUserProvider)?.orgId;
                 if (org != null && await receiptFixForSerial(context, org, n, letters: b.prefix ?? '')) _load();
               },
-              child: const Text('Correct / release CR#'),
+              child: const Text('Fix CR#'),
             ),
           if (c == null && uses.isEmpty && manualRow == null && skipRow == null && _canIssue)
             TextButton(
@@ -1279,7 +1279,7 @@ class _State extends ConsumerState<ErpReceiptBooksScreen> {
                         onPressed: () async {
                           if (await receiptFixDialog(context, v)) _load();
                         },
-                        child: const Text('Correct / release'),
+                        child: const Text('Fix'),
                       )
                     : null,
               ),
