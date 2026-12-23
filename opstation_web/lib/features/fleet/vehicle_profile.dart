@@ -39,7 +39,7 @@ class VehicleProfile extends StatefulWidget {
 
 class _VehicleProfileState extends State<VehicleProfile> {
   Map<String, dynamic>? _v;
-  List<Map<String, dynamic>> _services = [], _log = [], _tasks = [], _miles = [];
+  List<Map<String, dynamic>> _services = [], _log = [], _tasks = [], _miles = [], _assign = [];
   Map<String, String> _users = {};
   num _lead = 200;
   bool _loading = true;
@@ -62,6 +62,13 @@ class _VehicleProfileState extends State<VehicleProfile> {
         fleetDb.from('fleet_tasks').select().eq('vehicle_id', widget.vehicleId).order('opened_at', ascending: false).limit(100),
         fleetDb.from('fleet_mileage_log').select().eq('vehicle_id', widget.vehicleId).order('log_date', ascending: false).order('created_at', ascending: false).limit(120),
         fleetDb.from('users').select('id, name').eq('org_id', org),
+        () async {
+          try {
+            return await fleetDb.from('fleet_assignment_log').select().eq('vehicle_id', widget.vehicleId).order('at', ascending: false).limit(300);
+          } catch (_) {
+            return <dynamic>[]; // before SQL 547 is run
+          }
+        }(),
       ]);
       final lead = await fleetLeadKm(org);
       if (!mounted) return;
@@ -72,6 +79,7 @@ class _VehicleProfileState extends State<VehicleProfile> {
         _tasks = List<Map<String, dynamic>>.from(r[2] as List);
         _miles = List<Map<String, dynamic>>.from(r[3] as List);
         _users = {for (final u in r[4] as List) '${u['id']}': '${u['name'] ?? ''}'};
+        _assign = List<Map<String, dynamic>>.from(r[5] as List);
         _lead = lead;
         _loading = false;
       });
@@ -121,7 +129,7 @@ class _VehicleProfileState extends State<VehicleProfile> {
     final state = vehicleState(_services, _odo, _lead);
     final openTasks = _tasks.where((t) => t['status'] == 'open').length;
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 8, 6),
@@ -176,11 +184,12 @@ class _VehicleProfileState extends State<VehicleProfile> {
           Tab(text: 'Repairs & tasks${openTasks > 0 ? ' ($openTasks)' : ''}'),
           const Tab(text: 'Mileage log'),
           const Tab(text: 'History'),
+          const Tab(text: 'Drivers trail'),
         ]),
         Flexible(
           child: SizedBox(
             height: 380,
-            child: TabBarView(children: [_servicesTab(), _tasksTab(), _milesTab(), _historyTab()]),
+            child: TabBarView(children: [_servicesTab(), _tasksTab(), _milesTab(), _historyTab(), _trailTab()]),
           ),
         ),
       ]),
@@ -380,6 +389,39 @@ class _VehicleProfileState extends State<VehicleProfile> {
             ]),
           ),
       ]);
+
+  /// Who was put on / taken off this vehicle, by QR scan or by hand: written by the database itself.
+  Widget _trailTab() => ListView(padding: const EdgeInsets.all(14), children: [
+        if (_assign.isEmpty)
+          const Padding(padding: EdgeInsets.all(8), child: Text('No driver changes recorded yet.', style: TextStyle(color: AppTheme.textSecondary))),
+        for (final a in _assign)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9)))),
+            child: Row(children: [
+              Icon(a['action'] == 'assigned' ? Icons.login : Icons.logout,
+                  size: 18, color: a['action'] == 'assigned' ? const Color(0xFF047857) : const Color(0xFFC81E1E)),
+              const SizedBox(width: 10),
+              SizedBox(width: 130, child: Text(_trailTime(a['at']), style: const TextStyle(fontSize: 12.5))),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${(a['driver_name'] ?? '').toString().isNotEmpty ? a['driver_name'] : (_users['${a['driver_id']}'] ?? '—')} · '
+                    '${a['action'] == 'assigned' ? 'put on this vehicle' : 'taken off this vehicle'}',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                Text([
+                  switch ('${a['source']}') { 'qr' => 'By QR scan', 'existing' => 'Already assigned before the trail started', _ => 'Assigned by hand' },
+                  if ((a['by_name'] ?? '').toString().isNotEmpty && a['source'] != 'qr' && a['source'] != 'existing') 'by ${a['by_name']}',
+                ].join(' · '), style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+              ])),
+            ]),
+          ),
+      ]);
+
+  String _trailTime(dynamic raw) {
+    final t = DateTime.tryParse('$raw')?.toLocal();
+    if (t == null) return '';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(t.day)}-${two(t.month)}-${t.year} ${two(t.hour)}:${two(t.minute)}';
+  }
 
   // ── actions ───────────────────────────────────────────────────────────────
   Future<Map<String, String>?> _form(String title, List<(String, String, String, bool)> fields, {String ok = 'Save'}) async {
