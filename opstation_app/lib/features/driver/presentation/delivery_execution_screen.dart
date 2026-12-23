@@ -788,7 +788,7 @@ class _DeliveryExecutionScreenState
           constraints: const BoxConstraints(minHeight: 80),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Center(child: child),
+            child: Center(heightFactor: 1.0, child: child),
           ),
         ),
       ),

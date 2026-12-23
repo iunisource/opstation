@@ -218,7 +218,9 @@ class _DeliveredScreenState extends ConsumerState<DeliveredScreen> {
   bool _editing = false;
   bool _fresh = false; // the next digit replaces the amount
 
-  bool get _isCash => widget.stop.paymentType == PaymentType.cash;
+  // Cash with an amount of 0 means there is no cash to collect: treated like no payment.
+  bool get _isCash =>
+      widget.stop.paymentType == PaymentType.cash && widget.stop.amount > 0;
   bool get _isCredit => widget.stop.paymentType == PaymentType.credit;
 
   @override
