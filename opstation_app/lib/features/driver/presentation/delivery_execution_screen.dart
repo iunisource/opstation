@@ -16,6 +16,8 @@ import '../../../shared/widgets/slide_to_confirm.dart';
 import 'delivery_bottom_action.dart';
 import 'vehicle_scan_flow.dart';
 import '../services/vehicle_scan_service.dart';
+import '../services/pod_photo_setting.dart';
+import '../services/dua_safar.dart';
 import '../../audit/data/audit_repository.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../customers/data/customer_repository.dart';
@@ -85,6 +87,11 @@ class _DeliveryExecutionScreenState
       _customerIndex = {for (final c in allCustomers) c.id: c};
       _loading = false;
     });
+    // The saved switch may be out of date (it was changed on the web a moment ago): read it
+    // again and change the bottom bar when it differs.
+    final org = ref.read(authControllerProvider).valueOrNull?.organizationId;
+    final fresh = await VehicleScan.fetchSetting(ref.read(appDatabaseProvider), org);
+    if (fresh != null && mounted && fresh != _scanStart) setState(() => _scanStart = fresh);
   }
 
   /// Triggered by the slide-to-start at the bottom of an assigned
@@ -109,7 +116,7 @@ class _DeliveryExecutionScreenState
       final quick = await gps.getQuickFix();
       await repo.startDelivery(id: d.id, driverId: user.id, lat: quick?.lat, lng: quick?.lng, accuracy: quick?.accuracy);
       _quietly(ref.read(auditLoggerProvider).deliveryStarted(deliveryId: d.id));
-      ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
+      await _startSound();
       if (quick == null) _quietly(_recordLaterAt(repo, gps, d.id, isStart: true));
       await _reload();
     } catch (e) {
@@ -117,6 +124,16 @@ class _DeliveryExecutionScreenState
         _startError = e.toString().replaceFirst('Bad state: ', '');
         _starting = false;
       });
+    }
+  }
+
+  /// The start chime, or the dua for travelling when the company switch is on.
+  Future<void> _startSound() async {
+    final org = ref.read(authControllerProvider).valueOrNull?.organizationId;
+    if (await DuaSafar.enabled(ref.read(appDatabaseProvider), org)) {
+      DuaSafar.play();
+    } else {
+      ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
     }
   }
 
@@ -163,6 +180,13 @@ class _DeliveryExecutionScreenState
             .showSnackBar(SnackBar(content: Text('PDF error: $e')));
       }
     }
+  }
+
+  /// The phone's position for a stop: a recent one at once, a live one (a few seconds at most)
+  /// only when there is none.
+  Future<DeviceFix?> _stopFix() async {
+    final quick = await ref.read(deviceGpsServiceProvider).getQuickFix(maxAge: const Duration(minutes: 3));
+    return quick ?? await _tryGps();
   }
 
   Future<DeviceFix?> _tryGps() async {
@@ -213,7 +237,7 @@ class _DeliveryExecutionScreenState
     );
     if (result == null) return;
 
-    final fix = await _tryGps();
+    final fix = await _stopFix();
     final tgt = _targetLatLng(stop);
     final dist = (fix != null && tgt != null)
         ? _distanceMeters(fix.lat, fix.lng, tgt[0], tgt[1])
@@ -254,12 +278,12 @@ class _DeliveryExecutionScreenState
               entityId: stop.id,
             );
       }
-      await ref.read(auditLoggerProvider).stopDelivered(
+      _quietly(ref.read(auditLoggerProvider).stopDelivered(
             deliveryId: widget.deliveryId,
             stopId: stop.id,
             customerName: stop.customerName,
             cashReceived: result.cashReceived,
-          );
+          ));
       // SMS firing moved to SyncController — fires after pushDeliveryStop
       // so offline-marked stops also notify the customer once synced.
       // Same gating as before (cashReceived > 0).
@@ -290,7 +314,7 @@ class _DeliveryExecutionScreenState
     );
     if (result == null || result.reason.isEmpty) return;
 
-    final fix = await _tryGps();
+    final fix = await _stopFix();
     final tgt = _targetLatLng(stop);
     final dist = (fix != null && tgt != null)
         ? _distanceMeters(fix.lat, fix.lng, tgt[0], tgt[1])
@@ -322,12 +346,12 @@ class _DeliveryExecutionScreenState
               entityId: stop.id,
             );
       }
-      await ref.read(auditLoggerProvider).stopFailed(
+      _quietly(ref.read(auditLoggerProvider).stopFailed(
             deliveryId: widget.deliveryId,
             stopId: stop.id,
             customerName: stop.customerName,
             reason: result.reason,
-          );
+          ));
       final autoCompleted = await _maybeNotifyAutoComplete();
       ref.read(soundControllerProvider.notifier).play(
             autoCompleted ? AppSound.routeEnd : AppSound.visitMarked,
@@ -354,9 +378,7 @@ class _DeliveryExecutionScreenState
         fresh != null &&
         before.status == DeliveryStatus.inProgress &&
         fresh.status == DeliveryStatus.completed) {
-      await ref
-          .read(auditLoggerProvider)
-          .deliveryCompleted(deliveryId: fresh.id, early: false);
+      _quietly(ref.read(auditLoggerProvider).deliveryCompleted(deliveryId: fresh.id, early: false));
       return true;
     }
     return false;
@@ -1359,13 +1381,24 @@ class _MarkDeliveredSheet extends ConsumerStatefulWidget {
 class _MarkDeliveredSheetState extends ConsumerState<_MarkDeliveredSheet> {
   late final TextEditingController _cashCtrl;
   final List<String> _photoPaths = [];
+  bool _photoOptional = false; // company switch; off = the photo is compulsory
 
   @override
   void initState() {
     super.initState();
+    _loadPhotoRule();
     _cashCtrl = TextEditingController(
       text: widget.stop.amount.toString(),
     );
+  }
+
+  Future<void> _loadPhotoRule() async {
+    final db = ref.read(appDatabaseProvider);
+    final org = ref.read(authControllerProvider).valueOrNull?.organizationId;
+    final saved = await PodPhotoSetting.optional(db, org);
+    if (mounted) setState(() => _photoOptional = saved);
+    final fresh = await PodPhotoSetting.fetch(db, org);
+    if (fresh != null && mounted) setState(() => _photoOptional = fresh);
   }
 
   @override
@@ -1517,10 +1550,10 @@ class _MarkDeliveredSheetState extends ConsumerState<_MarkDeliveredSheet> {
                 ),
               ],
               const SizedBox(height: 20),
-              // PoD photo strip — optional but encouraged.
-              const Text(
-                'PROOF OF DELIVERY (OPTIONAL)',
-                style: TextStyle(
+              // PoD photo strip — compulsory unless the company switch makes it optional.
+              Text(
+                _photoOptional ? 'PROOF OF DELIVERY (OPTIONAL)' : 'PROOF OF DELIVERY (REQUIRED)',
+                style: const TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 1.0,
@@ -1550,6 +1583,12 @@ class _MarkDeliveredSheetState extends ConsumerState<_MarkDeliveredSheet> {
                     flex: 2,
                     child: ElevatedButton(
                       onPressed: () {
+                        if (!_photoOptional && _photoPaths.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Take a proof-of-delivery photo first.')),
+                          );
+                          return;
+                        }
                         int? cash;
                         if (!isCredit && !isNotRequired) {
                           cash = int.tryParse(_cashCtrl.text.trim());

@@ -614,6 +614,7 @@ class DeliveryRepository {
           verification: Value(verification.wire),
           photoPathsJson: Value(jsonEncode(photoPaths)),
           failureReason: const Value(null),
+          syncStatus: const Value('pending'),
         ),
       );
       await _maybeAutoComplete(stopRow.deliveryId);
@@ -621,8 +622,12 @@ class DeliveryRepository {
     // Push outside the transaction. We push the delivery row in case
     // _maybeAutoComplete flipped it to 'completed', and the stop row
     // because its status/verification/photo paths changed.
-    await _pushDeliveryById(stopRow.deliveryId);
-    await _pushDeliveryStopsForDelivery(stopRow.deliveryId);
+    // Sent in the background: the driver must not wait for the network. When the phone has no
+    // signal the stop stays 'pending' and the periodic sync sends it later.
+    _inBackground(() async {
+      await _pushDeliveryById(stopRow.deliveryId);
+      await _pushStopById(stopId);
+    });
   }
 
   /// Marks a single stop as failed with a reason.
@@ -659,12 +664,15 @@ class DeliveryRepository {
           verification: Value(verification.wire),
           photoPathsJson: Value(jsonEncode(photoPaths)),
           cashReceived: const Value(null),
+          syncStatus: const Value('pending'),
         ),
       );
       await _maybeAutoComplete(stopRow.deliveryId);
     });
-    await _pushDeliveryById(stopRow.deliveryId);
-    await _pushDeliveryStopsForDelivery(stopRow.deliveryId);
+    _inBackground(() async {
+      await _pushDeliveryById(stopRow.deliveryId);
+      await _pushStopById(stopId);
+    });
   }
 
   /// Classifies the GPS capture at a stop against the org's geofence

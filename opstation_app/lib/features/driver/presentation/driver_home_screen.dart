@@ -23,6 +23,7 @@ import '../../auth/providers/auth_controller.dart';
 import '../../dispatch/data/delivery_repository.dart';
 import '../../dispatch/models/delivery.dart';
 import '../services/vehicle_scan_service.dart';
+import '../services/dua_safar.dart';
 import 'vehicle_scan_flow.dart';
 
 /// Driver's daily home: assigned & in-progress deliveries at top,
@@ -258,6 +259,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     if (user != null) {
       // Keep the scan-to-start switch and the vehicle QR list on the phone (never waits, never fails).
       VehicleScan.refresh(ref.read(appDatabaseProvider), user.organizationId ?? '');
+      DuaSafar.refresh(ref.read(appDatabaseProvider), user.organizationId);
     }
     if (user == null) {
       return const _DriverHomeData(
@@ -345,7 +347,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             lng: fix?.lng,
             accuracy: fix?.accuracy,
           );
-      ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
+      if (await DuaSafar.enabled(ref.read(appDatabaseProvider), user.organizationId)) {
+        DuaSafar.play();
+      } else {
+        ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
+      }
       closeProgress();
       if (!mounted) return;
       context.push('/driver/free-route/${d.id}');

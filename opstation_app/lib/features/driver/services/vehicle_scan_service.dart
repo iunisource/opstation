@@ -22,12 +22,10 @@ class VehicleScan {
   /// Never throws; keeps the previous copy when anything fails.
   static DateTime? _lastRefresh;
 
-  static Future<void> refresh(AppDatabase db, String orgId) async {
-    if (orgId.isEmpty) return;
-    await _flushPending(db);
-    final last = _lastRefresh;
-    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 10)) return;
-    _lastRefresh = DateTime.now();
+  /// Reads the switch from the server now and saves it. Null when the phone cannot reach the
+  /// server (the saved value stays).
+  static Future<bool?> fetchSetting(AppDatabase db, String? orgId) async {
+    if (orgId == null || orgId.isEmpty) return null;
     try {
       final cfg = await _c
           .from('app_config')
@@ -35,10 +33,24 @@ class VehicleScan {
           .eq('org_id', orgId)
           .eq('key', 'org.fleet_scan_start')
           .limit(1)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 5));
       final on = (cfg as List).isNotEmpty && '${cfg.first['value']}' == 'true';
       await db.setConfig(_onKey(orgId), on ? 'true' : 'false');
-    } catch (_) {}
+      return on;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The switch is read every time (it is small); the vehicle list at most every 10 minutes.
+  /// Scans that were waiting for signal are sent. Never throws.
+  static Future<void> refresh(AppDatabase db, String orgId) async {
+    if (orgId.isEmpty) return;
+    await _flushPending(db);
+    await fetchSetting(db, orgId);
+    final last = _lastRefresh;
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 10)) return;
+    _lastRefresh = DateTime.now();
     try {
       final rows = await _c
           .from('fleet_vehicles')
@@ -47,7 +59,9 @@ class VehicleScan {
           .eq('is_active', true)
           .timeout(const Duration(seconds: 8));
       await db.setConfig(_vehKey(orgId), jsonEncode(rows));
-    } catch (_) {}
+    } catch (_) {
+      _lastRefresh = null; // try again next time
+    }
   }
 
   /// Whether this company's drivers must scan to start (last saved value).
