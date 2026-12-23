@@ -5,26 +5,34 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import '../../../core/database/app_database.dart';
 import '../../../core/database/app_database_provider.dart';
+import '../../../core/sync/sync_controller.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../shared/widgets/role_home_scaffold.dart';
-import '../../../shared/widgets/quick_actions_menu.dart';
 import '../../../core/services/sound_controller.dart';
 import '../../../core/services/device_gps_service.dart';
-import '../../../shared/widgets/temp_password_banner.dart';
-import '../../../shared/widgets/update_app_banner.dart';
+import '../../../shared/widgets/update_app_banner.dart' show appUpdateNeededProvider, sessionLostProvider;
 import '../../../core/supabase/supabase_pull_service.dart';
-import '../../auth/models/user_role.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../dispatch/data/delivery_repository.dart';
 import '../../dispatch/models/delivery.dart';
+import '../../auth/models/user_role.dart';
+import '../../team/data/team_repository.dart';
 import '../services/vehicle_scan_service.dart';
 import '../services/dua_safar.dart';
+import '../ui/driver_colors.dart';
+import '../ui/driver_i18n.dart';
+import '../ui/driver_job_widgets.dart';
+import '../ui/driver_widgets.dart';
+import 'driver_location_prompt.dart';
+import 'driver_settings_page.dart';
+import 'driver_stop_screens.dart';
 import 'vehicle_scan_flow.dart';
+
+part 'driver_home_parts.dart';
 
 /// Driver's daily home: assigned & in-progress deliveries at top,
 /// recent history at the bottom.
@@ -133,27 +141,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     }
 
     if (!mounted) return;
-    final proceed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: const Text('Enable location'),
-        content: const Text(
-          'Opstation uses your location to verify deliveries at each '
-          'stop. Allowing now means no interruptions mid-delivery.\n\n'
-          'Your location is captured only when you mark a stop as '
-          'delivered or failed \u2014 not continuously in the background.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Maybe later'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Allow'),
-          ),
-        ],
+    final proceed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        fullscreenDialog: true,
+        builder: (_) => const DriverLocationPrompt(),
       ),
     );
 
@@ -220,9 +211,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       final fresh = await ref.read(supabasePullServiceProvider).pullMyDeliveries(user.id);
       if (announce && _firstPullDone && fresh.isNotEmpty && mounted) {
         HapticFeedback.mediumImpact();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(fresh.length == 1 ? 'New job assigned to you' : '${fresh.length} new jobs assigned to you')),
-        );
+        _showNewJob();
       }
       _firstPullDone = true;
     } catch (_) {
@@ -286,21 +275,16 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     );
   }
 
-  /// Quick Actions: Free route. The driver marks the places he goes to (each with a picture) and ends
-  /// the route when done; it is a job of his own, so its summary is his driver report.
-  Future<void> _showQuickActions() async {
-    final picked = await showQuickActionsMenu(context, const [
-      QuickActionItem(
-        id: 'free',
-        label: 'Free route',
-        hint: 'Mark places as you go',
-        icon: Icons.add_road,
-        bg: AppColors.warningLight,
-        fg: AppColors.warningDark,
+  /// A new job arrived while this screen is open: a full blue screen with the truck for about 1.5
+  /// seconds (a tap closes it). Only when this screen is the one in front; the vibration is kept.
+  void _showNewJob() {
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    Navigator.of(context).push(
+      savedRoute<void>(
+        context,
+        const FlashScreen(bg: DC.blue, icon: Icons.local_shipping, wordKey: 'newjobin', ms: 1500),
       ),
-    ]);
-    if (!mounted || picked != 'free') return;
-    await _openFreeRoute();
+    );
   }
 
   /// Starts a free route, or opens the one already running. A progress circle shows at once (the
@@ -366,162 +350,107 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final user = ref.watch(authControllerProvider).valueOrNull;
     final firstName = user?.name.split(' ').first ?? 'Driver';
-    final dateStr = DateFormat('EEEE, d MMMM y').format(DateTime.now());
+    ref.watch(driverFontProvider); // the bundled Urdu font
+    ref.watch(driverLangProvider);
 
-    return RoleHomeScaffold(
-      appBarTitle: 'Home',
-      floatingActionButton: QuickActionsButton(onPressed: _showQuickActions),
-      body: StreamBuilder<_DriverHomeData>(
-        stream: ref.watch(driverHomeStreamProvider.stream),
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final data = snap.data ??
-              const _DriverHomeData(
-                  assigned: [], inProgress: null, recentCompleted: []);
-          return RefreshIndicator(
-            // Pull-to-refresh now triggers an actual Supabase fetch so
-            // newly-assigned deliveries (e.g. created from the web admin)
-            // appear without forcing the driver to log out and back in.
-            // Local DB rebuild after the pull picks up the new rows.
-            onRefresh: () async {
-              // The driver's own jobs first (quick), the rest of the organisation's data afterwards
-              // in the background, so the swipe no longer waits for everything.
-              await _pullMine(announce: false);
-              final orgId = ref.read(authControllerProvider).valueOrNull?.organizationId;
-              if (orgId != null && orgId.isNotEmpty) {
-                ref.read(supabasePullServiceProvider).pullOrgData(orgId).catchError((_) {});
-              }
-              if (mounted) setState(() {});
-            },
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    return DriverScope(
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Scaffold(
+          backgroundColor: DC.bg,
+          body: SafeArea(
+            bottom: false,
+            child: Column(
               children: [
-                const SizedBox(height: 8),
-                Text(
-                  'Hi, $firstName',
-                  style: const TextStyle(
-                      fontSize: 28, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  dateStr,
-                  style: TextStyle(
-                    color: Theme.of(context)
-                        .textTheme
-                        .bodyMedium
-                        ?.color
-                        ?.withOpacity(0.65),
-                    fontSize: 14,
+                _TopBar(
+                  firstName: firstName,
+                  onSettings: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const DriverSettingsPage()),
                   ),
                 ),
-                const SizedBox(height: 24),
-                const TempPasswordBanner(),
-                const UpdateAppBanner(padding: EdgeInsets.only(top: 8)),
-                if (data.inProgress != null) ...[
-                  const _SectionTitle(
-                      'IN PROGRESS', AppColors.warningDark),
-                  const SizedBox(height: 8),
-                  _ActiveDeliveryCard(
-                    delivery: data.inProgress!,
-                    onTap: () => _openActive(data.inProgress!),
-                  ),
-                  const SizedBox(height: 20),
-                ],
-                _SectionTitle(
-                  data.inProgress == null
-                      ? 'ASSIGNED TO YOU'
-                      : 'QUEUED (COMPLETE ACTIVE FIRST)',
-                  AppColors.textSecondaryLight,
-                ),
-                const SizedBox(height: 8),
-                if (data.assigned.isEmpty)
-                  _EmptyCard(
-                    icon: Icons.local_shipping_outlined,
-                    title: data.inProgress == null
-                        ? 'No assigned jobs'
-                        : 'Nothing queued',
-                    subtitle: data.inProgress == null
-                        ? 'Your dispatch manager will assign deliveries and pickups here.'
-                        : 'Complete the active job; more will appear here as they\'re assigned.',
-                  )
-                else
-                  for (final d in data.assigned)
-                    _AssignedDeliveryCard(
-                      delivery: d,
-                      blocked: data.inProgress != null,
-                      onTap: () =>
-                          _openAssigned(d, blocked: data.inProgress != null),
-                    ),
-                if (data.recentCompleted.isNotEmpty) ...[
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      const _SectionTitle('RECENT (LAST 7 DAYS)',
-                          AppColors.textSecondaryLight),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () =>
-                            context.push('/driver/reports'),
-                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 14),
-                        label: const Text('Reports'),
-                        style: TextButton.styleFrom(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 28),
-                          tapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
+                Expanded(
+                  child: StreamBuilder<_DriverHomeData>(
+                    stream: ref.watch(driverHomeStreamProvider.stream),
+                    builder: (context, snap) {
+                      if (snap.connectionState == ConnectionState.waiting) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final data = snap.data ??
+                          const _DriverHomeData(assigned: [], inProgress: null, recentCompleted: []);
+                      return RefreshIndicator(
+                        // Pull-to-refresh triggers an actual Supabase fetch (as before): the driver's own jobs
+                        // first, the rest of the organisation's data afterwards in the background.
+                        onRefresh: () async {
+                          await _pullMine(announce: false);
+                          final orgId = ref.read(authControllerProvider).valueOrNull?.organizationId;
+                          if (orgId != null && orgId.isNotEmpty) {
+                            ref.read(supabasePullServiceProvider).pullOrgData(orgId).catchError((_) {});
+                          }
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                          children: [
+                            const _Notices(),
+                            ..._jobArea(data),
+                            if (data.recentCompleted.isNotEmpty) ...[
+                              const SizedBox(height: 22),
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Bi.w('last7', color: DC.ink, urSize: 20, enSize: 12),
+                              ),
+                              for (final d in data.recentCompleted)
+                                _HistoryRow(
+                                  delivery: d,
+                                  onTap: () => context.push('/driver/delivery/${d.id}'),
+                                ),
+                            ],
+                          ],
                         ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () =>
-                            context.push('/driver/history'),
-                        icon: const Icon(Icons.history, size: 14),
-                        label: const Text('History'),
-                        style: TextButton.styleFrom(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 28),
-                          tapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                  const SizedBox(height: 8),
-                  for (final d in data.recentCompleted)
-                    _CompletedDeliveryCard(delivery: d),
-                ] else ...[
-                  // Even when the 7-day window is empty, the driver
-                  // might have older history worth opening.
-                  const SizedBox(height: 20),
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/driver/history'),
-                    icon: const Icon(Icons.history, size: 16),
-                    label: const Text('View all past deliveries'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 42),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/driver/reports'),
-                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                    label: const Text('Delivery reports & PDF export'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 42),
-                    ),
-                  ),
-                ],
+                ),
               ],
             ),
-          );
-        },
+          ),
+          bottomNavigationBar: _HomeBar(
+            onFreeRoute: _openFreeRoute,
+            onHistory: () => context.push('/driver/history'),
+            onReports: () => context.push('/driver/reports'),
+          ),
+        ),
       ),
     );
+  }
+
+  /// The job card: a new job (the first assigned one, large; the others as rows), the running job
+  /// (blue card; the others locked), or a card saying there is no job.
+  List<Widget> _jobArea(_DriverHomeData data) {
+    final running = data.inProgress;
+    if (running != null) {
+      return [
+        _RunningCard(delivery: running, onContinue: () => _openActive(running)),
+        for (final d in data.assigned)
+          _OtherJobRow(delivery: d, locked: true, onTap: () => _openAssigned(d, blocked: true)),
+      ];
+    }
+    if (data.assigned.isEmpty) return const [_NoJobCard()];
+    final first = data.assigned.first;
+    final rest = data.assigned.skip(1).toList();
+    return [
+      _NewJobCard(delivery: first, onOpen: () => _openAssigned(first, blocked: false)),
+      if (rest.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        Bi.w('nextjob', color: DC.ink, urSize: 18, enSize: 11),
+        for (final d in rest)
+          _OtherJobRow(delivery: d, locked: false, onTap: () => _openAssigned(d, blocked: false)),
+      ],
+    ];
   }
 
   Future<void> _openActive(Delivery d) async {
@@ -537,10 +466,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   Future<void> _openAssigned(Delivery d, {required bool blocked}) async {
     if (blocked) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Complete the active delivery before starting another.'),
-        ),
+        SnackBar(content: Text('${urWord('finishfirst')} / ${enWord('finishfirst')}')),
       );
       return;
     }
@@ -562,515 +488,3 @@ class _DriverHomeData {
   });
 }
 
-class _SectionTitle extends StatelessWidget {
-  final String text;
-  final Color color;
-  const _SectionTitle(this.text, this.color);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.0,
-        color: color,
-      ),
-    );
-  }
-}
-
-class _EmptyCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  const _EmptyCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                color: AppColors.warningLight,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              alignment: Alignment.center,
-              child: Icon(icon,
-                  color: AppColors.warningDark, size: 28),
-            ),
-            const SizedBox(height: 12),
-            Text(title,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w700, fontSize: 15)),
-            const SizedBox(height: 4),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context)
-                        .textTheme
-                        .bodyMedium
-                        ?.color
-                        ?.withOpacity(0.65),
-                  ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActiveDeliveryCard extends StatelessWidget {
-  final Delivery delivery;
-  final VoidCallback onTap;
-  const _ActiveDeliveryCard({required this.delivery, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = delivery.stops.isEmpty
-        ? 0.0
-        : (delivery.deliveredCount + delivery.failedCount) /
-            delivery.stops.length;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.warningDark, AppColors.warning],
-          ),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.local_shipping,
-                    color: Colors.white, size: 22),
-                const SizedBox(width: 8),
-                Text(
-                  'Tap to resume · ${delivery.composition}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                const Spacer(),
-                const Icon(Icons.chevron_right, color: Colors.white),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (delivery.isFreeRoute)
-              Row(
-                children: [
-                  Expanded(child: _stat('${delivery.stops.length}', 'VISITS')),
-                  Expanded(
-                    child: _stat(
-                      delivery.startedAt == null ? '-' : DateFormat('hh:mm a').format(delivery.startedAt!),
-                      'STARTED',
-                    ),
-                  ),
-                ],
-              )
-            else
-              Row(
-                children: [
-                  Expanded(
-                    child: _stat('${delivery.stops.length}', 'STOPS'),
-                  ),
-                  Expanded(
-                    child: _stat(
-                      '${delivery.deliveredCount}/${delivery.stops.length}',
-                      'DONE',
-                    ),
-                  ),
-                  Expanded(
-                    child: delivery.hasDeliveries
-                        ? _stat('Rs ${delivery.cashCollected}', 'COLLECTED')
-                        : _stat('${delivery.pickupCount}', 'PICKUPS'),
-                  ),
-                ],
-              ),
-            const SizedBox(height: 12),
-            if (!delivery.isFreeRoute)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress,
-                backgroundColor: Colors.white.withOpacity(0.3),
-                color: Colors.white,
-                minHeight: 6,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _stat(String value, String label) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
-          ),
-        ),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.8,
-            color: Colors.white,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _AssignedDeliveryCard extends StatelessWidget {
-  final Delivery delivery;
-  final bool blocked;
-  final VoidCallback onTap;
-  const _AssignedDeliveryCard({
-    required this.delivery,
-    required this.blocked,
-    required this.onTap,
-  });
-
-  Widget _tag(String text, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.14),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Text(text,
-            style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.4,
-                color: color)),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.borderLight),
-      ),
-      child: Opacity(
-        opacity: blocked ? 0.6 : 1.0,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryLight,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '${delivery.stops.length}',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        delivery.hasDeliveries
-                            ? '${delivery.composition} · Rs ${delivery.cashAmount} to collect'
-                            : delivery.composition,
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 3),
-                      // Composition tags: blue = deliveries, amber = pickups.
-                      Wrap(spacing: 4, children: [
-                        if (delivery.deliveryCount > 0)
-                          _tag('${delivery.deliveryCount} DEL', AppColors.primary),
-                        if (delivery.pickupCount > 0)
-                          _tag('${delivery.pickupCount} PICK', AppColors.warningDark),
-                      ]),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Assigned ${DateFormat('d MMM · HH:mm').format(delivery.createdAt)}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textSecondaryLight,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  blocked ? Icons.lock_outline : Icons.chevron_right,
-                  size: 20,
-                  color: blocked
-                      ? AppColors.textTertiaryLight
-                      : AppColors.textSecondaryLight,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CompletedDeliveryCard extends StatefulWidget {
-  final Delivery delivery;
-  const _CompletedDeliveryCard({required this.delivery});
-
-  @override
-  State<_CompletedDeliveryCard> createState() =>
-      _CompletedDeliveryCardState();
-}
-
-class _CompletedDeliveryCardState extends State<_CompletedDeliveryCard> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final delivery = widget.delivery;
-    final when = delivery.completedAt ?? delivery.createdAt;
-    final isCancelled = delivery.status == DeliveryStatus.cancelled;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.borderLight),
-      ),
-      child: Column(
-        children: [
-          InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Icon(
-                    isCancelled
-                        ? Icons.cancel_outlined
-                        : Icons.check_circle_outline,
-                    size: 20,
-                    color: isCancelled
-                        ? AppColors.danger
-                        : AppColors.success,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isCancelled
-                              ? 'Cancelled · ${delivery.stops.length} stops'
-                              : '${delivery.deliveredCount}/${delivery.stops.length} delivered · Rs ${delivery.cashCollected} collected',
-                          style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          DateFormat('d MMM · HH:mm').format(when),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textSecondaryLight,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
-                    size: 20,
-                    color: AppColors.textSecondaryLight,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded) _expandedDetails(delivery, isCancelled),
-        ],
-      ),
-    );
-  }
-
-  Widget _expandedDetails(Delivery delivery, bool isCancelled) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Divider(height: 16),
-          if (!isCancelled) ...[
-            // Counts bar: small inline summary of outcomes.
-            Row(
-              children: [
-                _miniStat(Icons.check, 'Delivered',
-                    '${delivery.deliveredCount}', AppColors.success),
-                const SizedBox(width: 12),
-                _miniStat(Icons.close, 'Failed',
-                    '${delivery.failedCount}', AppColors.danger),
-                if (delivery.outsideGeofenceCount > 0) ...[
-                  const SizedBox(width: 12),
-                  _miniStat(Icons.location_searching, 'Outside',
-                      '${delivery.outsideGeofenceCount}',
-                      AppColors.warningDark),
-                ],
-              ],
-            ),
-            const SizedBox(height: 10),
-          ],
-          // Stop-by-stop summary. Kept compact — one line per stop, no
-          // photos / full addresses. Tap "Open delivery" to see the
-          // full detail view.
-          for (final stop in delivery.stops)
-            _stopLine(stop, isCancelled: isCancelled),
-          const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: () {
-              GoRouter.of(context)
-                  .push('/driver/delivery/${delivery.id}');
-            },
-            icon: const Icon(Icons.open_in_new, size: 14),
-            label: const Text('Open delivery'),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 0),
-              minimumSize: const Size(0, 32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _miniStat(
-      IconData icon, String label, String value, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 13, color: color),
-        const SizedBox(width: 3),
-        Text(value,
-            style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: color)),
-        const SizedBox(width: 3),
-        Text(label,
-            style: const TextStyle(
-              fontSize: 11,
-              color: AppColors.textSecondaryLight,
-            )),
-      ],
-    );
-  }
-
-  Widget _stopLine(DeliveryStop stop, {required bool isCancelled}) {
-    IconData icon;
-    Color color;
-    switch (stop.status) {
-      case DeliveryStopStatus.delivered:
-        icon = Icons.check_circle;
-        color = AppColors.success;
-        break;
-      case DeliveryStopStatus.failed:
-        icon = Icons.cancel;
-        color = AppColors.danger;
-        break;
-      case DeliveryStopStatus.pending:
-        icon = Icons.remove_circle_outline;
-        color = AppColors.textTertiaryLight;
-        break;
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              stop.customerName,
-              style: const TextStyle(fontSize: 12),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (!isCancelled &&
-              stop.status == DeliveryStopStatus.delivered &&
-              stop.paymentType == PaymentType.cash &&
-              stop.cashReceived != null)
-            Text(
-              'Rs ${stop.cashReceived}',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          if (stop.status == DeliveryStopStatus.failed &&
-              stop.failureReason != null) ...[
-            Flexible(
-              child: Text(
-                stop.failureReason!,
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppColors.danger,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}

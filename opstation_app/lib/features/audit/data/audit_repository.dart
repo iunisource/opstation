@@ -440,6 +440,20 @@ class AuditLogger {
         },
       );
 
+  Future<void> stopOrderChanged({
+    required String deliveryId,
+    required int stops,
+  }) =>
+      _write(
+        entityType: 'delivery',
+        entityId: deliveryId,
+        action: 'update',
+        summary: 'Driver changed the stop order',
+        diff: {
+          'pendingStops': {'new': stops},
+        },
+      );
+
   Future<void> deliveryCompleted({
     required String deliveryId,
     required bool early,

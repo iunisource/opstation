@@ -14,6 +14,7 @@ import 'supabase_sync_service.dart';
 import '../utils/customer_locations.dart';
 import '../utils/receipt_books.dart';
 import '../utils/free_visits.dart';
+import '../utils/stop_order.dart';
 import '../../features/orders/data/field_ordering_cache.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -771,6 +772,8 @@ class SupabasePullService {
     final waiting = {
       for (final s in await (_db.select(_db.deliveryStops)..where((t) => t.syncStatus.equals('pending'))).get()) s.id,
     };
+    // The order a driver gave and the server has not taken yet stays (see StopOrder).
+    final order = await StopOrder.waitingSequences(_db);
     for (final r in rows) {
       if (waiting.contains('${r['id']}')) continue;
       try {
@@ -781,7 +784,7 @@ class SupabasePullService {
           customerId: Value(r['customer_id'] as String? ?? ''), // a free-route visit has none
           customerCode: Value(r['customer_code'] as String? ?? ''),
           customerName: Value(r['customer_name'] as String? ?? ''),
-          sequence: Value(r['sequence'] as int),
+          sequence: Value(order['${r['id']}'] ?? (r['sequence'] as int)),
           itemDescription: Value(r['item_description'] as String? ?? ''),
           amount: Value((r['amount'] as num?)?.round() ?? 0),
           paymentType: Value(r['payment_type'] as String? ?? 'cash'),

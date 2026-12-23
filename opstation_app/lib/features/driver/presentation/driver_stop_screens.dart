@@ -56,8 +56,9 @@ class _ConfirmBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     return Material(
-      color: Colors.white,
+      color: DC.card,
       elevation: 8,
       child: SafeArea(
         top: false,
@@ -104,6 +105,7 @@ class _StopHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: DC.card, borderRadius: BorderRadius.circular(16)),
@@ -124,9 +126,9 @@ class _StopHeader extends StatelessWidget {
                 Text(stop.customerName,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: DC.ink)),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: DC.ink)),
                 if (stop.customerCode.trim().isNotEmpty)
-                  Text(stop.customerCode, style: const TextStyle(fontSize: 13, color: DC.mute)),
+                  Text(stop.customerCode, style: TextStyle(fontSize: 13, color: DC.mute)),
               ],
             ),
           ),
@@ -144,6 +146,7 @@ class _Keypad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     Widget key(String label, {Widget? child, Color? bg, Color? fg}) => Expanded(
           child: Padding(
             padding: const EdgeInsets.all(4),
@@ -155,12 +158,12 @@ class _Keypad extends StatelessWidget {
                   onKey(label);
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: bg ?? Colors.white,
+                  backgroundColor: bg ?? DC.card,
                   foregroundColor: fg ?? DC.ink,
                   elevation: 0,
                   padding: EdgeInsets.zero,
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14), side: const BorderSide(color: DC.grey, width: 1.5)),
+                      borderRadius: BorderRadius.circular(14), side: BorderSide(color: DC.grey, width: 1.5)),
                 ),
                 child: child ?? Text(label, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
               ),
@@ -266,6 +269,7 @@ class _DeliveredScreenState extends ConsumerState<DeliveredScreen> {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final stop = widget.stop;
     final amountNow = int.tryParse(_amount) ?? 0;
     final shortBy = _isCash && _amount.isNotEmpty && amountNow < stop.amount ? stop.amount - amountNow : 0;
@@ -294,9 +298,9 @@ class _DeliveredScreenState extends ConsumerState<DeliveredScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(children: [
-                      const Icon(Icons.payments, size: 30, color: DC.ink),
+                      const Icon(Icons.payments, size: 30, color: DC.dk),
                       const SizedBox(width: 10),
-                      Expanded(child: Bi.w('cashgot', color: DC.ink, urSize: 20, enSize: 13)),
+                      Expanded(child: Bi.w('cashgot', color: DC.dk, urSize: 20, enSize: 13)),
                     ]),
                     const SizedBox(height: 6),
                     SizedBox(
@@ -306,7 +310,7 @@ class _DeliveredScreenState extends ConsumerState<DeliveredScreen> {
                         alignment: Alignment.centerLeft,
                         child: Text(
                           _amount.isEmpty ? 'Rs —' : rs(amountNow),
-                          style: const TextStyle(fontSize: 52, fontWeight: FontWeight.w900, color: DC.ink),
+                          style: const TextStyle(fontSize: 52, fontWeight: FontWeight.w900, color: DC.dk),
                         ),
                       ),
                     ),
@@ -332,7 +336,7 @@ class _DeliveredScreenState extends ConsumerState<DeliveredScreen> {
                               _editing = false;
                             }),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: DC.ink,
+                              backgroundColor: DC.dk,
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 6),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -351,13 +355,13 @@ class _DeliveredScreenState extends ConsumerState<DeliveredScreen> {
                               _fresh = true;
                             }),
                             style: OutlinedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: DC.ink,
+                              backgroundColor: DC.card,
+                              foregroundColor: DC.dk,
                               padding: const EdgeInsets.symmetric(horizontal: 6),
-                              side: const BorderSide(color: DC.ink, width: 2),
+                              side: const BorderSide(color: DC.dk, width: 2),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
-                            child: Bi.w('change', color: DC.ink, urSize: 18, enSize: 12, align: TextAlign.center),
+                            child: Bi.w('change', color: DC.dk, urSize: 18, enSize: 12, align: TextAlign.center),
                           ),
                         ),
                       ),
@@ -460,7 +464,7 @@ class _NotDoneScreenState extends ConsumerState<NotDoneScreen> {
     return Padding(
       padding: const EdgeInsets.all(5),
       child: Material(
-        color: on ? const Color(0xFFFFEBEB) : Colors.white,
+        color: on ? (DC.dark ? const Color(0x33C81E1E) : const Color(0xFFFFEBEB)) : DC.card,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
@@ -495,6 +499,7 @@ class _NotDoneScreenState extends ConsumerState<NotDoneScreen> {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final stop = widget.stop;
     final other = _selected == 'Other';
     final ready = _reasonOk && _photos.isNotEmpty;
@@ -528,7 +533,7 @@ class _NotDoneScreenState extends ConsumerState<NotDoneScreen> {
             Padding(
               padding: const EdgeInsets.all(5),
               child: Material(
-                color: other ? const Color(0xFFFFEBEB) : Colors.white,
+                color: other ? (DC.dark ? const Color(0x33C81E1E) : const Color(0xFFFFEBEB)) : DC.card,
                 borderRadius: BorderRadius.circular(16),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(16),
@@ -541,7 +546,7 @@ class _NotDoneScreenState extends ConsumerState<NotDoneScreen> {
                       border: Border.all(color: other ? DC.red : DC.grey, width: other ? 3 : 2),
                     ),
                     child: Row(children: [
-                      const Icon(Icons.edit, size: 36, color: DC.ink),
+                      Icon(Icons.edit, size: 36, color: DC.ink),
                       const SizedBox(width: 14),
                       Expanded(child: Bi.w('r_other', color: DC.ink, urSize: 19, enSize: 12)),
                       if (other) const Icon(Icons.check_circle, size: 28, color: DC.red),
@@ -563,7 +568,7 @@ class _NotDoneScreenState extends ConsumerState<NotDoneScreen> {
                   decoration: InputDecoration(
                     hintText: '${urWord('describe')} / ${enWord('describe')}',
                     filled: true,
-                    fillColor: Colors.white,
+                    fillColor: DC.card,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
@@ -625,6 +630,7 @@ class _StopSavedScreenState extends State<StopSavedScreen> {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final bad = widget.kind == SavedKind.notDone;
     final bg = bad ? DC.red : DC.green;
     final word = switch (widget.kind) {
@@ -661,9 +667,9 @@ class _StopSavedScreenState extends State<StopSavedScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
                         decoration: BoxDecoration(color: DC.yellow, borderRadius: BorderRadius.circular(16)),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.payments, size: 32, color: DC.ink),
+                          const Icon(Icons.payments, size: 32, color: DC.dk),
                           const SizedBox(width: 10),
-                          Text(rs(cash), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: DC.ink)),
+                          Text(rs(cash), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: DC.dk)),
                         ]),
                       ),
                     ],
@@ -688,4 +694,65 @@ Route<T> savedRoute<T>(BuildContext context, Widget page) {
     pageBuilder: (_, __, ___) => page,
     transitionsBuilder: (_, anim, __, child) => reduce ? child : FadeTransition(opacity: anim, child: child),
   );
+}
+
+/// A short full-screen message in one colour with a big icon and a word (about [ms] milliseconds;
+/// tap to close at once). Used for "order changed" (blue) and "new job arrived" (blue, truck).
+class FlashScreen extends StatefulWidget {
+  final Color bg;
+  final IconData icon;
+  final String wordKey;
+  final int ms;
+  const FlashScreen({super.key, required this.bg, required this.icon, required this.wordKey, this.ms = 1200});
+
+  @override
+  State<FlashScreen> createState() => _FlashScreenState();
+}
+
+class _FlashScreenState extends State<FlashScreen> {
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer(Duration(milliseconds: widget.ms), () {
+      if (mounted) Navigator.of(context).maybePop();
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    DC.sync(context);
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(context).maybePop(),
+        child: Scaffold(
+          backgroundColor: widget.bg,
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(widget.icon, size: 140, color: Colors.white),
+                    const SizedBox(height: 20),
+                    Bi.w(widget.wordKey, color: Colors.white, urSize: 34, enSize: 18, align: TextAlign.center),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

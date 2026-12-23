@@ -17,6 +17,7 @@ import '../supabase/supabase_sync_service.dart';
 import 'connectivity_service.dart';
 import 'trip_stops_synced.dart';
 import '../utils/free_visits.dart';
+import '../utils/stop_order.dart';
 import '../../features/reports/services/nominatim_client.dart';
 import '../../features/surveyor/services/survey_audit_service.dart';
 import '../../features/surveyor/services/survey_location_service.dart';
@@ -537,6 +538,10 @@ class SyncController extends Notifier<SyncStatus> {
         }
       }
 
+      try {
+        await StopOrder.pushWaiting(_db, _supabase.pushStopSequence);
+      } catch (_) {}
+
       await _pushIntelligencePending();
 
       state = state.copyWith(
@@ -621,6 +626,12 @@ class SyncController extends Notifier<SyncStatus> {
 
       await _refreshCounts();
       if (!_currentlyOnline) return;
+
+      // The order a driver gave to a job's pending stops, if it has not reached the server yet:
+      // only the sequence column is sent (never the whole row, so no customer SMS fires again).
+      try {
+        await StopOrder.pushWaiting(_db, _supabase.pushStopSequence);
+      } catch (_) {}
 
       // Push locally-edited customers (location capture, create, update, active
       // toggle) before visits. Mirrors the visit dirty-flag pattern so customer

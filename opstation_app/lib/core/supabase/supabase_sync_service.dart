@@ -329,6 +329,19 @@ class SupabaseSyncService {
     }).timeout(_pushLimit);
   }
 
+  /// Sends ONLY the sequence of one stop (an update by id): the driver's new order. Not an upsert
+  /// of the whole row, so nothing the office changed meanwhile is overwritten. Returns false when
+  /// the server accepted the call but changed no row (refused by its rules, or the stop is gone).
+  Future<bool> pushStopSequence(String stopId, int sequence) async {
+    final rows = await _client
+        .from('delivery_stops')
+        .update({'sequence': sequence})
+        .eq('id', stopId)
+        .select('id')
+        .timeout(_pushLimit);
+    return (rows as List).isNotEmpty;
+  }
+
   /// Push a locally-captured field order. Sends ONLY the columns the online
   /// path sends (DB defaults created_at/totals) so offline orders are
   /// indistinguishable from online ones in the web field-orders queue.

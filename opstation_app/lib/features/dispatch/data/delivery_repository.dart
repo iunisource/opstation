@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/delivery_locations.dart';
+import '../../../core/utils/stop_order.dart';
 import '../../../core/supabase/supabase_sync_service.dart';
 import '../../../core/database/app_database_provider.dart';
 import '../../auth/providers/auth_controller.dart';
@@ -758,6 +759,48 @@ class DeliveryRepository {
       await _pushDeliveryStopsForDelivery(deliveryId);
     });
     await _recordLocation(deliveryId, isStart: false, lat: lat, lng: lng, accuracy: accuracy);
+  }
+
+  /// The driver's own order for the PENDING stops of a job. [pendingIdsInOrder] lists every pending
+  /// stop of the job, first to last as the driver wants them. They share out the sequence values the
+  /// pending stops already hold (so finished stops, whose rows are never touched, keep their places).
+  /// One local transaction; the server is told in the background, only the sequence column of the
+  /// changed stops (see [StopOrder]). Works offline and never waits for the network.
+  /// Returns false when nothing needed to change.
+  Future<bool> saveStopOrder(String deliveryId, List<String> pendingIdsInOrder) async {
+    final rows = await (_db.select(_db.deliveryStops)
+          ..where((t) => t.deliveryId.equals(deliveryId) & t.status.equals('pending'))
+          ..orderBy([(t) => OrderingTerm.asc(t.sequence)]))
+        .get();
+    if (rows.length != pendingIdsInOrder.length ||
+        !rows.map((r) => r.id).toSet().containsAll(pendingIdsInOrder)) {
+      throw StateError('The stops changed while you were ordering them. Open the order again.');
+    }
+    var values = [for (final r in rows) r.sequence]..sort();
+    // Equal values cannot say who comes first: number them from the lowest instead.
+    if (values.toSet().length != values.length) {
+      values = [for (var i = 0; i < values.length; i++) values.first + i];
+    }
+    final current = {for (final r in rows) r.id: r.sequence};
+    final changed = <String, int>{};
+    for (var i = 0; i < pendingIdsInOrder.length; i++) {
+      final id = pendingIdsInOrder[i];
+      if (current[id] != values[i]) changed[id] = values[i];
+    }
+    if (changed.isEmpty) return false;
+    await _db.transaction(() async {
+      for (final e in changed.entries) {
+        // sync_status is NOT touched: that queue sends whole rows (and fires the customer SMS).
+        await (_db.update(_db.deliveryStops)..where((t) => t.id.equals(e.key)))
+            .write(DeliveryStopsCompanion(sequence: Value(e.value)));
+      }
+      await StopOrder.put(_db, deliveryId, changed);
+    });
+    final sync = _sync;
+    if (sync != null) {
+      _inBackground(() => StopOrder.pushWaiting(_db, sync.pushStopSequence));
+    }
+    return true;
   }
 
   /// Returns the one delivery currently in progress for [driverId], or

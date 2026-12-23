@@ -10,6 +10,7 @@ import '../../auth/providers/auth_controller.dart';
 enum DriverLang { both, urdu, english }
 
 const _urduFont = 'NotoNastaliqUrdu';
+const kUrduFont = _urduFont;
 
 /// Loads the bundled Noto Nastaliq Urdu font once (an asset, so it also works offline).
 final driverFontProvider = FutureProvider<bool>((ref) async {
@@ -64,11 +65,11 @@ final driverLangProvider = NotifierProvider<DriverLangController, DriverLang>(Dr
 /// Everyday words, [Urdu, English]. Failure reasons are SAVED in English with the same text as
 /// before; this only changes what is shown.
 const Map<String, List<String>> kDriverWords = {
-  'job': ['کام', 'Job'],
+  'job': ['ٹرپ', 'Job'],
   'delivery': ['ڈیلیوری دینی ہے', 'Delivery'],
   'pickup': ['مال اٹھانا ہے', 'Pickup'],
   'maps': ['لوکیشن دیکھیں', 'Open in Maps'],
-  'noaddr': ['ایڈریس نہیں ہے', 'No address saved'],
+  'noaddr': ['لوکیشن نہیں ہے', 'No address saved'],
   'takecash': ['کیش لینا ہے', 'Take cash'],
   'credit': ['ادھار، کیش نہیں لینا', 'Credit, take no cash'],
   'nopay': ['کیش نہیں لینا', 'No payment'],
@@ -78,10 +79,10 @@ const Map<String, List<String>> kDriverWords = {
   'next': ['اگلا اسٹاپ', 'Next stop'],
   'others': ['باقی اسٹاپ', 'Other stops'],
   'finished': ['پچھلے اسٹاپ', 'Finished stops'],
-  'slidestart': ['کام شروع کریں', 'Slide to start job'],
+  'slidestart': ['ٹرپ شروع کریں', 'Slide to start job'],
   'scanstart': ['گاڑی کا کیو آر اسکین کریں', 'Scan vehicle QR to start job'],
-  'slideend': ['کام ختم کریں', 'Slide to end job'],
-  'endnow': ['ابھی کام ختم کریں', 'Slide to end now'],
+  'slideend': ['ٹرپ ختم کریں', 'Slide to end job'],
+  'endnow': ['ٹرپ ابھی ختم کریں', 'Slide to end now'],
   'cashgot': ['کتنا کیش ملا؟', 'Cash received'],
   'full': ['پورا کیش', 'Full amount'],
   'change': ['رقم تبدیل کریں', 'Change amount'],
@@ -103,16 +104,62 @@ const Map<String, List<String>> kDriverWords = {
   'r_veh': ['گاڑی خراب ہو گئی', 'Vehicle issue'],
   'r_other': ['کوئی اور وجہ', 'Other'],
   'describe': ['کیا مسئلہ ہوا؟', 'Describe what happened'],
-  'endedearly': ['کام پہلے ختم کر دیا', 'Job ended early by driver'],
-  'jobdone': ['کام مکمل ہو گیا', 'Job completed'],
+  'endedearly': ['ٹرپ پہلے ختم کر دیا', 'Job ended early by driver'],
+  'jobdone': ['ٹرپ مکمل ہو گیا', 'Job completed'],
   'totalcash': ['کل کیش', 'Cash collected (whole job)'],
   'cashone': ['کیش ملا', 'Cash collected (one stop)'],
   'far': ['دکان سے دور', 'Far from shop'],
   'nogps': ['لوکیشن نہیں ملی', 'No GPS'],
   'visited': ['وزٹ ہو گیا', 'Visited'],
   'cancelled': ['کینسل ہو گیا', 'Cancelled'],
-  'language': ['زبان چنیں', 'Language'],
+  'language': ['زبان', 'Language'],
+  // ---- job screen: call, listen, search, order
+  'call': ['کال کریں', 'Call'],
+  'nonum': ['نمبر نہیں', 'No number'],
+  'listen': ['سنیں', 'Listen'],
+  'nourdu': ['اردو آواز فون میں نہیں ہے', 'Urdu voice is not installed'],
+  'search': ['ڈھونڈیں', 'Search'],
+  'searchhint': ['دکان کا نام یا نمبر', 'Shop name or number'],
+  'notfound': ['نہیں ملا', 'Nothing found'],
+  'order': ['ترتیب', 'Order'],
+  'changeorder': ['ترتیب بدلیں', 'Change order'],
+  'holddrag': ['پکڑ کر اوپر نیچے کریں', 'Hold and drag up or down'],
+  'saveorder': ['ترتیب محفوظ کریں', 'Save order'],
+  'ordersaved': ['ترتیب بدل گئی', 'Order changed'],
+  // ---- home screen
+  'hi': ['السلام علیکم', 'Hi'],
+  'newjob': ['نیا ٹرپ', 'New job'],
+  'openjob': ['ٹرپ کھولیں', 'Open job'],
+  'jobrunning': ['ٹرپ جاری ہے', 'Job running'],
+  'continue': ['آگے چلیں', 'Continue'],
+  'nojob': ['ابھی کوئی ٹرپ نہیں', 'No job right now'],
+  'nojobsub': ['نیا ٹرپ یہاں نظر آئے گا', 'New jobs will show here'],
+  'nextjob': ['اگلا ٹرپ', 'Next job'],
+  'finishfirst': ['پہلے یہ ٹرپ مکمل کریں', 'Finish the running job first'],
+  'newjobin': ['نیا ٹرپ آ گیا', 'New job assigned'],
+  'last7': ['پچھلے 7 دن', 'Last 7 days'],
+  'freeroute': ['فری روٹ', 'Free route'],
+  'history': ['پچھلے ٹرپ', 'History'],
+  'reports': ['رپورٹس', 'Reports'],
+  'settings': ['سیٹنگز', 'Settings'],
+  'sound': ['آواز', 'Sound'],
+  'darkmode': ['ڈارک موڈ', 'Dark mode'],
+  'signout': ['لاگ آؤٹ', 'Sign out'],
+  'setpass': ['اپنا پاس ورڈ بنائیں', 'Set your own password'],
+  'signin': ['دوبارہ سائن اِن کریں', 'Sign in again'],
+  'updateapp': ['ایپ اپڈیٹ کریں', 'Update the app'],
+  'locon': ['لوکیشن آن کریں', 'Turn on location'],
+  'locwhy': ['لوکیشن صرف اسٹاپ مارک کرتے وقت لی جاتی ہے', 'Taken only when you mark a stop'],
+  'allow': ['اجازت دیں', 'Allow'],
+  'notnow': ['ابھی نہیں', 'Maybe later'],
+  'deliveriesn': ['ڈیلیوری', 'Deliveries'],
+  'pickupsn': ['پک اپ', 'Pickups'],
+  'cashtotal': ['کل کیش', 'Cash to take'],
+  'assignedat': ['ملا', 'Assigned'],
+  'visitsn': ['وزٹ', 'Visits'],
+  'startedat': ['شروع', 'Started'],
 };
+
 
 /// The English text a failure reason is saved as -> its word key.
 const Map<String, String> kReasonKeys = {
@@ -129,8 +176,8 @@ const Map<String, String> kReasonKeys = {
 String urWord(String k) => kDriverWords[k]?[0] ?? k;
 String enWord(String k) => kDriverWords[k]?[1] ?? k;
 
-/// "Rs 12,500".
-String rs(num n) {
+/// "12,500".
+String commas(num n) {
   final neg = n < 0;
   final s = n.abs().round().toString();
   final b = StringBuffer();
@@ -138,8 +185,11 @@ String rs(num n) {
     if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
     b.write(s[i]);
   }
-  return '${neg ? '-' : ''}Rs $b';
+  return '${neg ? '-' : ''}$b';
 }
+
+/// "Rs 12,500".
+String rs(num n) => 'Rs ${commas(n)}';
 
 /// A label in the driver's language: Urdu large and English small (or one of them alone).
 /// The layout stays left to right in all three; only the Urdu text itself runs right to left.

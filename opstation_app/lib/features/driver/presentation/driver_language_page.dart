@@ -10,6 +10,7 @@ class DriverLanguagePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    DC.sync(context);
     ref.watch(driverFontProvider);
     final current = ref.watch(driverLangProvider);
 
@@ -52,7 +53,7 @@ class DriverLanguagePage extends ConsumerWidget {
       return Padding(
         padding: const EdgeInsets.only(bottom: 14),
         child: Material(
-          color: Colors.white,
+          color: DC.card,
           borderRadius: BorderRadius.circular(18),
           child: InkWell(
             borderRadius: BorderRadius.circular(18),
@@ -69,7 +70,7 @@ class DriverLanguagePage extends ConsumerWidget {
                   Row(children: [
                     Icon(on ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 30, color: on ? DC.blue : DC.mute),
                     const SizedBox(width: 12),
-                    Expanded(child: Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DC.ink))),
+                    Expanded(child: Text(title, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DC.ink))),
                     if (on) const Icon(Icons.check_circle, size: 28, color: DC.blue),
                   ]),
                   const SizedBox(height: 12),

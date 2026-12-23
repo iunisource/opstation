@@ -14,21 +14,22 @@ class BadgedIcon extends StatelessWidget {
   final IconData icon;
   final IconData? badge;
   final double size;
-  final Color color;
-  final Color badgeBg;
+  final Color? color; // null: the screen's text colour (follows light / dark)
+  final Color? badgeBg;
   final Color badgeFg;
   const BadgedIcon({
     super.key,
     required this.icon,
     this.badge,
     this.size = 28,
-    this.color = DC.ink,
-    this.badgeBg = DC.ink,
+    this.color,
+    this.badgeBg,
     this.badgeFg = Colors.white,
   });
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final bd = size * 0.52;
     return SizedBox(
       width: size * 1.22,
@@ -36,7 +37,7 @@ class BadgedIcon extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(left: 0, top: 0, child: Icon(icon, size: size, color: color)),
+          Positioned(left: 0, top: 0, child: Icon(icon, size: size, color: color ?? DC.ink)),
           if (badge != null)
             Positioned(
               right: 0,
@@ -44,7 +45,7 @@ class BadgedIcon extends StatelessWidget {
               child: Container(
                 width: bd,
                 height: bd,
-                decoration: BoxDecoration(color: badgeBg, shape: BoxShape.circle),
+                decoration: BoxDecoration(color: badgeBg ?? DC.ink, shape: BoxShape.circle),
                 child: Icon(badge, size: bd * 0.7, color: badgeFg),
               ),
             ),
@@ -61,14 +62,15 @@ enum GoodsBadge { delivered, pickup, notDone }
 class GoodsIcon extends StatelessWidget {
   final GoodsBadge badge;
   final double size;
-  final Color color;
+  final Color? color; // null: the screen's text colour (follows light / dark)
 
   /// On a coloured background the badge is white with a coloured mark.
   final bool onDark;
-  const GoodsIcon({super.key, required this.badge, this.size = 28, this.color = DC.ink, this.onDark = false});
+  const GoodsIcon({super.key, required this.badge, this.size = 28, this.color, this.onDark = false});
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final (icon, bg) = switch (badge) {
       GoodsBadge.delivered => (Icons.check, DC.green),
       GoodsBadge.pickup => (Icons.arrow_upward, DC.purple),
@@ -97,6 +99,7 @@ class PodPhotoBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     final full = paths.length >= maxPhotos;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -155,7 +158,7 @@ class PodPhotoBlock extends StatelessWidget {
                             child: Container(
                               width: 32,
                               height: 32,
-                              decoration: const BoxDecoration(color: DC.black, shape: BoxShape.circle),
+                              decoration: BoxDecoration(color: DC.black, shape: BoxShape.circle),
                               child: const Icon(Icons.close, size: 20, color: Colors.white),
                             ),
                           ),
@@ -214,6 +217,7 @@ class CoordsButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     return GestureDetector(
       onTap: () => _copy(context),
       onLongPress: () => _openMaps(context),
@@ -260,6 +264,7 @@ class SettledPhotoStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     return SizedBox(
       height: _size,
       child: ListView.separated(
@@ -350,6 +355,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
 
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(

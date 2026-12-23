@@ -27,25 +27,56 @@ class TtsService {
   /// lacks that voice it's ignored and the default voice is used. Identical
   /// messages within a few seconds are dropped so a push + realtime pair that
   /// both fire don't speak twice.
-  Future<void> speak(String text, {String lang = 'en-US'}) async {
+  ///
+  /// [force] always plays (a button the user tapped): it skips that "same text within 6 seconds"
+  /// rule. [strict] never falls back to another voice: when the phone has no voice for [lang] it
+  /// speaks nothing and returns false (an Urdu text is not read with an English voice).
+  /// Returns true when it spoke (or the message was dropped as a repeat), false when strict found
+  /// no voice. With awaitSpeakCompletion on, the future completes when the speech has ended.
+  Future<bool> speak(String text,
+      {String lang = 'en-US', bool force = false, bool strict = false}) async {
     final now = DateTime.now();
-    if (_lastMsg == text &&
+    if (!force &&
+        _lastMsg == text &&
         _lastAt != null &&
         now.difference(_lastAt!) < const Duration(seconds: 6)) {
-      return;
+      return true;
     }
     _lastMsg = text;
     _lastAt = now;
     try {
       await _ensureInit();
       try {
-        await _tts.setLanguage(lang);
+        final r = await _tts.setLanguage(lang);
+        if (strict && !(r == 1 || r == true)) return false;
       } catch (_) {
-        // Fall back to the engine default voice.
+        // Fall back to the engine default voice (not when strict).
+        if (strict) return false;
       }
       await _tts.stop();
       await _tts.speak(text);
+      return true;
+    } catch (_) {
+      return !strict;
+    }
+  }
+
+  /// Stops speaking at once.
+  Future<void> stop() async {
+    try {
+      await _tts.stop();
     } catch (_) {}
+  }
+
+  /// Whether the phone has a voice for [lang] (e.g. ur-PK).
+  Future<bool> hasVoice(String lang) async {
+    try {
+      await _ensureInit();
+      final r = await _tts.isLanguageAvailable(lang);
+      return r == true || r == 1;
+    } catch (_) {
+      return false;
+    }
   }
 }
 

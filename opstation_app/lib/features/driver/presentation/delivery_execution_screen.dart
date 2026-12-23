@@ -8,12 +8,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/services/device_gps_service.dart';
 import '../../../core/services/sound_controller.dart';
+import '../../../core/services/tts_service.dart';
 import '../../../shared/widgets/slide_to_confirm.dart';
 import 'delivery_bottom_action.dart';
-import 'driver_language_page.dart';
 import 'driver_stop_screens.dart';
 import '../ui/driver_colors.dart';
 import '../ui/driver_i18n.dart';
+import '../ui/driver_job_widgets.dart';
 import '../ui/driver_widgets.dart';
 import 'vehicle_scan_flow.dart';
 import '../services/vehicle_scan_service.dart';
@@ -28,8 +29,10 @@ import '../../dispatch/pdf/delivery_pdf_builder.dart';
 import '../services/driver_report_context_builder.dart';
 import '../../../shared/widgets/generating_overlay.dart';
 import '../../uploads/data/upload_queue_repository.dart';
-import '../../../core/services/sms_service.dart';
 import '../../../core/database/app_database_provider.dart';
+
+part 'driver_search_page.dart';
+part 'driver_order_page.dart';
 
 /// The stop-by-stop execution view for a driver.
 ///
@@ -67,6 +70,21 @@ class _DeliveryExecutionScreenState
   /// customer edits is acceptable at this granularity.
   Map<String, Customer> _customerIndex = const {};
 
+  final _scroll = ScrollController();
+  late final TtsService _tts = ref.read(ttsProvider);
+  String? _speakingText; // the sentence being read aloud (shown in the black strip)
+  bool _speakingUrdu = false;
+  int _speakToken = 0; // a newer Listen / a stop makes an older one's end ignored
+  bool? _urduVoice; // does the phone have an Urdu voice? (null = not checked yet)
+
+  @override
+  void dispose() {
+    _speakToken++;
+    _tts.stop();
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -99,7 +117,165 @@ class _DeliveryExecutionScreenState
     );
     if (fresh != null && mounted && fresh != _scanStart)
       setState(() => _scanStart = fresh);
+    _checkVoice();
   }
+
+  // ───────────── Listen (reads the stop aloud) ─────────────
+
+  Future<void> _checkVoice() async {
+    final ok = await _tts.hasVoice('ur-PK');
+    if (mounted && _urduVoice != ok) setState(() => _urduVoice = ok);
+  }
+
+  /// Stops reading at once (the driver changed stop, marked it, opened another page or left).
+  void _stopSpeech() {
+    _speakToken++;
+    _tts.stop();
+    if (_speakingText != null && mounted) setState(() => _speakingText = null);
+  }
+
+  void _setCurrent(String id) {
+    _stopSpeech();
+    setState(() => _currentId = id);
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// What is read aloud for a stop: delivery or pickup, shop name, the cash to take (or credit, or no
+  /// payment), then the office note. The same sentence is shown in the black strip.
+  String _sentence(DeliveryStop s, bool urdu) {
+    final pickup = s.isPickup;
+    final cash = !pickup && s.paymentType == PaymentType.cash && s.amount > 0;
+    final credit = !pickup && s.paymentType == PaymentType.credit;
+    final note = (s.driverNote ?? '').trim();
+    final amount = commas(s.amount);
+    if (urdu) {
+      return [
+        pickup ? 'مال اٹھانا ہے۔' : 'ڈیلیوری دینی ہے۔',
+        '${s.customerName}۔',
+        if (cash)
+          '$amount روپے کیش لینا ہے۔'
+        else if (credit)
+          'ادھار ہے، کیش نہیں لینا۔'
+        else
+          'کیش نہیں لینا۔',
+        if (note.isNotEmpty) 'دفتر کا پیغام۔ $note',
+      ].join(' ');
+    }
+    return [
+      pickup ? 'Pickup.' : 'Delivery.',
+      '${s.customerName}.',
+      if (cash)
+        'Collect $amount rupees cash.'
+      else if (credit)
+        'Credit. Do not collect cash.'
+      else
+        'No payment to collect.',
+      if (note.isNotEmpty) 'Office note. $note',
+    ].join(' ');
+  }
+
+  /// A tap on Listen always plays (it skips the "same text within 6 seconds" rule). Urdu is read only
+  /// with an Urdu voice: without one nothing is read and the driver is told.
+  Future<void> _onListen(DeliveryStop stop) async {
+    final urdu = ref.read(driverLangProvider) != DriverLang.english;
+    if (urdu && _urduVoice == false) {
+      _snack('${urWord('nourdu')} / ${enWord('nourdu')}');
+      return;
+    }
+    final text = _sentence(stop, urdu);
+    final token = ++_speakToken;
+    setState(() {
+      _speakingText = text;
+      _speakingUrdu = urdu;
+    });
+    final ok = await _tts.speak(
+      text,
+      lang: urdu ? 'ur-PK' : 'en-US',
+      force: true,
+      strict: urdu,
+    );
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _urduVoice = false;
+        if (token == _speakToken) _speakingText = null;
+      });
+      _snack('${urWord('nourdu')} / ${enWord('nourdu')}');
+      return;
+    }
+    if (token == _speakToken) setState(() => _speakingText = null);
+  }
+
+  /// Opens the phone's dialer with the customer's saved number (it never dials by itself).
+  Future<void> _call(DeliveryStop stop) async {
+    final phone = stop.isPickup ? '' : (_customerFor(stop.customerId)?.phone ?? '').trim();
+    if (phone.isEmpty) return;
+    try {
+      final ok = await launchUrl(Uri(scheme: 'tel', path: phone));
+      if (!ok) _snack('Could not open the dialer');
+    } catch (_) {
+      _snack('Could not open the dialer');
+    }
+  }
+
+  // ───────────── Search and change order ─────────────
+
+  Future<void> _openSearch(Delivery d) async {
+    _stopSpeech();
+    final picked = await Navigator.of(context).push<DeliveryStop>(
+      MaterialPageRoute<DeliveryStop>(
+        builder: (_) => _SearchPage(
+          delivery: d,
+          customers: _customerIndex,
+          numberOf: _numberOf,
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked.status == DeliveryStopStatus.pending) {
+      _setCurrent(picked.id);
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+      }
+    } else {
+      _showDetails(picked);
+    }
+  }
+
+  /// Only the job's own driver, while it is assigned or running, with at least 2 stops still to do.
+  bool _canReorder(Delivery d) {
+    final user = ref.read(authControllerProvider).valueOrNull;
+    return user != null &&
+        user.id == d.driverId &&
+        !d.isFreeRoute &&
+        (d.status == DeliveryStatus.assigned ||
+            d.status == DeliveryStatus.inProgress) &&
+        d.stops.where((s) => s.status == DeliveryStopStatus.pending).length >= 2;
+  }
+
+  Future<void> _openOrder(Delivery d) async {
+    _stopSpeech();
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => _OrderPage(delivery: d, numberOf: _numberOf),
+      ),
+    );
+    if (changed == true && mounted) {
+      setState(() => _currentId = null); // the first pending stop in the new order is current
+      await _reload();
+    }
+  }
+
 
   /// Triggered by the slide-to-start at the bottom of an assigned
   /// delivery. Flips status to in_progress and plays the route-start
@@ -246,6 +422,7 @@ class _DeliveryExecutionScreenState
   }
 
   Future<void> _handleMarkDelivered(DeliveryStop stop) async {
+    _stopSpeech();
     final result = await Navigator.of(context).push<DeliveredResult>(
       MaterialPageRoute<DeliveredResult>(
         builder: (_) => DeliveredScreen(
@@ -333,6 +510,7 @@ class _DeliveryExecutionScreenState
   }
 
   Future<void> _handleMarkFailed(DeliveryStop stop) async {
+    _stopSpeech();
     final result = await Navigator.of(context).push<FailedResult>(
       MaterialPageRoute<FailedResult>(
         builder: (_) => NotDoneScreen(
@@ -598,14 +776,9 @@ class _DeliveryExecutionScreenState
     return pending.first; // the current stop is the first pending one
   }
 
-  Future<void> _openLanguage() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const DriverLanguagePage()));
-  }
-
   @override
   Widget build(BuildContext context) {
+    DC.sync(context);
     if (_loading) {
       return const Scaffold(
         appBar: null,
@@ -636,14 +809,15 @@ class _DeliveryExecutionScreenState
     final done = d.status == DeliveryStatus.completed;
     final cancelled = d.status == DeliveryStatus.cancelled;
 
-    return Directionality(
+    return DriverScope(
+      child: Directionality(
       textDirection: TextDirection.ltr,
       child: Scaffold(
         backgroundColor: DC.bg,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: DC.card,
           foregroundColor: DC.ink,
-          surfaceTintColor: Colors.white,
+          surfaceTintColor: DC.card,
           toolbarHeight: 68,
           leading: const BackButton(),
           title: d.isFreeRoute
@@ -656,12 +830,17 @@ class _DeliveryExecutionScreenState
                 )
               : Bi.w('job', color: DC.ink, urSize: 22, enSize: 12),
           actions: [
-            IconButton(
-              icon: const Icon(Icons.translate, size: 28),
-              tooltip: 'زبان / Language',
-              constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
-              onPressed: _openLanguage,
+            _BarButton(
+              icon: Icons.search,
+              k: 'search',
+              onTap: () => _openSearch(d),
             ),
+            if (!done && _canReorder(d))
+              _BarButton(
+                icon: Icons.swap_vert,
+                k: 'order',
+                onTap: () => _openOrder(d),
+              ),
             if (done)
               IconButton(
                 icon: const Icon(Icons.picture_as_pdf_outlined, size: 28),
@@ -669,11 +848,13 @@ class _DeliveryExecutionScreenState
                 constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
                 onPressed: () => _exportPdf(d),
               ),
+            const SizedBox(width: 4),
           ],
         ),
         body: RefreshIndicator(
           onRefresh: _reload,
           child: ListView(
+            controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
@@ -682,7 +863,7 @@ class _DeliveryExecutionScreenState
                   padding: const EdgeInsets.all(12),
                   margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: DC.card,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: DC.red, width: 2),
                   ),
@@ -693,7 +874,7 @@ class _DeliveryExecutionScreenState
                       Expanded(
                         child: Text(
                           _startError!,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 14,
                             color: DC.ink,
                             fontWeight: FontWeight.w600,
@@ -706,12 +887,12 @@ class _DeliveryExecutionScreenState
               if (done) _EndPanel(d: d),
               if (cancelled) const _EndPanel.cancelled(),
               if (stops.isNotEmpty) ...[
-                _Road(
+                JobRoad(
                   stops: stops,
                   currentId: current?.id,
                   onTap: (s) {
                     if (s.status == DeliveryStopStatus.pending) {
-                      setState(() => _currentId = s.id);
+                      _setCurrent(s.id);
                     } else {
                       _showDetails(s);
                     }
@@ -719,7 +900,7 @@ class _DeliveryExecutionScreenState
                 ),
                 const SizedBox(height: 12),
               ],
-              _Counters(d: d),
+              JobCounters(d: d),
               if (d.outsideGeofenceCount > 0 || d.noLocationCount > 0)
                 _FarLine(d: d),
               const SizedBox(height: 14),
@@ -729,6 +910,13 @@ class _DeliveryExecutionScreenState
                   stop: current,
                   number: _numberOf(current),
                   customer: _customerIndex[current.customerId],
+                  speakingText: _speakingText,
+                  speakingUrdu: _speakingUrdu,
+                  noUrduVoice:
+                      ref.watch(driverLangProvider) != DriverLang.english &&
+                      _urduVoice == false,
+                  onListen: () => _onListen(current),
+                  onCall: () => _call(current),
                 ),
                 const SizedBox(height: 16),
               ],
@@ -738,7 +926,7 @@ class _DeliveryExecutionScreenState
                   _CompactRow(
                     stop: s,
                     number: _numberOf(s),
-                    onTap: () => setState(() => _currentId = s.id),
+                    onTap: () => _setCurrent(s.id),
                   ),
                 const SizedBox(height: 12),
               ],
@@ -764,7 +952,7 @@ class _DeliveryExecutionScreenState
         ),
         bottomNavigationBar: _buildBottomBar(d, action, current, inProgress),
       ),
-    );
+    ));
   }
 
   /// Fixed bottom bar (at least 80 high):
@@ -780,7 +968,7 @@ class _DeliveryExecutionScreenState
     bool inProgress,
   ) {
     Widget bar(Widget child) => Material(
-      color: Colors.white,
+      color: DC.card,
       elevation: 10,
       child: SafeArea(
         top: false,
@@ -881,7 +1069,7 @@ class _DeliveryExecutionScreenState
                 child: OutlinedButton(
                   onPressed: () => _handleMarkFailed(current),
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: Colors.white,
+                    backgroundColor: DC.card,
                     foregroundColor: DC.red,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     side: const BorderSide(color: DC.red, width: 2),
@@ -892,7 +1080,7 @@ class _DeliveryExecutionScreenState
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const GoodsIcon(
+                      GoodsIcon(
                         badge: GoodsBadge.notDone,
                         size: 20,
                         color: DC.ink,
@@ -960,13 +1148,15 @@ class _DeliveryExecutionScreenState
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: DC.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) => Directionality(
-        textDirection: TextDirection.ltr,
-        child: _StopDetails(stop: s, number: _numberOf(s)),
+      builder: (_) => DriverScope(
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: _StopDetails(stop: s, number: _numberOf(s)),
+        ),
       ),
     );
   }
@@ -984,370 +1174,6 @@ class _SectionLabel extends StatelessWidget {
   );
 }
 
-/// The little circle of a stop: number while waiting, truck when current, check when done,
-/// red square with a cross when not done. The meaning never rests on colour alone.
-class _Dot extends StatelessWidget {
-  final DeliveryStop stop;
-  final int number;
-  final bool current;
-  final double size;
-  const _Dot({
-    required this.stop,
-    required this.number,
-    this.current = false,
-    this.size = 40,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    switch (stop.status) {
-      case DeliveryStopStatus.delivered:
-        return Container(
-          width: size,
-          height: size,
-          decoration: const BoxDecoration(
-            color: DC.green,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(Icons.check, color: Colors.white, size: size * 0.62),
-        );
-      case DeliveryStopStatus.failed:
-        return Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: DC.red,
-            borderRadius: BorderRadius.circular(size * 0.2),
-          ),
-          child: Icon(Icons.close, color: Colors.white, size: size * 0.62),
-        );
-      case DeliveryStopStatus.pending:
-        if (current) {
-          return Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: stop.isPickup ? DC.purple : DC.blue,
-              shape: BoxShape.circle,
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x551D4ED8),
-                  blurRadius: 8,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Icon(
-              Icons.local_shipping,
-              color: Colors.white,
-              size: size * 0.55,
-            ),
-          );
-        }
-        return Container(
-          width: size,
-          height: size,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            shape: BoxShape.circle,
-            border: Border.all(color: DC.mute, width: 2),
-          ),
-          child: Text(
-            '$number',
-            style: TextStyle(
-              fontSize: size * 0.42,
-              fontWeight: FontWeight.w800,
-              color: DC.ink,
-            ),
-          ),
-        );
-    }
-  }
-}
-
-/// A line with one circle per stop and a flag at the end. Tappable, scrolls sideways.
-class _Road extends StatefulWidget {
-  final List<DeliveryStop> stops;
-  final String? currentId;
-  final ValueChanged<DeliveryStop> onTap;
-  const _Road({
-    required this.stops,
-    required this.currentId,
-    required this.onTap,
-  });
-
-  @override
-  State<_Road> createState() => _RoadState();
-}
-
-class _RoadState extends State<_Road> {
-  final _scroll = ScrollController();
-  static const _slot = 76.0; // width of one stop + its line
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _toCurrent());
-  }
-
-  @override
-  void didUpdateWidget(covariant _Road old) {
-    super.didUpdateWidget(old);
-    if (old.currentId != widget.currentId)
-      WidgetsBinding.instance.addPostFrameCallback((_) => _toCurrent());
-  }
-
-  void _toCurrent() {
-    if (!_scroll.hasClients) return;
-    final i = widget.stops.indexWhere((s) => s.id == widget.currentId);
-    if (i < 0) return;
-    final target =
-        (i * _slot - _scroll.position.viewportDimension / 2 + _slot / 2).clamp(
-          0.0,
-          _scroll.position.maxScrollExtent,
-        );
-    final reduce = MediaQuery.of(context).disableAnimations;
-    if (reduce) {
-      _scroll.jumpTo(target);
-    } else {
-      _scroll.animateTo(
-        target,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stops = widget.stops;
-    return Container(
-      height: 96,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: SingleChildScrollView(
-        controller: _scroll,
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            for (var i = 0; i < stops.length; i++) ...[
-              _item(stops[i], i),
-              // the line to the next stop (or to the flag)
-              Container(
-                width: 26,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: stops[i].status == DeliveryStopStatus.delivered
-                      ? DC.green
-                      : DC.grey,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ],
-            const SizedBox(
-              width: 48,
-              height: 48,
-              child: Icon(Icons.sports_score, size: 34, color: DC.ink),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _item(DeliveryStop s, int i) {
-    final isCurrent = s.id == widget.currentId;
-    return InkWell(
-      onTap: () => widget.onTap(s),
-      borderRadius: BorderRadius.circular(30),
-      child: SizedBox(
-        width: 48,
-        height: 84,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _Dot(
-              stop: s,
-              number: i + 1,
-              current: isCurrent,
-              size: isCurrent ? 50 : 40,
-            ),
-            const SizedBox(height: 2),
-            // The number is always readable (under the truck, check or cross).
-            Text(
-              isCurrent || s.status != DeliveryStopStatus.pending
-                  ? '${i + 1}'
-                  : '',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: DC.ink,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CounterBox extends StatelessWidget {
-  final Color bg;
-  final Color fg;
-  final Widget icon;
-  final String value;
-  final Widget label;
-  const _CounterBox({
-    required this.bg,
-    required this.fg,
-    required this.icon,
-    required this.value,
-    required this.label,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 96),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              icon,
-              const SizedBox(width: 6),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    value,
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: fg,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          label,
-        ],
-      ),
-    );
-  }
-}
-
-/// Green "1/5", red "0", yellow "Rs 0" collected. A job with only pickups shows the pickup count
-/// (purple) in place of cash, as before.
-class _Counters extends StatelessWidget {
-  final Delivery d;
-  const _Counters({required this.d});
-
-  @override
-  Widget build(BuildContext context) {
-    final pickupsOnly = !d.hasDeliveries;
-    return Row(
-      children: [
-        Expanded(
-          child: _CounterBox(
-            bg: DC.green,
-            fg: Colors.white,
-            icon: GoodsIcon(
-              badge: pickupsOnly ? GoodsBadge.pickup : GoodsBadge.delivered,
-              size: 22,
-              color: Colors.white,
-              onDark: true,
-            ),
-            value: '${d.deliveredCount}/${d.stops.length}',
-            label: Bi.w(
-              pickupsOnly ? 'pickedup' : 'delivered',
-              color: Colors.white,
-              urSize: 13,
-              enSize: 10,
-              align: TextAlign.center,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _CounterBox(
-            bg: DC.red,
-            fg: Colors.white,
-            icon: const GoodsIcon(
-              badge: GoodsBadge.notDone,
-              size: 22,
-              color: Colors.white,
-              onDark: true,
-            ),
-            value: '${d.failedCount}',
-            label: Bi.w(
-              'notdone',
-              color: Colors.white,
-              urSize: 13,
-              enSize: 10,
-              align: TextAlign.center,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: pickupsOnly
-              ? _CounterBox(
-                  bg: DC.purple,
-                  fg: Colors.white,
-                  icon: const GoodsIcon(
-                    badge: GoodsBadge.pickup,
-                    size: 22,
-                    color: Colors.white,
-                    onDark: true,
-                  ),
-                  value: '${d.pickupCount}',
-                  label: Bi.w(
-                    'pickup',
-                    color: Colors.white,
-                    urSize: 13,
-                    enSize: 10,
-                    align: TextAlign.center,
-                  ),
-                )
-              : _CounterBox(
-                  bg: DC.yellow,
-                  fg: DC.ink,
-                  icon: const Icon(Icons.payments, size: 24, color: DC.ink),
-                  value: rs(d.cashCollected),
-                  label: Bi.w(
-                    'cashone',
-                    color: DC.ink,
-                    urSize: 13,
-                    enSize: 10,
-                    align: TextAlign.center,
-                  ),
-                ),
-        ),
-      ],
-    );
-  }
-}
-
 /// "Far from shop" / "No GPS" counts, only when there is something to flag.
 class _FarLine extends StatelessWidget {
   final Delivery d;
@@ -1355,6 +1181,16 @@ class _FarLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // "No GPS" only when the phone itself could not get a position at the stop (captured latitude
+    // and longitude empty); a customer with no saved location is "no address saved".
+    bool isNoLoc(DeliveryStop x) =>
+        x.verification == DeliveryStopVerification.noLocation;
+    final noGpsN = d.stops
+        .where((x) => isNoLoc(x) && (x.capturedLat == null || x.capturedLng == null))
+        .length;
+    final noAddrN = d.stops
+        .where((x) => isNoLoc(x) && x.capturedLat != null && x.capturedLng != null)
+        .length;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Wrap(
@@ -1365,11 +1201,11 @@ class _FarLine extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.location_searching, size: 22, color: DC.ink),
+                Icon(Icons.location_searching, size: 22, color: DC.ink),
                 const SizedBox(width: 6),
                 Text(
                   '${d.outsideGeofenceCount}  ',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                     color: DC.ink,
@@ -1384,27 +1220,38 @@ class _FarLine extends StatelessWidget {
                 ),
               ],
             ),
-          if (d.noLocationCount > 0)
+          if (noGpsN > 0)
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.location_off, size: 22, color: DC.ink),
+                Icon(Icons.location_off, size: 22, color: DC.ink),
                 const SizedBox(width: 6),
                 Text(
-                  '${d.noLocationCount}  ',
-                  style: const TextStyle(
+                  '$noGpsN  ',
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
                     color: DC.ink,
                   ),
                 ),
-                Bi.w(
-                  'nogps',
-                  color: DC.ink,
-                  urSize: 15,
-                  enSize: 11,
-                  shrink: false,
+                Bi.w('nogps', color: DC.ink, urSize: 15, enSize: 11, shrink: false),
+              ],
+            ),
+          if (noAddrN > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.wrong_location, size: 22, color: DC.ink),
+                const SizedBox(width: 6),
+                Text(
+                  '$noAddrN  ',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: DC.ink,
+                  ),
                 ),
+                Bi.w('noaddr', color: DC.ink, urSize: 15, enSize: 11, shrink: false),
               ],
             ),
         ],
@@ -1433,7 +1280,7 @@ class _EndPanel extends StatelessWidget {
         ),
         child: Row(
           children: [
-            const Icon(Icons.cancel, size: 52, color: DC.ink),
+            Icon(Icons.cancel, size: 52, color: DC.ink),
             const SizedBox(width: 14),
             Expanded(
               child: Bi.w('cancelled', color: DC.ink, urSize: 28, enSize: 16),
@@ -1478,12 +1325,12 @@ class _EndPanel extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.payments, size: 32, color: DC.ink),
+                  const Icon(Icons.payments, size: 32, color: DC.dk),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Bi.w(
                       'totalcash',
-                      color: DC.ink,
+                      color: DC.dk,
                       urSize: 17,
                       enSize: 11,
                     ),
@@ -1497,7 +1344,7 @@ class _EndPanel extends StatelessWidget {
                         style: const TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w900,
-                          color: DC.ink,
+                          color: DC.dk,
                         ),
                       ),
                     ),
@@ -1563,15 +1410,109 @@ bool _canOpenMaps(DeliveryStop s, Customer? c) =>
         ((c.latitude != null && c.longitude != null) ||
             c.address.trim().isNotEmpty));
 
+/// Call: white with a blue border and the call icon; grey with "No number" when there is no number.
+/// It opens the phone's dialer; it never dials by itself.
+class _CallButton extends StatelessWidget {
+  final bool enabled;
+  final VoidCallback onTap;
+  const _CallButton({required this.enabled, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) {
+      return Container(
+        decoration: BoxDecoration(
+          color: DC.grey,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.phone_disabled, size: 22, color: DC.mute),
+            Bi.w(
+              'nonum',
+              color: DC.mute,
+              urSize: 13,
+              enSize: 10,
+              align: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        backgroundColor: DC.card,
+        foregroundColor: DC.blue,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        side: const BorderSide(color: DC.blue, width: 2),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.call, size: 22, color: DC.blue),
+          Bi.w(
+            'call',
+            color: DC.blue,
+            urSize: 13,
+            enSize: 10,
+            align: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A small app-bar button: an icon with its word under it.
+class _BarButton extends StatelessWidget {
+  final IconData icon;
+  final String k;
+  final VoidCallback onTap;
+  const _BarButton({required this.icon, required this.k, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        width: 62,
+        height: 64,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 26, color: DC.ink),
+            Bi.w(k, color: DC.ink, urSize: 12, enSize: 9, align: TextAlign.center),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// The one large card for the current stop.
 class _CurrentCard extends StatelessWidget {
   final DeliveryStop stop;
   final int number;
   final Customer? customer;
+  final String? speakingText;
+  final bool speakingUrdu;
+  final bool noUrduVoice;
+  final VoidCallback onListen;
+  final VoidCallback onCall;
   const _CurrentCard({
     required this.stop,
     required this.number,
     required this.customer,
+    required this.speakingText,
+    required this.speakingUrdu,
+    required this.noUrduVoice,
+    required this.onListen,
+    required this.onCall,
   });
 
   @override
@@ -1583,6 +1524,8 @@ class _CurrentCard extends StatelessWidget {
     final cash =
         !pickup && stop.paymentType == PaymentType.cash && stop.amount > 0;
     final credit = !pickup && stop.paymentType == PaymentType.credit;
+    // suppliers' numbers are not on the driver's phone: a pickup never has one
+    final hasPhone = !pickup && (customer?.phone.trim().isNotEmpty ?? false);
 
     return Container(
       decoration: BoxDecoration(
@@ -1653,23 +1596,92 @@ class _CurrentCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  stop.customerName,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    color: DC.ink,
-                    height: 1.2,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        stop.customerName,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: DC.ink,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Tooltip(
+                      message: 'سنیں / Listen',
+                      child: Material(
+                        color: noUrduVoice ? DC.grey : DC.black,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: onListen,
+                          child: SizedBox(
+                            width: 56,
+                            height: 56,
+                            child: Icon(
+                              noUrduVoice ? Icons.volume_off : Icons.volume_up,
+                              size: 30,
+                              color: noUrduVoice ? DC.mute : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
+                if (speakingText != null)
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DC.black,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 6),
+                          child: Icon(
+                            Icons.volume_up,
+                            size: 22,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            speakingText!,
+                            textDirection: speakingUrdu
+                                ? TextDirection.rtl
+                                : TextDirection.ltr,
+                            style: TextStyle(
+                              fontFamily: speakingUrdu ? kUrduFont : null,
+                              fontSize: 16,
+                              height: speakingUrdu ? 1.9 : 1.3,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (stop.customerCode.trim().isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       stop.customerCode,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         color: DC.mute,
                         fontWeight: FontWeight.w600,
@@ -1681,12 +1693,12 @@ class _CurrentCard extends StatelessWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.location_on, size: 22, color: DC.ink),
+                      Icon(Icons.location_on, size: 22, color: DC.ink),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           address,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 15,
                             color: DC.ink,
                             height: 1.3,
@@ -1710,7 +1722,7 @@ class _CurrentCard extends StatelessWidget {
                       Expanded(
                         child: Text(
                           stop.itemDescription,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                             color: DC.ink,
@@ -1725,12 +1737,12 @@ class _CurrentCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      const Icon(Icons.receipt_long, size: 22, color: DC.ink),
+                      Icon(Icons.receipt_long, size: 22, color: DC.ink),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
                           stop.soInvoiceNumber!,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                             color: DC.ink,
@@ -1775,64 +1787,85 @@ class _CurrentCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 14),
-                // map button: blue; grey when there is no address or location
-                if (hasMap)
-                  SizedBox(
-                    height: 60,
-                    child: ElevatedButton(
-                      onPressed: () => _openStopInMaps(context, stop, customer),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: DC.blue,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
+                // map button (wide, left) and call button (right, about 96 wide, same height)
+                SizedBox(
+                  height: 64,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: hasMap
+                            ? SizedBox(
+                                height: 64,
+                                child: ElevatedButton(
+                                  onPressed: () =>
+                                      _openStopInMaps(context, stop, customer),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: DC.blue,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(
+                                        Icons.navigation,
+                                        size: 30,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Flexible(
+                                        child: Bi.w(
+                                          'maps',
+                                          color: Colors.white,
+                                          urSize: 20,
+                                          enSize: 12,
+                                          align: TextAlign.center,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : Container(
+                                height: 64,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DC.grey,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.location_off,
+                                      size: 28,
+                                      color: DC.ink,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Bi.w(
+                                        'noaddr',
+                                        color: DC.ink,
+                                        urSize: 17,
+                                        enSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.navigation,
-                            size: 30,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Bi.w(
-                              'maps',
-                              color: Colors.white,
-                              urSize: 20,
-                              enSize: 12,
-                              align: TextAlign.center,
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 96,
+                        height: 64,
+                        child: _CallButton(enabled: hasPhone, onTap: onCall),
                       ),
-                    ),
-                  )
-                else
-                  Container(
-                    height: 60,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: DC.grey,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.location_off, size: 30, color: DC.ink),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Bi.w(
-                            'noaddr',
-                            color: DC.ink,
-                            urSize: 18,
-                            enSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
+                ),
                 const SizedBox(height: 10),
                 // money row: yellow with a large amount when cash is to be taken, otherwise grey
                 if (cash)
@@ -1847,12 +1880,12 @@ class _CurrentCard extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.payments, size: 34, color: DC.ink),
+                        const Icon(Icons.payments, size: 34, color: DC.dk),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Bi.w(
                             'takecash',
-                            color: DC.ink,
+                            color: DC.dk,
                             urSize: 19,
                             enSize: 12,
                           ),
@@ -1866,7 +1899,7 @@ class _CurrentCard extends StatelessWidget {
                               style: const TextStyle(
                                 fontSize: 34,
                                 fontWeight: FontWeight.w900,
-                                color: DC.ink,
+                                color: DC.dk,
                               ),
                             ),
                           ),
@@ -1930,7 +1963,7 @@ class _CompactRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: Colors.white,
+        color: DC.card,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -1940,14 +1973,14 @@ class _CompactRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                _Dot(stop: stop, number: number),
+                StopDot(stop: stop, number: number),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     stop.customerName,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
                       color: DC.ink,
@@ -1982,7 +2015,7 @@ class _CompactRow extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w900,
-                        color: DC.ink,
+                        color: DC.dk,
                       ),
                     ),
                   ),
@@ -1999,11 +2032,12 @@ class _CompactRow extends StatelessWidget {
 /// The failure reason as shown: the saved English text translated for display; a note after "Other:".
 class _ReasonText extends StatelessWidget {
   final String reason;
-  final Color color;
-  const _ReasonText(this.reason, {this.color = DC.ink});
+  final Color? colorOverride;
+  const _ReasonText(this.reason, {Color? color}) : colorOverride = color;
 
   @override
   Widget build(BuildContext context) {
+    final color = colorOverride ?? DC.ink;
     final isOther = reason.startsWith('Other');
     final base = isOther ? 'Other' : reason;
     final note = isOther && reason.length > 6
@@ -2064,7 +2098,7 @@ class _FinishedRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: Colors.white,
+        color: DC.card,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -2078,7 +2112,7 @@ class _FinishedRow extends StatelessWidget {
             ),
             child: Row(
               children: [
-                _Dot(stop: stop, number: number),
+                StopDot(stop: stop, number: number),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -2088,7 +2122,7 @@ class _FinishedRow extends StatelessWidget {
                         stop.customerName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
                           color: DC.ink,
@@ -2120,7 +2154,7 @@ class _FinishedRow extends StatelessWidget {
                                     const Icon(
                                       Icons.payments,
                                       size: 16,
-                                      color: DC.ink,
+                                      color: DC.dk,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
@@ -2128,7 +2162,7 @@ class _FinishedRow extends StatelessWidget {
                                       style: const TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w900,
-                                        color: DC.ink,
+                                        color: DC.dk,
                                       ),
                                     ),
                                   ],
@@ -2182,7 +2216,7 @@ class _FinishedRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right, size: 26, color: DC.mute),
+                Icon(Icons.chevron_right, size: 26, color: DC.mute),
               ],
             ),
           ),
@@ -2211,6 +2245,7 @@ class _StopDetails extends StatelessWidget {
     final v = stop.verification;
     final far = v == DeliveryStopVerification.outside;
     final noGps = v == DeliveryStopVerification.noLocation;
+    final noPhoneGps = stop.capturedLat == null || stop.capturedLng == null;
     final dist = stop.distanceMeters;
     final distText = dist == null
         ? ''
@@ -2226,14 +2261,14 @@ class _StopDetails extends StatelessWidget {
           children: [
             Row(
               children: [
-                _Dot(stop: stop, number: number, size: 44),
+                StopDot(stop: stop, number: number, size: 44),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     stop.customerName,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w900,
                       color: DC.ink,
@@ -2334,12 +2369,12 @@ class _StopDetails extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.payments, size: 30, color: DC.ink),
+                    const Icon(Icons.payments, size: 30, color: DC.dk),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Bi.w(
                         'cashone',
-                        color: DC.ink,
+                        color: DC.dk,
                         urSize: 17,
                         enSize: 11,
                       ),
@@ -2349,7 +2384,7 @@ class _StopDetails extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w900,
-                        color: DC.ink,
+                        color: DC.dk,
                       ),
                     ),
                   ],
@@ -2385,7 +2420,7 @@ class _StopDetails extends StatelessWidget {
             if (stop.photoPaths.isNotEmpty) ...[
               const SizedBox(height: 14),
               Row(
-                children: const [
+                children: [
                   Icon(Icons.photo_camera, size: 24, color: DC.ink),
                 ],
               ),
@@ -2397,13 +2432,16 @@ class _StopDetails extends StatelessWidget {
               Row(
                 children: [
                   Icon(
-                    far ? Icons.location_searching : Icons.location_off,
+                    far
+                        ? Icons.location_searching
+                        : (noPhoneGps ? Icons.location_off : Icons.wrong_location),
                     size: 26,
                     color: DC.ink,
                   ),
                   const SizedBox(width: 10),
                   Bi.w(
-                    far ? 'far' : 'nogps',
+                    // phone had no GPS: "no GPS"; the customer has no saved location: "no address saved"
+                    far ? 'far' : (noPhoneGps ? 'nogps' : 'noaddr'),
                     color: DC.ink,
                     urSize: 17,
                     enSize: 11,
@@ -2413,7 +2451,7 @@ class _StopDetails extends StatelessWidget {
                     const SizedBox(width: 10),
                     Text(
                       distText,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
                         color: DC.ink,
@@ -2454,7 +2492,7 @@ class _EndEarlyBlock extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: DC.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: DC.red, width: 2),
       ),
