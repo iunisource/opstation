@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/friendly_error.dart';
 import 'fleet_common.dart';
+import 'fleet_qr.dart';
 import 'fleet_sync.dart';
 
 /// Vehicle profile (Logistics → Fleet). [readOnly] is the view opened from the
@@ -149,6 +150,7 @@ class _VehicleProfileState extends State<VehicleProfile> {
                 ]),
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 8, children: [
+                  OutlinedButton.icon(onPressed: () => showVehicleQr(context, v), icon: const Icon(Icons.qr_code_2, size: 16), label: const Text('QR')),
                   OutlinedButton.icon(onPressed: _print, icon: const Icon(Icons.print_outlined, size: 16), label: const Text('Print / PDF')),
                   if (!widget.readOnly && widget.onEdit != null)
                     OutlinedButton.icon(

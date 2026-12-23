@@ -13,6 +13,7 @@ import '../../core/utils/friendly_error.dart';
 import '../auth/auth_controller.dart';
 import 'fleet_common.dart';
 import 'fleet_filter.dart';
+import 'fleet_qr.dart';
 import 'fleet_sync.dart';
 import 'vehicle_profile.dart';
 
@@ -174,6 +175,8 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
             ),
           ),
           OutlinedButton.icon(onPressed: list.isEmpty ? null : () => _printList(list), icon: const Icon(Icons.print_outlined, size: 16), label: const Text('Print / PDF')),
+          OutlinedButton.icon(onPressed: list.isEmpty ? null : () => printVehicleQrLabels(context, list), icon: const Icon(Icons.qr_code_2, size: 16), label: const Text('QR labels')),
+          OutlinedButton.icon(onPressed: () { final o = _orgId; if (o != null) showFleetScanSettings(context, o); }, icon: const Icon(Icons.settings_outlined, size: 16), label: const Text('Settings')),
           OutlinedButton.icon(onPressed: _copyFromAssets, icon: const Icon(Icons.copy_all_outlined, size: 16), label: const Text('Copy from assets')),
           ElevatedButton.icon(onPressed: () => _wizard(), icon: const Icon(Icons.add, size: 16), label: const Text('Add vehicle')),
         ]),

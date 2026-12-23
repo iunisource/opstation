@@ -982,6 +982,15 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.fleet_scan_start',
+    'Drivers scan the vehicle QR to start a route',
+    'On: the driver app has no "Slide to start" for delivery jobs and free routes. The driver scans the QR '
+        'pasted on the vehicle, which starts the route and assigns that vehicle to him (he is taken off any other '
+        'vehicle). A vehicle whose other driver is out on a job cannot be scanned. Print the QR labels from Logistics → Fleet. '
+        'Assigning drivers by hand on the web works either way. Off: works as before.',
+  ),
+
+  _AdminToggle(
     'org.float_alerts',
     'Floating alerts',
     'A new notification also appears as a small card in a corner of the screen, with a short chime, '
@@ -1360,6 +1369,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
   ]),
   _ToggleGroup('Logistics & Fleet', Icons.local_shipping_outlined, [
     'org.fleet_alerts',
+    'org.fleet_scan_start',
   ]),
   _ToggleGroup('App Updates', Icons.system_update_outlined, [
     'org.web_update_prompt',
