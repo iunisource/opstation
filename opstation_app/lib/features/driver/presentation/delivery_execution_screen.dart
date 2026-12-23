@@ -61,8 +61,10 @@ class _DeliveryExecutionScreenState
   bool _starting = false;
   bool _ending = false;
   String? _startError;
-  String? _currentId; // the stop the driver picked as current (otherwise the first pending one)
-  bool _scanStart = false; // company setting: the driver scans the vehicle QR to start (replaces the slide)
+  String?
+      _currentId; // the stop the driver picked as current (otherwise the first pending one)
+  bool _scanStart =
+      false; // company setting: the driver scans the vehicle QR to start (replaces the slide)
 
   /// Pre-loaded snapshot of all customers, keyed by id. Used synchronously
   /// by stop cards to show the customer's saved address and to offer an
@@ -72,10 +74,13 @@ class _DeliveryExecutionScreenState
 
   final _scroll = ScrollController();
   late final TtsService _tts = ref.read(ttsProvider);
-  String? _speakingText; // the sentence being read aloud (shown in the black strip)
+  String?
+      _speakingText; // the sentence being read aloud (shown in the black strip)
   bool _speakingUrdu = false;
-  int _speakToken = 0; // a newer Listen / a stop makes an older one's end ignored
-  bool? _urduVoice; // does the phone have an Urdu voice? (null = not checked yet)
+  int _speakToken =
+      0; // a newer Listen / a stop makes an older one's end ignored
+  bool?
+      _urduVoice; // does the phone have an Urdu voice? (null = not checked yet)
 
   @override
   void dispose() {
@@ -98,9 +103,8 @@ class _DeliveryExecutionScreenState
       ref.read(appDatabaseProvider),
       ref.read(authControllerProvider).valueOrNull?.organizationId,
     );
-    final allCustomers = await ref
-        .read(customerRepositoryProvider)
-        .all(includeInactive: true);
+    final allCustomers =
+        await ref.read(customerRepositoryProvider).all(includeInactive: true);
     if (!mounted) return;
     setState(() {
       _delivery = d;
@@ -214,7 +218,9 @@ class _DeliveryExecutionScreenState
 
   /// Opens the phone's dialer with the customer's saved number (it never dials by itself).
   Future<void> _call(DeliveryStop stop) async {
-    final phone = stop.isPickup ? '' : (_customerFor(stop.customerId)?.phone ?? '').trim();
+    final phone = stop.isPickup
+        ? ''
+        : (_customerFor(stop.customerId)?.phone ?? '').trim();
     if (phone.isEmpty) return;
     try {
       final ok = await launchUrl(Uri(scheme: 'tel', path: phone));
@@ -260,7 +266,8 @@ class _DeliveryExecutionScreenState
         !d.isFreeRoute &&
         (d.status == DeliveryStatus.assigned ||
             d.status == DeliveryStatus.inProgress) &&
-        d.stops.where((s) => s.status == DeliveryStopStatus.pending).length >= 2;
+        d.stops.where((s) => s.status == DeliveryStopStatus.pending).length >=
+            2;
   }
 
   Future<void> _openOrder(Delivery d) async {
@@ -271,11 +278,11 @@ class _DeliveryExecutionScreenState
       ),
     );
     if (changed == true && mounted) {
-      setState(() => _currentId = null); // the first pending stop in the new order is current
+      setState(() => _currentId =
+          null); // the first pending stop in the new order is current
       await _reload();
     }
   }
-
 
   /// Triggered by the slide-to-start at the bottom of an assigned
   /// delivery. Flips status to in_progress and plays the route-start
@@ -338,9 +345,8 @@ class _DeliveryExecutionScreenState
   }
 
   Future<void> _reload() async {
-    final d = await ref
-        .read(deliveryRepositoryProvider)
-        .byId(widget.deliveryId);
+    final d =
+        await ref.read(deliveryRepositoryProvider).byId(widget.deliveryId);
     if (!mounted) return;
     setState(() => _delivery = d);
   }
@@ -450,9 +456,7 @@ class _DeliveryExecutionScreenState
     final remotePaths = [for (final p in pathPairs) p.remote];
 
     try {
-      await ref
-          .read(deliveryRepositoryProvider)
-          .markStopDelivered(
+      await ref.read(deliveryRepositoryProvider).markStopDelivered(
             stopId: stop.id,
             cashReceived: result.cashReceived,
             lat: fix?.lat,
@@ -469,9 +473,7 @@ class _DeliveryExecutionScreenState
       );
       // Enqueue background uploads using the matching local→remote pairs.
       for (final pair in pathPairs) {
-        await ref
-            .read(uploadQueueRepositoryProvider)
-            .enqueue(
+        await ref.read(uploadQueueRepositoryProvider).enqueue(
               localPath: pair.local,
               remotePath: pair.remote,
               bucket: 'opstation-photos',
@@ -480,9 +482,7 @@ class _DeliveryExecutionScreenState
             );
       }
       _quietly(
-        ref
-            .read(auditLoggerProvider)
-            .stopDelivered(
+        ref.read(auditLoggerProvider).stopDelivered(
               deliveryId: widget.deliveryId,
               stopId: stop.id,
               customerName: stop.customerName,
@@ -537,9 +537,7 @@ class _DeliveryExecutionScreenState
     final remotePaths = [for (final p in pathPairs) p.remote];
 
     try {
-      await ref
-          .read(deliveryRepositoryProvider)
-          .markStopFailed(
+      await ref.read(deliveryRepositoryProvider).markStopFailed(
             stopId: stop.id,
             reason: result.reason,
             lat: fix?.lat,
@@ -548,9 +546,7 @@ class _DeliveryExecutionScreenState
             photoPaths: remotePaths, // Cloud paths, not local
           );
       for (final pair in pathPairs) {
-        await ref
-            .read(uploadQueueRepositoryProvider)
-            .enqueue(
+        await ref.read(uploadQueueRepositoryProvider).enqueue(
               localPath: pair.local,
               remotePath: pair.remote,
               bucket: 'opstation-photos',
@@ -559,9 +555,7 @@ class _DeliveryExecutionScreenState
             );
       }
       _quietly(
-        ref
-            .read(auditLoggerProvider)
-            .stopFailed(
+        ref.read(auditLoggerProvider).stopFailed(
               deliveryId: widget.deliveryId,
               stopId: stop.id,
               customerName: stop.customerName,
@@ -605,9 +599,8 @@ class _DeliveryExecutionScreenState
   /// instead of the per-action tick.
   Future<bool> _maybeNotifyAutoComplete() async {
     final before = _delivery;
-    final fresh = await ref
-        .read(deliveryRepositoryProvider)
-        .byId(widget.deliveryId);
+    final fresh =
+        await ref.read(deliveryRepositoryProvider).byId(widget.deliveryId);
     if (before != null &&
         fresh != null &&
         before.status == DeliveryStatus.inProgress &&
@@ -633,8 +626,8 @@ class _DeliveryExecutionScreenState
     try {
       final repo = ref.read(deliveryRepositoryProvider);
       final gps = ref.read(deviceGpsServiceProvider);
-      final quick = await gps
-          .getQuickFix(); // the return location, without waiting
+      final quick =
+          await gps.getQuickFix(); // the return location, without waiting
       await repo.completeEarly(
         deliveryId: d.id,
         lat: quick?.lat,
@@ -668,8 +661,8 @@ class _DeliveryExecutionScreenState
     try {
       final repo = ref.read(deliveryRepositoryProvider);
       final gps = ref.read(deviceGpsServiceProvider);
-      final quick = await gps
-          .getQuickFix(); // the return location, without waiting
+      final quick =
+          await gps.getQuickFix(); // the return location, without waiting
       await repo.endDelivery(
         deliveryId: d.id,
         lat: quick?.lat,
@@ -752,8 +745,7 @@ class _DeliveryExecutionScreenState
     const earth = 6371000.0;
     final dLat = _deg(bLat - aLat);
     final dLng = _deg(bLng - aLng);
-    final h =
-        math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(_deg(aLat)) *
             math.cos(_deg(bLat)) *
             math.sin(dLng / 2) *
@@ -764,9 +756,8 @@ class _DeliveryExecutionScreenState
   double _deg(double d) => d * math.pi / 180.0;
 
   DeliveryStop? _currentStop(Delivery d) {
-    final pending = d.stops
-        .where((s) => s.status == DeliveryStopStatus.pending)
-        .toList();
+    final pending =
+        d.stops.where((s) => s.status == DeliveryStopStatus.pending).toList();
     if (pending.isEmpty) return null;
     if (_currentId != null) {
       for (final s in pending) {
@@ -810,7 +801,7 @@ class _DeliveryExecutionScreenState
     final cancelled = d.status == DeliveryStatus.cancelled;
 
     return DriverScope(
-      child: Directionality(
+        child: Directionality(
       textDirection: TextDirection.ltr,
       child: Scaffold(
         backgroundColor: DC.bg,
@@ -914,7 +905,7 @@ class _DeliveryExecutionScreenState
                   speakingUrdu: _speakingUrdu,
                   noUrduVoice:
                       ref.watch(driverLangProvider) != DriverLang.english &&
-                      _urduVoice == false,
+                          _urduVoice == false,
                   onListen: () => _onListen(current),
                   onCall: () => _call(current),
                 ),
@@ -968,29 +959,29 @@ class _DeliveryExecutionScreenState
     bool inProgress,
   ) {
     Widget bar(Widget child) => Material(
-      color: DC.card,
-      elevation: 10,
-      child: SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 80),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Center(heightFactor: 1.0, child: child),
+          color: DC.card,
+          elevation: 10,
+          child: SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 80),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Center(heightFactor: 1.0, child: child),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
     Widget sliderLabel(String key) => Padding(
-      padding: const EdgeInsets.only(left: 44),
-      child: Bi.w(
-        key,
-        color: Colors.white,
-        urSize: 18,
-        enSize: 12,
-        align: TextAlign.center,
-      ),
-    );
+          padding: const EdgeInsets.only(left: 44),
+          child: Bi.w(
+            key,
+            color: Colors.white,
+            urSize: 18,
+            enSize: 12,
+            align: TextAlign.center,
+          ),
+        );
 
     switch (action) {
       case DeliveryBottomAction.end:
@@ -1048,9 +1039,8 @@ class _DeliveryExecutionScreenState
           SlideToConfirm(
             // Distinct key: otherwise the "complete" slider that replaces this one inherits its fired state.
             key: const ValueKey('slide-start'),
-            label: _starting
-                ? 'Starting...'
-                : 'Slide to start ${d.jobNounLower}',
+            label:
+                _starting ? 'Starting...' : 'Slide to start ${d.jobNounLower}',
             labelWidget: sliderLabel('slidestart'),
             icon: Icons.local_shipping,
             color: DC.blue,
@@ -1169,9 +1159,9 @@ class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.k);
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8, top: 2),
-    child: Bi.w(k, color: DC.ink, urSize: 20, enSize: 12),
-  );
+        padding: const EdgeInsets.only(bottom: 8, top: 2),
+        child: Bi.w(k, color: DC.ink, urSize: 20, enSize: 12),
+      );
 }
 
 /// "Far from shop" / "No GPS" counts, only when there is something to flag.
@@ -1186,10 +1176,12 @@ class _FarLine extends StatelessWidget {
     bool isNoLoc(DeliveryStop x) =>
         x.verification == DeliveryStopVerification.noLocation;
     final noGpsN = d.stops
-        .where((x) => isNoLoc(x) && (x.capturedLat == null || x.capturedLng == null))
+        .where((x) =>
+            isNoLoc(x) && (x.capturedLat == null || x.capturedLng == null))
         .length;
     final noAddrN = d.stops
-        .where((x) => isNoLoc(x) && x.capturedLat != null && x.capturedLng != null)
+        .where(
+            (x) => isNoLoc(x) && x.capturedLat != null && x.capturedLng != null)
         .length;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -1234,7 +1226,8 @@ class _FarLine extends StatelessWidget {
                     color: DC.ink,
                   ),
                 ),
-                Bi.w('nogps', color: DC.ink, urSize: 15, enSize: 11, shrink: false),
+                Bi.w('nogps',
+                    color: DC.ink, urSize: 15, enSize: 11, shrink: false),
               ],
             ),
           if (noAddrN > 0)
@@ -1251,7 +1244,8 @@ class _FarLine extends StatelessWidget {
                     color: DC.ink,
                   ),
                 ),
-                Bi.w('noaddr', color: DC.ink, urSize: 15, enSize: 11, shrink: false),
+                Bi.w('noaddr',
+                    color: DC.ink, urSize: 15, enSize: 11, shrink: false),
               ],
             ),
         ],
@@ -1266,7 +1260,9 @@ class _EndPanel extends StatelessWidget {
   final Delivery? d;
   final bool isCancelled;
   const _EndPanel({required Delivery this.d}) : isCancelled = false;
-  const _EndPanel.cancelled() : d = null, isCancelled = true;
+  const _EndPanel.cancelled()
+      : d = null,
+        isCancelled = true;
 
   @override
   Widget build(BuildContext context) {
@@ -1486,7 +1482,8 @@ class _BarButton extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(icon, size: 26, color: DC.ink),
-            Bi.w(k, color: DC.ink, urSize: 12, enSize: 9, align: TextAlign.center),
+            Bi.w(k,
+                color: DC.ink, urSize: 12, enSize: 9, align: TextAlign.center),
           ],
         ),
       ),
@@ -1523,7 +1520,6 @@ class _CurrentCard extends StatelessWidget {
     final hasMap = _canOpenMaps(stop, customer);
     final cash =
         !pickup && stop.paymentType == PaymentType.cash && stop.amount > 0;
-    final credit = !pickup && stop.paymentType == PaymentType.credit;
     // suppliers' numbers are not on the driver's phone: a pickup never has one
     final hasPhone = !pickup && (customer?.phone.trim().isNotEmpty ?? false);
 
@@ -1546,12 +1542,12 @@ class _CurrentCard extends StatelessWidget {
           // coloured strip: blue = delivery, purple = pickup
           Container(
             color: accent,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             child: Row(
               children: [
                 Container(
-                  width: 40,
-                  height: 40,
+                  width: 32,
+                  height: 32,
                   alignment: Alignment.center,
                   decoration: const BoxDecoration(
                     color: Colors.white,
@@ -1560,7 +1556,7 @@ class _CurrentCard extends StatelessWidget {
                   child: Text(
                     '$number',
                     style: TextStyle(
-                      fontSize: 20,
+                      fontSize: 17,
                       fontWeight: FontWeight.w900,
                       color: accent,
                     ),
@@ -1584,15 +1580,15 @@ class _CurrentCard extends StatelessWidget {
                   child: Bi.w(
                     pickup ? 'pickup' : 'delivery',
                     color: Colors.white,
-                    urSize: 19,
-                    enSize: 12,
+                    urSize: 16,
+                    enSize: 11,
                   ),
                 ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1605,7 +1601,7 @@ class _CurrentCard extends StatelessWidget {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 22,
+                          fontSize: 18,
                           fontWeight: FontWeight.w900,
                           color: DC.ink,
                           height: 1.2,
@@ -1622,11 +1618,11 @@ class _CurrentCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(14),
                           onTap: onListen,
                           child: SizedBox(
-                            width: 56,
-                            height: 56,
+                            width: 46,
+                            height: 46,
                             child: Icon(
                               noUrduVoice ? Icons.volume_off : Icons.volume_up,
-                              size: 30,
+                              size: 26,
                               color: noUrduVoice ? DC.mute : Colors.white,
                             ),
                           ),
@@ -1682,13 +1678,13 @@ class _CurrentCard extends StatelessWidget {
                     child: Text(
                       stop.customerCode,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 13,
                         color: DC.mute,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 if (address.isNotEmpty)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1699,9 +1695,9 @@ class _CurrentCard extends StatelessWidget {
                         child: Text(
                           address,
                           style: TextStyle(
-                            fontSize: 15,
+                            fontSize: 14,
                             color: DC.ink,
-                            height: 1.3,
+                            height: 1.25,
                           ),
                         ),
                       ),
@@ -1713,9 +1709,8 @@ class _CurrentCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       GoodsIcon(
-                        badge: pickup
-                            ? GoodsBadge.pickup
-                            : GoodsBadge.delivered,
+                        badge:
+                            pickup ? GoodsBadge.pickup : GoodsBadge.delivered,
                         size: 24,
                       ),
                       const SizedBox(width: 8),
@@ -1723,7 +1718,7 @@ class _CurrentCard extends StatelessWidget {
                         child: Text(
                           stop.itemDescription,
                           style: TextStyle(
-                            fontSize: 16,
+                            fontSize: 15,
                             fontWeight: FontWeight.w700,
                             color: DC.ink,
                           ),
@@ -1786,16 +1781,16 @@ class _CurrentCard extends StatelessWidget {
                     ),
                   ),
                 ],
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 // map button (wide, left) and call button (right, about 96 wide, same height)
                 SizedBox(
-                  height: 64,
+                  height: 52,
                   child: Row(
                     children: [
                       Expanded(
                         child: hasMap
                             ? SizedBox(
-                                height: 64,
+                                height: 52,
                                 child: ElevatedButton(
                                   onPressed: () =>
                                       _openStopInMaps(context, stop, customer),
@@ -1811,7 +1806,7 @@ class _CurrentCard extends StatelessWidget {
                                     children: [
                                       const Icon(
                                         Icons.navigation,
-                                        size: 30,
+                                        size: 26,
                                         color: Colors.white,
                                       ),
                                       const SizedBox(width: 10),
@@ -1819,8 +1814,8 @@ class _CurrentCard extends StatelessWidget {
                                         child: Bi.w(
                                           'maps',
                                           color: Colors.white,
-                                          urSize: 20,
-                                          enSize: 12,
+                                          urSize: 17,
+                                          enSize: 11,
                                           align: TextAlign.center,
                                         ),
                                       ),
@@ -1829,7 +1824,7 @@ class _CurrentCard extends StatelessWidget {
                                 ),
                               )
                             : Container(
-                                height: 64,
+                                height: 52,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
                                 ),
@@ -1859,81 +1854,55 @@ class _CurrentCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       SizedBox(
-                        width: 96,
-                        height: 64,
+                        width: 88,
+                        height: 52,
                         child: _CallButton(enabled: hasPhone, onTap: onCall),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                // money row: yellow with a large amount when cash is to be taken, otherwise grey
+                // money row: only when cash is to be taken (nothing for credit or no payment)
                 if (cash)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: DC.yellow,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.payments, size: 34, color: DC.dk),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Bi.w(
-                            'takecash',
-                            color: DC.dk,
-                            urSize: 19,
-                            enSize: 12,
-                          ),
+                  Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
                         ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              rs(stop.amount),
-                              style: const TextStyle(
-                                fontSize: 34,
-                                fontWeight: FontWeight.w900,
+                        decoration: BoxDecoration(
+                          color: DC.yellow,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.payments, size: 28, color: DC.dk),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Bi.w(
+                                'takecash',
                                 color: DC.dk,
+                                urSize: 16,
+                                enSize: 11,
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  rs(stop.amount),
+                                  style: const TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w900,
+                                    color: DC.dk,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  )
-                else
-                  Container(
-                    height: 60,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: DC.grey,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          credit ? Icons.menu_book : Icons.money_off,
-                          size: 30,
-                          color: DC.ink,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Bi.w(
-                            credit ? 'credit' : 'nopay',
-                            color: DC.ink,
-                            urSize: 18,
-                            enSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                      )),
               ],
             ),
           ),
@@ -1956,8 +1925,7 @@ class _CompactRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cash =
-        !stop.isPickup &&
+    final cash = !stop.isPickup &&
         stop.paymentType == PaymentType.cash &&
         stop.amount > 0;
     return Padding(
@@ -2086,8 +2054,7 @@ class _FinishedRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ok = stop.status == DeliveryStopStatus.delivered;
-    final short =
-        ok &&
+    final short = ok &&
             stop.paymentType == PaymentType.cash &&
             stop.cashReceived != null &&
             stop.cashReceived! < stop.amount
@@ -2235,8 +2202,7 @@ class _StopDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ok = stop.status == DeliveryStopStatus.delivered;
-    final short =
-        ok &&
+    final short = ok &&
             stop.paymentType == PaymentType.cash &&
             stop.cashReceived != null &&
             stop.cashReceived! < stop.amount
@@ -2434,7 +2400,9 @@ class _StopDetails extends StatelessWidget {
                   Icon(
                     far
                         ? Icons.location_searching
-                        : (noPhoneGps ? Icons.location_off : Icons.wrong_location),
+                        : (noPhoneGps
+                            ? Icons.location_off
+                            : Icons.wrong_location),
                     size: 26,
                     color: DC.ink,
                   ),
