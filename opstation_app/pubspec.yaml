@@ -1,7 +1,7 @@
 name: Opstation
 description: Opstation — multi-tenant field operations and delivery management app.
 publish_to: 'none'
-version: 0.2.1+4206
+version: 0.2.1+4207
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -63,7 +63,7 @@ dependencies:
   in_app_update: ^5.0.0
 
   # Storekeeper counting — camera barcode / carton label scanning
-  mobile_scanner: ^5.2.3
+  mobile_scanner: ^7.5.0
 
 dev_dependencies:
   flutter_test:
