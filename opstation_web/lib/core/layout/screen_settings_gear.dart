@@ -162,7 +162,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
   '/hr/leave': _hr,
 };
 
-const _logistics = _ScreenSettings('Logistics', ['org.fleet_alerts', 'org.fleet_scan_start', 'org.pod_photo_optional', 'org.delivery_flow_enabled']);
+const _logistics = _ScreenSettings('Logistics', ['org.fleet_alerts', 'org.fleet_scan_start', 'org.pod_photo_optional', 'org.dua_safar', 'org.delivery_flow_enabled']);
 const _hrPage = ('Open HR Setup', '/hr/setup');
 const _hr = _ScreenSettings('HR & Attendance', ['org.web_checkin'], [], _hrPage);
 

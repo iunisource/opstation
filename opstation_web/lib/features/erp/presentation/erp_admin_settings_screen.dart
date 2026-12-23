@@ -982,6 +982,13 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.dua_safar',
+    'Play dua-e-safar when a driver starts a route',
+    'On: the driver app plays the dua for travelling (with its translation, about 15 seconds) when a delivery job or a '
+        'free route starts, in place of the start chime. Off (default): the normal chime.',
+  ),
+
+  _AdminToggle(
     'org.pod_photo_optional',
     'Proof-of-delivery photo is optional',
     'Off (default): the driver must take a photo before marking a stop delivered or picked up. '
@@ -1379,6 +1386,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.fleet_alerts',
     'org.fleet_scan_start',
     'org.pod_photo_optional',
+    'org.dua_safar',
   ]),
   _ToggleGroup('App Updates', Icons.system_update_outlined, [
     'org.web_update_prompt',
