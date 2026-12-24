@@ -83,7 +83,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
     'org.po_show_stock_consumption', 'org.po_fg_stock', ..._purchasePrint,
   ], ['footer.org.purchase_footer_note']),
   '/erp/grn': _ScreenSettings('Goods Receipt Note', [
-    'org.grn_supervise_flow', 'org.batch_tracking', ..._purchasePrint,
+    'org.grn_supervise_flow', 'org.grn_print_labels', 'org.batch_tracking', ..._purchasePrint,
   ], ['footer.org.purchase_footer_note', 'serious.block_zero_cost_receipt']),
   '/erp/purchase-invoices': _ScreenSettings('Purchase Invoice', [
     'org.pi_updates_cost_price', 'org.doc_review_flow_pi', 'org.pi_supervise_flow',

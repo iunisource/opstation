@@ -16,6 +16,7 @@ import '../../auth/auth_controller.dart';
 import '../services/voucher_pdf.dart';
 import '../services/voucher_meta.dart';
 import '../services/batch_tracking.dart';
+import '../services/grn_labels.dart';
 import '../widgets/voucher_docs_panel.dart';
 import '../widgets/voucher_remarks_panel.dart';
 import '../widgets/void_flow.dart';
@@ -61,6 +62,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
   bool _confirmBusy = false; // double-click guard for Confirm Receipt
   // Batch & warranty tracking (Admin Settings): tracked product id → product row.
   Map<String, Map<String, dynamic>> _btProducts = {};
+  bool _labelsEnabled = false; // org toggle: Print labels button
   bool _superviseEnabled = false; // org toggle: docs + remarks + Supervise
   bool _superviseBusy = false;
   String _search = '';
@@ -212,6 +214,8 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
       }
       bool datesEd = false;
       try { final c = await client.from('app_config').select('value').eq('org_id', _orgId ?? '').eq('key', 'org.voucher_dates_editable').maybeSingle(); datesEd = (c?['value'] as String?) == 'true'; } catch (_) {}
+      bool labelsEn = false;
+      try { final c = await client.from('app_config').select('value').eq('org_id', _orgId ?? '').eq('key', 'org.grn_print_labels').maybeSingle(); labelsEn = (c?['value'] as String?) == 'true'; } catch (_) {}
       bool superviseEn = false;
       try { final c = await client.from('app_config').select('value').eq('org_id', _orgId ?? '').eq('key', 'org.grn_supervise_flow').maybeSingle(); superviseEn = (c?['value'] as String?) == 'true'; } catch (_) {}
       // Linked purchase invoice(s) — shown as a clickable chip when invoiced.
@@ -225,6 +229,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
         _items = List<Map<String, dynamic>>.from(items);
         _meta = meta; _detailLoading = false; _datesEditable = datesEd;
         _superviseEnabled = superviseEn;
+        _labelsEnabled = labelsEn;
         _linkedPis = pis;
         _btProducts = bt;
         _remarksCtrl.text = (grn['remarks'] as String?) ?? '';
@@ -792,6 +797,36 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
     _loadList();
   }
 
+  Future<void> _printLabels() async {
+    final ids = {for (final it in _items) if (it['product_id'] is String) it['product_id'] as String};
+    Map<String, Map<String, dynamic>> prods = {};
+    try {
+      final r = await Supabase.instance.client.from('products').select('id,name,sku,barcode,units_per_carton').inFilter('id', ids.toList());
+      for (final p in r as List) { prods[p['id'] as String] = Map<String, dynamic>.from(p as Map); }
+    } catch (e) { _showSnack(friendlyError('Could not load the products', e)); return; }
+    final lines = <GrnLabelLine>[];
+    for (final it in _items) {
+      final pid = it['product_id'] as String?; if (pid == null) continue;
+      final pr = prods[pid];
+      final bc = '${pr?['barcode'] ?? ''}'.trim(); final sku = '${pr?['sku'] ?? it['products']?['sku'] ?? ''}'.trim();
+      lines.add(GrnLabelLine(
+        productId: pid,
+        name: '${pr?['name'] ?? it['products']?['name'] ?? '-'}',
+        code: bc.isNotEmpty ? bc : (sku.isNotEmpty ? sku : null),
+        batch: _btProducts.containsKey(pid) ? _btBatchNo(it) : null,
+        received: ((it['qty_received'] as num?)?.toDouble() ?? 0).floor(),
+        packSize: (pr?['units_per_carton'] as num?)?.toInt() ?? 0,
+      ));
+    }
+    if (!mounted) return;
+    await GrnLabels.show(context,
+      orgId: _orgId ?? '', branchId: (_detail['branch_id'] as String?) ?? _branchId,
+      voucherNo: _detail['voucher_number'] as String? ?? '-',
+      voucherDate: DateTime.tryParse('${_detail['voucher_date'] ?? ''}') ?? DateTime.now(),
+      supplier: (_detail['suppliers'] as Map?)?['name'] as String? ?? '-',
+      lines: lines);
+  }
+
   Future<void> _print() async {
     final user = ref.read(currentUserProvider);
     final sup = _detail['suppliers'] as Map?;
@@ -965,6 +1000,11 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
             if (!_isDraft || !_isLocked || _canUnlock)
               IconButton(icon: Icon(_isLocked ? Icons.lock_open : Icons.lock_outline, color: _isLocked ? Colors.orange : AppTheme.textSecondary),
                   tooltip: _isLocked ? 'Unlock (admin)' : 'Lock', onPressed: _toggleLock),
+            if (_labelsEnabled && _isConfirmed)
+              Padding(padding: const EdgeInsets.only(right: 6), child: ElevatedButton.icon(
+                  icon: const Icon(Icons.sell_outlined, size: 16),
+                  label: const Text('Print labels'),
+                  onPressed: _printLabels)),
             IconButton(icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary), onPressed: _print),
             if (_canDelete) deleteOrVoidButton(draft: !_isConfirmed, onDelete: _delete, onVoid: _void),
           ],

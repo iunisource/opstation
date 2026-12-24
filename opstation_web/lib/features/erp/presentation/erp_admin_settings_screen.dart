@@ -579,6 +579,15 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.grn_print_labels',
+    'Print labels from GRN',
+    'When ON, a received Goods Receipt Note shows a "Print labels" button. It asks '
+        'whether to label master packs (numbered carton labels, scanned in stock counts) '
+        'or individual pieces, then prints through the Label Printing layouts and printer. '
+        'When OFF, the button is hidden.',
+  ),
+
+  _AdminToggle(
     'org.jv_supervise_flow',
     'Supervision & documents on Journal Vouchers',
     'When ON, Journal Vouchers gain a Support Documents panel (attach images / '
@@ -1331,6 +1340,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.doc_review_flow_pri',
     'org.pi_supervise_flow',
     'org.grn_supervise_flow',
+    'org.grn_print_labels',
   ]),
   _ToggleGroup('Manufacturing', Icons.precision_manufacturing_outlined, [
     'org.job_card_price_restrict',
