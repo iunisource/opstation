@@ -12,15 +12,18 @@ import '../../auth/auth_controller.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../widgets/voucher_docs_panel.dart';
+import '../../../core/widgets/product_picker.dart';
 
 class _DLine {
   static int _seq = 0;
   final String id = 'dl_${DateTime.now().microsecondsSinceEpoch}_${_seq++}';
   String? productId; String productLabel = '';
   final TextEditingController qtyCtrl = TextEditingController();
+  final FocusNode qtyFocus = FocusNode();
+  final FocusNode productFocus = FocusNode();
   double unitCostSnap = 0; double lineCostSnap = 0;
   double get qty => double.tryParse(qtyCtrl.text) ?? 0;
-  void dispose() { qtyCtrl.dispose(); }
+  void dispose() { qtyCtrl.dispose(); qtyFocus.dispose(); productFocus.dispose(); }
 }
 
 class ErpDamageStockVoucherScreen extends ConsumerStatefulWidget {
@@ -206,7 +209,7 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
         from += page; if (from > 100000) break;
       }
       final items = all.map((p) => {
-        'id': p['id'],
+        'id': p['id'], 'name': p['name'], 'sku': p['sku'],
         'label': "${p['sku'] != null && (p['sku'] as String).isNotEmpty ? '${p['sku']} — ' : ''}${p['name'] ?? ''}",
       }).toList();
       final labelMap = {for (final p in items) p['id'] as String: p['label'] as String};
@@ -239,6 +242,7 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
       _date = DateTime.now();
       _reasonCtrl.clear(); _notesCtrl.clear();
       _lines = [_DLine()];
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _lines.isNotEmpty) _lines.first.productFocus.requestFocus(); });
     });
   }
 
@@ -389,6 +393,27 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
   }
 
   void _addLine() => setState(() => _lines.add(_DLine()));
+
+  /// Product picker window (same as the order screens): type to search, up/down, Enter to pick.
+  /// After a pick the cursor jumps to the quantity; Enter in the quantity moves to the next line's product.
+  Future<void> _pickFor(int i) async {
+    if (i >= _lines.length || !_isDraft) return;
+    final p = await pickProduct(context, _products, title: 'Select product');
+    if (p == null || p.isEmpty || !mounted || i >= _lines.length) return;
+    setState(() { _lines[i].productId = p['id'] as String?; _lines[i].productLabel = p['label'] as String? ?? ''; });
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && i < _lines.length) _lines[i].qtyFocus.requestFocus(); });
+  }
+
+  void _qtyDone(int i) {
+    if (i >= _lines.length) return;
+    if (_lines[i].productId == null || _lines[i].qty <= 0) return;
+    if (i == _lines.length - 1) setState(() => _lines.add(_DLine()));
+    final n = i + 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || n >= _lines.length) return;
+      if (_lines[n].productId == null) { _pickFor(n); } else { _lines[n].qtyFocus.requestFocus(); }
+    });
+  }
   void _removeLine(int i) => setState(() { _lines[i].dispose(); _lines.removeAt(i); });
 
   @override
@@ -653,12 +678,11 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SizedBox(width: 26, child: Padding(padding: const EdgeInsets.only(top: 8), child: Text('${i + 1}', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)))),
               Expanded(child: _isDraft
-                ? _ProductField(key: ValueKey(_lines[i].id), initialLabel: _lines[i].productLabel, filterFn: _filterProducts,
-                    onPick: (p) => setState(() { _lines[i].productId = p['id'] as String?; _lines[i].productLabel = p['label'] as String? ?? ''; }))
+                ? _ProductCell(label: _lines[i].productLabel, focus: _lines[i].productFocus, onOpen: () => _pickFor(i))
                 : Padding(padding: const EdgeInsets.only(top: 8), child: Text(_lines[i].productLabel, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis))),
               const SizedBox(width: 12),
               SizedBox(width: 110, child: _isDraft
-                ? TextField(controller: _lines[i].qtyCtrl, textAlign: TextAlign.right,
+                ? TextField(controller: _lines[i].qtyCtrl, focusNode: _lines[i].qtyFocus, textAlign: TextAlign.right, textInputAction: TextInputAction.next, onSubmitted: (_) => _qtyDone(i),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
                     decoration: const InputDecoration(hintText: '0', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 9),
@@ -679,46 +703,37 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
   }
 }
 
-class _ProductField extends StatefulWidget {
-  final String initialLabel;
-  final List<Map<String, dynamic>> Function(String) filterFn;
-  final void Function(Map<String, dynamic>) onPick;
-  const _ProductField({super.key, required this.initialLabel, required this.filterFn, required this.onPick});
-  @override State<_ProductField> createState() => _ProductFieldState();
-}
-
-class _ProductFieldState extends State<_ProductField> {
-  final _ctrl = TextEditingController();
-  final _focus = FocusNode();
-  bool _open = false; String _q = ''; bool _picked = false;
-
-  @override void initState() {
-    super.initState();
-    _ctrl.text = widget.initialLabel;
-    _picked = widget.initialLabel.isNotEmpty;
-    _focus.addListener(() { if (!_focus.hasFocus) Future.delayed(const Duration(milliseconds: 160), () { if (mounted && !_focus.hasFocus) setState(() => _open = false); }); });
-  }
-  @override void dispose() { _ctrl.dispose(); _focus.dispose(); super.dispose(); }
-
-  @override Widget build(BuildContext context) {
-    final res = widget.filterFn(_q);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      TextField(controller: _ctrl, focusNode: _focus,
-        decoration: InputDecoration(hintText: 'Search...', isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-          border: OutlineInputBorder(borderSide: BorderSide(color: _picked ? Colors.green : const Color(0xFFE0E0E0))),
-          enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: _picked ? Colors.green : const Color(0xFFE0E0E0))),
-          suffixIcon: _picked ? const Icon(Icons.check_circle, size: 14, color: Colors.green) : null),
-        style: const TextStyle(fontSize: 12),
-        onChanged: (v) => setState(() { _q = v; _open = true; _picked = false; }),
-        onTap: () => setState(() { _q = _picked ? '' : _ctrl.text; _open = true; })),
-      if (_open && res.isNotEmpty) Container(constraints: const BoxConstraints(maxHeight: 220), margin: const EdgeInsets.only(top: 2),
-        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(6),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 8)]),
-        child: ListView(shrinkWrap: true, children: res.map((p) => InkWell(
-          onTap: () { widget.onPick(p); _ctrl.text = p['label'] as String? ?? ''; setState(() { _open = false; _picked = true; _q = ''; }); _focus.unfocus(); },
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            child: Text(p['label'] as String? ?? '', style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis)),
-        )).toList())),
-    ]);
+/// Product cell: looks like a field; click, Enter or Space opens the product picker window.
+class _ProductCell extends StatelessWidget {
+  final String label; final FocusNode focus; final VoidCallback onOpen;
+  const _ProductCell({required this.label, required this.focus, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    final picked = label.isNotEmpty;
+    return Focus(
+      focusNode: focus,
+      onKeyEvent: (n, e) {
+        if (e is KeyDownEvent && (e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter || e.logicalKey == LogicalKeyboardKey.space)) {
+          onOpen(); return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Builder(builder: (ctx) {
+        final f = Focus.of(ctx).hasFocus;
+        return InkWell(
+          onTap: () { focus.requestFocus(); onOpen(); },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: f ? AppTheme.primary : (picked ? Colors.green : const Color(0xFFE0E0E0)), width: f ? 2 : 1)),
+            child: Row(children: [
+              Expanded(child: Text(picked ? label : 'Select product…', overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: picked ? null : AppTheme.textSecondary))),
+              Icon(picked ? Icons.check_circle : Icons.search, size: 14, color: picked ? Colors.green : AppTheme.textSecondary),
+            ]),
+          ),
+        );
+      }),
+    );
   }
 }

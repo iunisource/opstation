@@ -227,6 +227,47 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
 
   /// Change the SRN's customer — allowed while it is unlocked and no Sales
   /// Return Invoice has been made from it (re-checked on the server first).
+  /// Move an open (unlocked, un-voided) SRN to another branch. The voucher number stays the same;
+  /// the note leaves this branch's list, so the screen reloads and shows nothing selected.
+  bool get _canEditBranch => !_isVoided && !_isLocked && !_hasSri;
+
+  Future<void> _changeBranch() async {
+    final branches = ref.read(userBranchesProvider).valueOrNull ?? [];
+    final curId = _detail['branch_id'] as String?;
+    final others = branches.where((b) => b['id'] != curId).toList();
+    if (others.isEmpty) { _showSnack('You have no other branch to move this note to.'); return; }
+    String? pick;
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      title: const Text('Change branch'),
+      content: SizedBox(width: 340, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${_detail['voucher_number'] ?? ''} is now in ${_detail['branches']?['name'] ?? 'this branch'}. The voucher number stays the same.',
+            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+        const SizedBox(height: 12),
+        for (final b in others)
+          RadioListTile<String>(dense: true, contentPadding: EdgeInsets.zero, title: Text('${b['name']}'),
+              value: b['id'] as String, groupValue: pick, onChanged: (v) => setD(() => pick = v)),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        ElevatedButton(onPressed: pick == null ? null : () => Navigator.pop(ctx, true), child: const Text('Move')),
+      ],
+    )));
+    if (ok != true || pick == null) return;
+    final target = others.firstWhere((b) => b['id'] == pick);
+    final id = _detail['id'] as String;
+    try {
+      final fresh = await Supabase.instance.client.from('sales_returns').select('is_locked,is_voided').eq('id', id).maybeSingle();
+      if (fresh == null || fresh['is_locked'] == true || fresh['is_voided'] == true) { _showSnack('This note was locked or voided meanwhile, so the branch cannot change.'); return; }
+      await Supabase.instance.client.from('sales_returns')
+          .update({'branch_id': pick, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', id);
+      await _logAudit(id, 'branch_changed', 'Branch changed from ${_detail['branches']?['name'] ?? '-'} to ${target['name']}');
+      if (!mounted) return;
+      setState(() { _selectedId = null; _detail = {}; _items = []; });
+      _showSnack('Moved to ${target['name']}. Switch the branch at the top to see it there.');
+      _loadList();
+    } catch (e) { _showSnack(friendlyError('Could not change the branch', e)); }
+  }
+
   Future<void> _changeCustomer() async {
     final id = _detail['id'] as String?;
     if (id == null || !_canEditParty) return;
@@ -650,7 +691,12 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
           else
             _SrnChip(label: 'Customer', value: cust?['shop_name'] as String? ?? 'Walk-in'),
           _SrnChip(label: 'Date', value: _detail['voucher_date'] != null ? DateFormat('d MMM yyyy').format(DateTime.parse(_detail['voucher_date'] as String)) : '-'),
-          _SrnChip(label: 'Branch', value: _detail['branches']?['name'] as String? ?? '-'),
+          if (_canEditBranch)
+            Tooltip(message: 'Change branch', child: InkWell(
+              onTap: _changeBranch, borderRadius: BorderRadius.circular(6),
+              child: _SrnChip(label: 'Branch', value: '${_detail['branches']?['name'] as String? ?? '-'}  ✎')))
+          else
+            _SrnChip(label: 'Branch', value: _detail['branches']?['name'] as String? ?? '-'),
           _SrnChip(label: 'Status', value: _isVoided ? 'voided' : (_isLocked ? (_detail['status'] == 'invoiced' ? 'invoiced' : 'confirmed') : 'draft')),
           if (_isLocked) const _SrnLockedChip(),
         ]),
