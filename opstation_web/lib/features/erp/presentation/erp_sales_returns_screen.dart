@@ -414,7 +414,8 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
   }
 
   Future<void> _generateInvoice() async {
-    final orgId = _orgId; final branchId = _branchId;
+    // The invoice belongs to the SRN's own branch (it can differ from the top selector after a branch change).
+    final orgId = _orgId; final branchId = (_detail['branch_id'] as String?) ?? _branchId;
     if (orgId == null || branchId == null) return;
     if (_items.isEmpty) { _showSnack('No items to invoice'); return; }
     try {
