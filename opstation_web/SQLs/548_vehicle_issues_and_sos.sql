@@ -50,7 +50,7 @@ create or replace function public.fleet_issue_report(
   p_id text, p_vehicle_id text, p_vehicle_reg text, p_category text, p_severity text,
   p_note text, p_photo_url text, p_lat double precision, p_lng double precision)
 returns text language plpgsql security definer set search_path to 'public' as $$
-declare me record; v record;
+declare me record; v_id text; v_reg text;
 begin
   select u.id, u.name, u.org_id into me
     from users u
@@ -62,12 +62,12 @@ begin
   if p_severity not in ('can_drive', 'repair_soon', 'cannot_drive') then p_severity := 'repair_soon'; end if;
 
   if p_vehicle_id is not null then
-    select id, reg_no into v from fleet_vehicles where id = p_vehicle_id and org_id::text = me.org_id::text;
+    select id, reg_no into v_id, v_reg from fleet_vehicles where id = p_vehicle_id and org_id::text = me.org_id::text;
   end if;
 
   insert into fleet_issues (id, org_id, vehicle_id, vehicle_reg, driver_id, driver_name, category,
                             severity, note, photo_url, lat, lng)
-  values (p_id, me.org_id::text, v.id, coalesce(v.reg_no, nullif(btrim(p_vehicle_reg), '')), me.id::text, me.name,
+  values (p_id, me.org_id::text, v_id, coalesce(v_reg, nullif(btrim(p_vehicle_reg), '')), me.id::text, me.name,
           coalesce(nullif(btrim(p_category), ''), 'other'), p_severity,
           nullif(btrim(coalesce(p_note, '')), ''), nullif(btrim(coalesce(p_photo_url, '')), ''), p_lat, p_lng)
   on conflict (id) do nothing;
@@ -131,14 +131,14 @@ create policy sos_alerts_ack on public.sos_alerts for update
 revoke insert, delete on public.sos_alerts from anon, authenticated;
 revoke update on public.sos_alerts from anon, authenticated;
 grant select on public.sos_alerts to authenticated;
-grant update (status, acknowledged_by, acknowledged_at) on public.sos_alerts to authenticated;
+grant update (status, acknowledged_by, acknowledged_at, safe_at) on public.sos_alerts to authenticated;
 
 create or replace function public.sos_raise(
   p_id text, p_vehicle_id text, p_vehicle_reg text,
   p_lat double precision, p_lng double precision, p_acc double precision,
   p_at timestamptz, p_test boolean default false)
 returns text language plpgsql security definer set search_path to 'public' as $$
-declare me record; v record;
+declare me record; v_id text; v_reg text;
 begin
   select u.id, u.name, u.org_id into me
     from users u
@@ -148,10 +148,10 @@ begin
   if me.id is null then raise exception 'Please sign in again.'; end if;
   if coalesce(btrim(p_id), '') = '' then raise exception 'Missing id'; end if;
   if p_vehicle_id is not null then
-    select id, reg_no into v from fleet_vehicles where id = p_vehicle_id and org_id::text = me.org_id::text;
+    select id, reg_no into v_id, v_reg from fleet_vehicles where id = p_vehicle_id and org_id::text = me.org_id::text;
   end if;
   insert into sos_alerts (id, org_id, user_id, user_name, vehicle_id, vehicle_reg, lat, lng, accuracy, is_test, created_at)
-  values (p_id, me.org_id::text, me.id::text, me.name, v.id, coalesce(v.reg_no, nullif(btrim(p_vehicle_reg), '')),
+  values (p_id, me.org_id::text, me.id::text, me.name, v_id, coalesce(v_reg, nullif(btrim(p_vehicle_reg), '')),
           p_lat, p_lng, p_acc, coalesce(p_test, false), coalesce(p_at, now()))
   on conflict (id) do nothing;
   return p_id;

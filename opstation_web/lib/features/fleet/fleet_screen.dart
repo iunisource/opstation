@@ -31,6 +31,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
   List<Map<String, dynamic>> _vehicles = [];
   Map<String, List<Map<String, dynamic>>> _services = {};
   Map<String, int> _openTasks = {};
+  List<Map<String, dynamic>> _allIssues = []; // every open driver report, also the ones with no vehicle
   Map<String, List<Map<String, dynamic>>> _issues = {}; // open driver reports per vehicle (SQL 548)
   Map<String, num> _todayKm = {};
   Map<String, String> _users = {};
@@ -75,10 +76,11 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
         fleetDb.from('branches').select('id, name, is_virtual').eq('org_id', org).eq('is_active', true).order('name'),
       ]);
       final issues = <String, List<Map<String, dynamic>>>{};
+      var allIssues = <Map<String, dynamic>>[];
       try {
         final ir = await fleetDb.from('fleet_issues').select().eq('org_id', org).eq('status', 'open');
-        for (final i in ir as List) {
-          final m = Map<String, dynamic>.from(i as Map);
+        allIssues = [for (final i in ir as List) Map<String, dynamic>.from(i as Map)];
+        for (final m in allIssues) {
           if (m['vehicle_id'] != null) (issues['${m['vehicle_id']}'] ??= []).add(m);
         }
         for (final k in issues.keys.toList()) { issues[k] = sortIssues(issues[k]!); }
@@ -103,6 +105,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
         _services = svc;
         _openTasks = tasks;
         _issues = issues;
+        _allIssues = sortIssues(allIssues);
         _todayKm = {for (final m in r[3] as List) m['vehicle_id'] as String: (m['km'] as num?) ?? 0};
         _userList = users;
         _users = {for (final u in users) '${u['id']}': '${u['name'] ?? ''}'};
@@ -179,8 +182,8 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
             FleetCountChip(value: '$overdue', label: 'overdue', color: const Color(0xFFDC2626), selected: _filters.contains(FleetFilter.overdue), onTap: () => _toggleFilter(FleetFilter.overdue)),
           if (repairs > 0 || _filters.contains(FleetFilter.repairs))
             FleetCountChip(value: '$repairs', label: 'repairs ongoing', color: const Color(0xFF7C3AED), selected: _filters.contains(FleetFilter.repairs), onTap: () => _toggleFilter(FleetFilter.repairs)),
-          if (_issues.isNotEmpty)
-            FleetCountChip(value: '${_issues.values.fold<int>(0, (a, b) => a + b.length)}', label: 'driver reports', color: const Color(0xFFDC2626)),
+          if (_allIssues.isNotEmpty)
+            FleetCountChip(value: '${_allIssues.length}', label: 'driver reports', color: const Color(0xFFDC2626)),
           const SizedBox(width: 12),
           SizedBox(
             width: 220,
@@ -214,6 +217,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
           ),
         const SizedBox(height: 14),
         const SosBanner(),
+        OpenIssuesPanel(issues: _allIssues, onChanged: () => _load(), onOpenVehicle: _open),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())

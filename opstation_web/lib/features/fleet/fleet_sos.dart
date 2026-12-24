@@ -87,6 +87,20 @@ class _SosBannerState extends ConsumerState<SosBanner> {
     }
   }
 
+  /// The alert is over: the driver is safe / the matter is settled.
+  Future<void> _close(Map<String, dynamic> a) async {
+    try {
+      await fleetDb.from('sos_alerts').update({
+        'status': 'safe',
+        'safe_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', a['id']);
+      await _load();
+      ref.invalidate(fleetAttentionCountProvider);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not save', e))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_open.isEmpty) return const SizedBox.shrink();

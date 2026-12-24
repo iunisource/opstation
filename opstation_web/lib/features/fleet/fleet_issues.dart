@@ -118,40 +118,9 @@ class _FleetIssuesListState extends ConsumerState<FleetIssuesList> {
   }
 
   Future<void> _resolve(Map<String, dynamic> i) async {
-    final ctl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Mark resolved'),
-        content: TextField(
-            controller: ctl,
-            decoration:
-                const InputDecoration(hintText: 'What was done (optional)')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Resolved')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await fleetDb.from('fleet_issues').update({
-        'status': 'resolved',
-        'resolved_at': DateTime.now().toUtc().toIso8601String(),
-        'resolved_by_name': ref.read(currentUserProvider)?.name,
-        'resolve_note': ctl.text.trim().isEmpty ? null : ctl.text.trim(),
-      }).eq('id', i['id']);
+    if (await resolveIssue(context, ref, i)) {
       await _load();
       widget.onChanged();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(friendlyError('Could not save', e))));
-      }
     }
   }
 
@@ -245,5 +214,112 @@ class _FleetIssuesListState extends ConsumerState<FleetIssuesList> {
           ]),
         ),
     ]);
+  }
+}
+
+/// Asks what was done and marks the driver's report resolved. True when it was saved.
+Future<bool> resolveIssue(
+    BuildContext context, WidgetRef ref, Map<String, dynamic> i) async {
+  final ctl = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Mark resolved'),
+      content: TextField(
+          controller: ctl,
+          decoration:
+              const InputDecoration(hintText: 'What was done (optional)')),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+        ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Resolved')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  try {
+    await fleetDb.from('fleet_issues').update({
+      'status': 'resolved',
+      'resolved_at': DateTime.now().toUtc().toIso8601String(),
+      'resolved_by_name': ref.read(currentUserProvider)?.name,
+      'resolve_note': ctl.text.trim().isEmpty ? null : ctl.text.trim(),
+    }).eq('id', i['id']);
+    ref.invalidate(fleetAttentionCountProvider);
+    return true;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyError('Could not save', e))));
+    }
+    return false;
+  }
+}
+
+/// Every open driver report on the Fleet screen (also the ones with no vehicle picked), each with
+/// "Mark resolved". This is where they are settled.
+class OpenIssuesPanel extends ConsumerWidget {
+  final List<Map<String, dynamic>> issues;
+  final VoidCallback onChanged;
+  final void Function(String vehicleId) onOpenVehicle;
+  const OpenIssuesPanel(
+      {super.key,
+      required this.issues,
+      required this.onChanged,
+      required this.onOpenVehicle});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (issues.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      constraints: const BoxConstraints(maxHeight: 230),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFDC2626).withOpacity(0.5)),
+      ),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(10),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Text('Open driver reports (${issues.length})',
+                style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+          for (final i in issues)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [
+                IssuePill(i),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    onTap: i['vehicle_id'] == null
+                        ? null
+                        : () => onOpenVehicle('${i['vehicle_id']}'),
+                    child: Text(
+                      '${(i['vehicle_reg'] ?? '') != '' ? i['vehicle_reg'] : 'No vehicle picked'} · ${i['driver_name'] ?? 'Driver'} · ${issueWhen(i['created_at'])}'
+                      '${(i['note'] ?? '') != '' ? ' · ${i['note']}' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ),
+                OutlinedButton(
+                  onPressed: () async {
+                    if (await resolveIssue(context, ref, i)) onChanged();
+                  },
+                  child: const Text('Mark resolved'),
+                ),
+              ]),
+            ),
+        ],
+      ),
+    );
   }
 }

@@ -49,3 +49,6 @@ create trigger sos_alerts_notify after insert on public.sos_alerts
   for each row execute function public._fleet_safety_notify();
 
 select 'fleet issue / SOS notifications installed' as result;
+
+-- The office can close an SOS alert (sets status 'safe' and the time) from the Fleet screen.
+grant update (status, acknowledged_by, acknowledged_at, safe_at) on public.sos_alerts to authenticated;
