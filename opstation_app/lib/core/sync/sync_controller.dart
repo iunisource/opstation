@@ -1,3 +1,5 @@
+import '../services/sos_service.dart';
+import '../../features/driver/services/vehicle_issue_service.dart';
 import 'dart:convert';
 import '../../features/storekeeper/storekeeper_guard.dart';
 import 'dart:async';
@@ -59,7 +61,8 @@ final Map<String, DateTime> _sentryLastSent = {};
 Future<void> _captureThrottled(String key, Object e, StackTrace st) async {
   final now = DateTime.now();
   final last = _sentryLastSent[key];
-  if (last != null && now.difference(last) < const Duration(minutes: 30)) return;
+  if (last != null && now.difference(last) < const Duration(minutes: 30))
+    return;
   _sentryLastSent[key] = now;
   await Sentry.captureException(e, stackTrace: st);
 }
@@ -131,7 +134,9 @@ class SyncController extends Notifier<SyncStatus> {
       final sig = '${active.id}|${lastActivity.millisecondsSinceEpoch}';
       if (sig == _idleSig) return;
       _idleSig = sig;
-      await ref.read(notificationServiceProvider).scheduleIdleNudges(lastActivity);
+      await ref
+          .read(notificationServiceProvider)
+          .scheduleIdleNudges(lastActivity);
     } catch (_) {
       // Never let a reminder break the sync tick.
     }
@@ -157,8 +162,7 @@ class SyncController extends Notifier<SyncStatus> {
       final client = Supabase.instance.client;
       // Batched: `in.(...)` rides in the URL, so a long id list 400s.
       for (var i = 0; i < ids.length; i += 40) {
-        final batch =
-            ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
+        final batch = ids.sublist(i, i + 40 > ids.length ? ids.length : i + 40);
         final rows = await client
             .from('trips')
             .select('id, ended_at, close_reason, end_lat, end_lng')
@@ -188,10 +192,14 @@ class SyncController extends Notifier<SyncStatus> {
         Map<String, dynamic>? reopen;
         try {
           final raw = await _db.getConfig('trip.reopen.${t.id}');
-          if (raw != null) reopen = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          if (raw != null)
+            reopen = Map<String, dynamic>.from(jsonDecode(raw) as Map);
         } catch (_) {}
-        final prevEnd = reopen?['ended'] == null ? null : DateTime.tryParse('${reopen!['ended']}');
-        if (prevEnd != null && serverEnd.difference(prevEnd).inSeconds.abs() <= 5) {
+        final prevEnd = reopen?['ended'] == null
+            ? null
+            : DateTime.tryParse('${reopen!['ended']}');
+        if (prevEnd != null &&
+            serverEnd.difference(prevEnd).inSeconds.abs() <= 5) {
           // The server only holds the end we undid ourselves — push the reopen.
           // (falls through to the push below)
         } else if (prevEnd != null) {
@@ -199,7 +207,9 @@ class SyncController extends Notifier<SyncStatus> {
           // salesperson's own earlier end back (time and location) unless they
           // visited shops after it, in which case keep the cut-off close.
           final later = await (_db.select(_db.visits)
-                ..where((v) => v.tripId.equals(t.id) & v.timestamp.isBiggerThanValue(prevEnd.toLocal())))
+                ..where((v) =>
+                    v.tripId.equals(t.id) &
+                    v.timestamp.isBiggerThanValue(prevEnd.toLocal())))
               .get();
           final restore = later.isEmpty;
           final row = serverRow[t.id] ?? const {};
@@ -213,17 +223,22 @@ class SyncController extends Notifier<SyncStatus> {
                   )
                 : TripsCompanion(
                     endedAt: Value(serverEnd),
-                    closeReason: Value((row['close_reason'] as String?) ?? 'cutoff'),
+                    closeReason:
+                        Value((row['close_reason'] as String?) ?? 'cutoff'),
                     endLat: Value((row['end_lat'] as num?)?.toDouble()),
                     endLng: Value((row['end_lng'] as num?)?.toDouble()),
                   ),
           );
-          try { await _db.deleteConfig('trip.reopen.${t.id}'); } catch (_) {}
+          try {
+            await _db.deleteConfig('trip.reopen.${t.id}');
+          } catch (_) {}
           if (!restore) {
             adopted++;
             continue;
           }
-          final fresh = await (_db.select(_db.trips)..where((r) => r.id.equals(t.id))).getSingleOrNull();
+          final fresh = await (_db.select(_db.trips)
+                ..where((r) => r.id.equals(t.id)))
+              .getSingleOrNull();
           if (fresh == null) continue;
           t = fresh; // push the restored end to the server below
         } else {
@@ -305,8 +320,12 @@ class SyncController extends Notifier<SyncStatus> {
 
     // Re-plan the idle alarms the moment a trip or visit is written, not only
     // on the next tick: a rep can mark a visit and close the app straight away.
-    _idleSubs.add(_db.tableUpdates(TableUpdateQuery.onTable(_db.visits)).listen((_) => _checkIdleRoute()));
-    _idleSubs.add(_db.tableUpdates(TableUpdateQuery.onTable(_db.trips)).listen((_) => _checkIdleRoute()));
+    _idleSubs.add(_db
+        .tableUpdates(TableUpdateQuery.onTable(_db.visits))
+        .listen((_) => _checkIdleRoute()));
+    _idleSubs.add(_db
+        .tableUpdates(TableUpdateQuery.onTable(_db.trips))
+        .listen((_) => _checkIdleRoute()));
     Future.microtask(_checkIdleRoute);
 
     ref.onDispose(() {
@@ -426,7 +445,8 @@ class SyncController extends Notifier<SyncStatus> {
 
       final trips = orgId == null
           ? await _db.select(_db.trips).get()
-          : await (_db.select(_db.trips)..where((t) => t.orgId.equals(orgId))).get();
+          : await (_db.select(_db.trips)..where((t) => t.orgId.equals(orgId)))
+              .get();
       await _pushTripsRespectingServerClose(trips, tag: 'pushAll');
       await _pushFreeVisits(); // visits marked without a customer (their trip is on the server now)
 
@@ -474,13 +494,13 @@ class SyncController extends Notifier<SyncStatus> {
                   return;
                 }
                 await ref.read(smsServiceProvider).sendVisitSms(
-                  customerPhone: customer.phone,
-                  customerName: customer.shopName,
-                  amount: v.amount,
-                  receiptNo: v.receiptNumber ?? '',
-                  salespersonName: v.userName,
-                  visitId: v.id,
-                );
+                      customerPhone: customer.phone,
+                      customerName: customer.shopName,
+                      amount: v.amount,
+                      receiptNo: v.receiptNumber ?? '',
+                      salespersonName: v.userName,
+                      visitId: v.id,
+                    );
               } catch (e) {
                 SmsService.note('pushAll: visit ${v.id} SMS threw — $e');
                 print('post-sync SMS failed for visit ${v.id}: $e');
@@ -506,8 +526,7 @@ class SyncController extends Notifier<SyncStatus> {
           await _supabase.pushDeliveryStop(stop);
           await (_db.update(_db.deliveryStops)
                 ..where((t) => t.id.equals(stop.id)))
-              .write(const DeliveryStopsCompanion(
-                  syncStatus: Value('synced')));
+              .write(const DeliveryStopsCompanion(syncStatus: Value('synced')));
 
           // Same post-push SMS hook as flushPending. Covers the OS-kill
           // scenario: app killed in background, user reopens, login fires
@@ -523,11 +542,11 @@ class SyncController extends Notifier<SyncStatus> {
                       ..where((d) => d.id.equals(stop.deliveryId)))
                     .getSingleOrNull();
                 await ref.read(smsServiceProvider).sendDeliverySms(
-                  customerPhone: customer.phone,
-                  customerName: stop.customerName,
-                  amount: stop.cashReceived ?? 0,
-                  driverName: delivery?.driverName ?? '',
-                );
+                      customerPhone: customer.phone,
+                      customerName: stop.customerName,
+                      amount: stop.cashReceived ?? 0,
+                      driverName: delivery?.driverName ?? '',
+                    );
               } catch (e) {
                 print('post-sync delivery SMS failed for ${stop.id}: $e');
               }
@@ -561,8 +580,12 @@ class SyncController extends Notifier<SyncStatus> {
   Future<void> _pushFreeVisits() async {
     try {
       final org = ref.read(orgIdProvider);
-      await FreeVisits.pushPending(_db, (r) => _supabase.pushFreeVisit(r, orgId: org));
-      await FreeVisits.fillPlaces(_db, (lat, lng) => ref.read(nominatimClientProvider).reverseGeocode(lat, lng));
+      await FreeVisits.pushPending(
+          _db, (r) => _supabase.pushFreeVisit(r, orgId: org));
+      await FreeVisits.fillPlaces(
+          _db,
+          (lat, lng) =>
+              ref.read(nominatimClientProvider).reverseGeocode(lat, lng));
       await FreeVisits.pushPlaces(_db, _supabase.pushFreeVisitPlace);
     } catch (e) {
       print('pushFreeVisits FAILED: $e');
@@ -609,7 +632,10 @@ class SyncController extends Notifier<SyncStatus> {
       print('FLUSH: BAIL — no Supabase session, nothing sent until sign-in');
       return;
     }
-    if (_flushing) { print('FLUSH: BAIL — already flushing'); return; }
+    if (_flushing) {
+      print('FLUSH: BAIL — already flushing');
+      return;
+    }
     _flushing = true;
     try {
       // PRIORITY: push intel data BEFORE the customer/visits/deliveries
@@ -633,6 +659,12 @@ class SyncController extends Notifier<SyncStatus> {
         await StopOrder.pushWaiting(_db, _supabase.pushStopSequence);
       } catch (_) {}
 
+      // A waiting SOS and vehicle-issue reports (sent when there was no signal).
+      try {
+        await SosService.flush(_db);
+        await VehicleIssues.flush(_db);
+      } catch (_) {}
+
       // Push locally-edited customers (location capture, create, update, active
       // toggle) before visits. Mirrors the visit dirty-flag pattern so customer
       // edits drain automatically on reconnect / timer / kick, not only on the
@@ -646,7 +678,8 @@ class SyncController extends Notifier<SyncStatus> {
       final pending = await (_db.select(_db.visits)
             ..where((v) => v.syncStatus.equals('pending')))
           .get();
-      SmsService.note('flushPending: ${pending.length} pending visit(s) to push');
+      SmsService.note(
+          'flushPending: ${pending.length} pending visit(s) to push');
 
       // Re-push recent trips on EVERY cycle, before the pending-visits check.
       //
@@ -668,8 +701,7 @@ class SyncController extends Notifier<SyncStatus> {
         final cutoff = DateTime.now().subtract(const Duration(days: 2));
         final localTrips = orgId == null
             ? await _db.select(_db.trips).get()
-            : await (_db.select(_db.trips)
-                  ..where((t) => t.orgId.equals(orgId)))
+            : await (_db.select(_db.trips)..where((t) => t.orgId.equals(orgId)))
                 .get();
         final recentTrips =
             localTrips.where((t) => t.startedAt.isAfter(cutoff)).toList();
@@ -716,7 +748,8 @@ class SyncController extends Notifier<SyncStatus> {
         final trips = await (_db.select(_db.trips)
               ..where((t) => t.id.isIn(tripIds.toList())))
             .get();
-        await _pushTripsRespectingServerClose(trips, tag: 'flushPending-parent');
+        await _pushTripsRespectingServerClose(trips,
+            tag: 'flushPending-parent');
         final tripStops = await (_db.select(_db.tripStops)
               ..where((s) => s.tripId.isIn(tripIds.toList())))
             .get();
@@ -751,13 +784,13 @@ class SyncController extends Notifier<SyncStatus> {
                   return;
                 }
                 await ref.read(smsServiceProvider).sendVisitSms(
-                  customerPhone: customer.phone,
-                  customerName: customer.shopName,
-                  amount: v.amount,
-                  receiptNo: v.receiptNumber ?? '',
-                  salespersonName: v.userName,
-                  visitId: v.id,
-                );
+                      customerPhone: customer.phone,
+                      customerName: customer.shopName,
+                      amount: v.amount,
+                      receiptNo: v.receiptNumber ?? '',
+                      salespersonName: v.userName,
+                      visitId: v.id,
+                    );
               } catch (e) {
                 SmsService.note('visit ${v.id}: SMS call threw — $e');
                 print('post-sync SMS failed for visit ${v.id}: $e');
@@ -801,8 +834,8 @@ class SyncController extends Notifier<SyncStatus> {
             await _supabase.pushDeliveryStop(stop);
             await (_db.update(_db.deliveryStops)
                   ..where((t) => t.id.equals(stop.id)))
-                .write(const DeliveryStopsCompanion(
-                    syncStatus: Value('synced')));
+                .write(
+                    const DeliveryStopsCompanion(syncStatus: Value('synced')));
             state = state.copyWith(lastSyncedAt: DateTime.now());
 
             // SMS — only when cash collected (same rule as visit amount > 0).
@@ -817,11 +850,11 @@ class SyncController extends Notifier<SyncStatus> {
                         ..where((d) => d.id.equals(stop.deliveryId)))
                       .getSingleOrNull();
                   await ref.read(smsServiceProvider).sendDeliverySms(
-                    customerPhone: customer.phone,
-                    customerName: stop.customerName,
-                    amount: stop.cashReceived ?? 0,
-                    driverName: delivery?.driverName ?? '',
-                  );
+                        customerPhone: customer.phone,
+                        customerName: stop.customerName,
+                        amount: stop.cashReceived ?? 0,
+                        driverName: delivery?.driverName ?? '',
+                      );
                 } catch (e) {
                   print('post-sync delivery SMS failed for ${stop.id}: $e');
                 }
@@ -910,8 +943,8 @@ class SyncController extends Notifier<SyncStatus> {
           await _supabase.pushFieldOrderItem(it);
           await (_db.update(_db.fieldOrderItems)
                 ..where((t) => t.id.equals(it.id)))
-              .write(const FieldOrderItemsCompanion(
-                  syncStatus: Value('synced')));
+              .write(
+                  const FieldOrderItemsCompanion(syncStatus: Value('synced')));
         }
         await (_db.update(_db.fieldOrders)..where((t) => t.id.equals(o.id)))
             .write(const FieldOrdersCompanion(syncStatus: Value('synced')));
@@ -970,18 +1003,20 @@ class SyncController extends Notifier<SyncStatus> {
     print('INTEL PUSH: pending competitor_spotting=${pendingSpottings.length}');
     if (pendingSpottings.isNotEmpty) {
       try {
-        final payload = pendingSpottings.map((cs) => {
-          'id': cs.id,
-          'org_id': cs.orgId,
-          'customer_id': cs.customerId,
-          'category_id': cs.categoryId,
-          'brand_name': cs.brandName,
-          'price': cs.price,
-          'specs': cs.specs,
-          'surveyed_by_user_id': cs.surveyedByUserId,
-          'surveyed_at': cs.surveyedAt.toUtc().toIso8601String(),
-          'created_at': cs.createdAt.toUtc().toIso8601String(),
-        }).toList();
+        final payload = pendingSpottings
+            .map((cs) => {
+                  'id': cs.id,
+                  'org_id': cs.orgId,
+                  'customer_id': cs.customerId,
+                  'category_id': cs.categoryId,
+                  'brand_name': cs.brandName,
+                  'price': cs.price,
+                  'specs': cs.specs,
+                  'surveyed_by_user_id': cs.surveyedByUserId,
+                  'surveyed_at': cs.surveyedAt.toUtc().toIso8601String(),
+                  'created_at': cs.createdAt.toUtc().toIso8601String(),
+                })
+            .toList();
         await Supabase.instance.client
             .from('competitor_spotting')
             .upsert(payload);
@@ -1006,24 +1041,22 @@ class SyncController extends Notifier<SyncStatus> {
     print('INTEL PUSH: pending placement_audit=${pendingAudits.length}');
     if (pendingAudits.isNotEmpty) {
       try {
-        final payload = pendingAudits.map((pa) => {
-          'id': pa.id,
-          'org_id': pa.orgId,
-          'customer_id': pa.customerId,
-          'product_id': pa.productId,
-          'is_present': pa.isPresent,
-          'surveyed_by_user_id': pa.surveyedByUserId,
-          'surveyed_at': pa.surveyedAt.toUtc().toIso8601String(),
-          'created_at': pa.createdAt.toUtc().toIso8601String(),
-        }).toList();
-        await Supabase.instance.client
-            .from('placement_audit')
-            .upsert(payload);
+        final payload = pendingAudits
+            .map((pa) => {
+                  'id': pa.id,
+                  'org_id': pa.orgId,
+                  'customer_id': pa.customerId,
+                  'product_id': pa.productId,
+                  'is_present': pa.isPresent,
+                  'surveyed_by_user_id': pa.surveyedByUserId,
+                  'surveyed_at': pa.surveyedAt.toUtc().toIso8601String(),
+                  'created_at': pa.createdAt.toUtc().toIso8601String(),
+                })
+            .toList();
+        await Supabase.instance.client.from('placement_audit').upsert(payload);
         final ids = pendingAudits.map((pa) => pa.id).toList();
-        await (_db.update(_db.placementAudits)
-              ..where((t) => t.id.isIn(ids)))
-            .write(const PlacementAuditsCompanion(
-                syncStatus: Value('synced')));
+        await (_db.update(_db.placementAudits)..where((t) => t.id.isIn(ids)))
+            .write(const PlacementAuditsCompanion(syncStatus: Value('synced')));
         state = state.copyWith(lastSyncedAt: DateTime.now());
         print('Pushed ${pendingAudits.length} placement_audit rows');
       } catch (e, st) {

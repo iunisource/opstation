@@ -13,6 +13,8 @@ import '../../core/utils/friendly_error.dart';
 import '../auth/auth_controller.dart';
 import 'fleet_common.dart';
 import 'fleet_filter.dart';
+import 'fleet_issues.dart';
+import 'fleet_sos.dart';
 import 'fleet_qr.dart';
 import 'fleet_sync.dart';
 import 'vehicle_profile.dart';
@@ -29,6 +31,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
   List<Map<String, dynamic>> _vehicles = [];
   Map<String, List<Map<String, dynamic>>> _services = {};
   Map<String, int> _openTasks = {};
+  Map<String, List<Map<String, dynamic>>> _issues = {}; // open driver reports per vehicle (SQL 548)
   Map<String, num> _todayKm = {};
   Map<String, String> _users = {};
   List<Map<String, dynamic>> _userList = [];
@@ -71,6 +74,15 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
         fleetDb.from('users').select('id, name, role').eq('org_id', org).or('role.is.null,role.neq.retailer').order('name'),
         fleetDb.from('branches').select('id, name, is_virtual').eq('org_id', org).eq('is_active', true).order('name'),
       ]);
+      final issues = <String, List<Map<String, dynamic>>>{};
+      try {
+        final ir = await fleetDb.from('fleet_issues').select().eq('org_id', org).eq('status', 'open');
+        for (final i in ir as List) {
+          final m = Map<String, dynamic>.from(i as Map);
+          if (m['vehicle_id'] != null) (issues['${m['vehicle_id']}'] ??= []).add(m);
+        }
+        for (final k in issues.keys.toList()) { issues[k] = sortIssues(issues[k]!); }
+      } catch (_) {/* before SQL 548 */}
       final lead = await fleetLeadKm(org);
       final svc = <String, List<Map<String, dynamic>>>{};
       for (final s in r[1] as List) {
@@ -90,6 +102,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
         _vehicles = List<Map<String, dynamic>>.from(r[0] as List);
         _services = svc;
         _openTasks = tasks;
+        _issues = issues;
         _todayKm = {for (final m in r[3] as List) m['vehicle_id'] as String: (m['km'] as num?) ?? 0};
         _userList = users;
         _users = {for (final u in users) '${u['id']}': '${u['name'] ?? ''}'};
@@ -165,6 +178,8 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
             FleetCountChip(value: '$overdue', label: 'overdue', color: const Color(0xFFDC2626), selected: _filters.contains(FleetFilter.overdue), onTap: () => _toggleFilter(FleetFilter.overdue)),
           if (repairs > 0 || _filters.contains(FleetFilter.repairs))
             FleetCountChip(value: '$repairs', label: 'repairs ongoing', color: const Color(0xFF7C3AED), selected: _filters.contains(FleetFilter.repairs), onTap: () => _toggleFilter(FleetFilter.repairs)),
+          if (_issues.isNotEmpty)
+            FleetCountChip(value: '${_issues.values.fold<int>(0, (a, b) => a + b.length)}', label: 'driver reports', color: const Color(0xFFDC2626)),
           const SizedBox(width: 12),
           SizedBox(
             width: 220,
@@ -177,6 +192,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
           OutlinedButton.icon(onPressed: list.isEmpty ? null : () => _printList(list), icon: const Icon(Icons.print_outlined, size: 16), label: const Text('Print / PDF')),
           OutlinedButton.icon(onPressed: list.isEmpty ? null : () => printVehicleQrLabels(context, list), icon: const Icon(Icons.qr_code_2, size: 16), label: const Text('QR labels')),
           OutlinedButton.icon(onPressed: _copyFromAssets, icon: const Icon(Icons.copy_all_outlined, size: 16), label: const Text('Copy from assets')),
+          OutlinedButton.icon(onPressed: () => showSosContacts(context), icon: const Icon(Icons.sos_outlined, size: 16), label: const Text('SOS contacts')),
           ElevatedButton.icon(onPressed: () => _wizard(), icon: const Icon(Icons.add, size: 16), label: const Text('Add vehicle')),
         ]),
         if (narrowed.isNotEmpty && !_loading)
@@ -196,6 +212,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
             ]),
           ),
         const SizedBox(height: 14),
+        const SosBanner(),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
@@ -238,8 +255,17 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
     final nx = _next(v);
     final today = _todayKm[v['id']] ?? 0;
     final tasks = _openTasks[v['id']] ?? 0;
+    final issues = _issues['${v['id']}'] ?? const <Map<String, dynamic>>[];
+    final top = issues.isEmpty ? null : issues.first;
+    final topColor = top == null ? null : issueColor(top['severity']);
+    final hot = top != null && top['severity'] != 'can_drive';
     final vehicle = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${v['reg_no']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+      if (top != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 3, bottom: 3),
+          child: Wrap(spacing: 6, children: [IssuePill(top), if (issues.length > 1) Text('+${issues.length - 1} more', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary))]),
+        ),
       Text.rich(TextSpan(style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary), children: [
         TextSpan(text: vehicleTitle(v)),
         if (v['asset_id'] == null) const TextSpan(text: '  ·  not in assets yet', style: TextStyle(color: Color(0xFFB45309))),
@@ -265,8 +291,9 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
           ]);
     return Card(
       elevation: 0,
+      color: hot ? topColor!.withOpacity(0.06) : null,
       margin: const EdgeInsets.only(bottom: 8),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: AppTheme.border)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: hot ? topColor! : AppTheme.border, width: hot ? 1.6 : 1)),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () => _open(v['id'] as String),

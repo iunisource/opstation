@@ -11,6 +11,8 @@ import '../../../core/services/sound_controller.dart';
 import '../../../core/services/tts_service.dart';
 import '../../../shared/widgets/slide_to_confirm.dart';
 import 'delivery_bottom_action.dart';
+import 'driver_issue_page.dart';
+import 'driver_sos_pages.dart';
 import 'driver_stop_screens.dart';
 import '../ui/driver_colors.dart';
 import '../ui/driver_i18n.dart';
@@ -19,6 +21,8 @@ import '../ui/driver_widgets.dart';
 import 'vehicle_scan_flow.dart';
 import '../services/vehicle_scan_service.dart';
 import '../services/dua_safar.dart';
+import '../services/trip_distance.dart';
+import 'driver_trip_ended.dart';
 import '../../audit/data/audit_repository.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../customers/data/customer_repository.dart';
@@ -679,6 +683,18 @@ class _DeliveryExecutionScreenState
       if (quick == null)
         _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
       await _reload();
+      // The trip is over: show the total distance (added up from the recorded locations).
+      final done = await repo.byId(d.id);
+      if (done != null && mounted) {
+        final km =
+            await TripDistance.totalKm(ref.read(appDatabaseProvider), done);
+        if (mounted) {
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(
+                builder: (_) => DriverTripEnded(delivery: done, km: km)),
+          );
+        }
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -821,6 +837,15 @@ class _DeliveryExecutionScreenState
                 )
               : Bi.w('job', color: DC.ink, urSize: 22, enSize: 12),
           actions: [
+            const DriverSosButton(),
+            _BarButton(
+              icon: Icons.report_problem_outlined,
+              k: 'issue',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                    builder: (_) => const DriverIssuePage()),
+              ),
+            ),
             _BarButton(
               icon: Icons.search,
               k: 'search',

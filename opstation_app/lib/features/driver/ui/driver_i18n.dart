@@ -15,7 +15,8 @@ const kUrduFont = _urduFont;
 /// Loads the bundled Noto Nastaliq Urdu font once (an asset, so it also works offline).
 final driverFontProvider = FutureProvider<bool>((ref) async {
   try {
-    final loader = FontLoader(_urduFont)..addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu.ttf'));
+    final loader = FontLoader(_urduFont)
+      ..addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu.ttf'));
     await loader.load();
     return true;
   } catch (_) {
@@ -60,7 +61,8 @@ class DriverLangController extends Notifier<DriverLang> {
   }
 }
 
-final driverLangProvider = NotifierProvider<DriverLangController, DriverLang>(DriverLangController.new);
+final driverLangProvider = NotifierProvider<DriverLangController, DriverLang>(
+    DriverLangController.new);
 
 /// Everyday words, [Urdu, English]. Failure reasons are SAVED in English with the same text as
 /// before; this only changes what is shown.
@@ -149,7 +151,10 @@ const Map<String, List<String>> kDriverWords = {
   'signin': ['دوبارہ سائن اِن کریں', 'Sign in again'],
   'updateapp': ['ایپ اپڈیٹ کریں', 'Update the app'],
   'locon': ['لوکیشن آن کریں', 'Turn on location'],
-  'locwhy': ['لوکیشن صرف اسٹاپ مارک کرتے وقت لی جاتی ہے', 'Taken only when you mark a stop'],
+  'locwhy': [
+    'لوکیشن صرف اسٹاپ مارک کرتے وقت لی جاتی ہے',
+    'Taken only when you mark a stop'
+  ],
   'allow': ['اجازت دیں', 'Allow'],
   'notnow': ['ابھی نہیں', 'Maybe later'],
   'deliveriesn': ['ڈیلیوری', 'Deliveries'],
@@ -158,8 +163,66 @@ const Map<String, List<String>> kDriverWords = {
   'assignedat': ['ملا', 'Assigned'],
   'visitsn': ['وزٹ', 'Visits'],
   'startedat': ['شروع', 'Started'],
+  // ---- trip distance, vehicle issue, SOS
+  'totaldist': ['کل فاصلہ', 'Total distance'],
+  'distnote': [
+    'فاصلہ ریکارڈ شدہ لوکیشنز کو جوڑ کر نکالا گیا',
+    'Added up from the recorded locations'
+  ],
+  'ok': ['ٹھیک ہے', 'OK'],
+  'issue': ['گاڑی کا مسئلہ', 'Vehicle issue'],
+  'reportissue': ['گاڑی کا مسئلہ بتائیں', 'Report a vehicle issue'],
+  'whatwrong': ['کیا خراب ہے؟', 'What is wrong?'],
+  'c_brakes': ['بریک', 'Brakes'],
+  'c_tyre': ['ٹائر', 'Tyre'],
+  'c_engine': ['انجن', 'Engine'],
+  'c_fluids': ['تیل / پانی', 'Oil / water'],
+  'c_battery': ['بیٹری', 'Battery'],
+  'c_lights': ['لائٹیں', 'Lights'],
+  'c_accident': ['حادثہ', 'Accident'],
+  'c_body': ['اے سی / ڈھانچہ', 'AC / body'],
+  'c_other': ['کچھ اور', 'Other'],
+  'howserious': ['کتنا سنگین؟', 'How serious?'],
+  's_ok': ['چل سکتی ہے', 'Can drive'],
+  's_soon': ['جلد مرمت چاہیے', 'Repair soon'],
+  's_stop': ['نہیں چل سکتی', 'Cannot drive'],
+  'photo': ['تصویر', 'Photo'],
+  'note': ['نوٹ لکھیں', 'Write a note'],
+  'sendoffice': ['دفتر کو بھیجیں', 'Send to office'],
+  'issuesent': ['مسئلہ دفتر کو بھیج دیا', 'Issue sent to the office'],
+  'novehicle': ['گاڑی چنیں', 'Choose the vehicle'],
+  'sos': ['ایس او ایس', 'SOS'],
+  'sosholdt': [
+    'مدد کا پیغام بھیجنے کے لیے 3 سیکنڈ دبائے رکھیں',
+    'Hold for 3 seconds to send the distress message'
+  ],
+  'sosgoes': [
+    'پیغام ایس ایم ایس، واٹس ایپ اور ای میل پر جائے گا، ساتھ آپ کی لوکیشن اور گاڑی نمبر',
+    'Goes out by SMS, WhatsApp and email, with your location and vehicle number'
+  ],
+  'cancel': ['منسوخ', 'Cancel'],
+  'sossent': ['مدد کا پیغام بھیج دیا گیا', 'SOS sent'],
+  'sosqueued': [
+    'سگنل نہیں ہے۔ سگنل آتے ہی پیغام چلا جائے گا',
+    'No signal: the message goes as soon as there is signal'
+  ],
+  'whotold': ['کس کس کو گیا', 'Who was told'],
+  'locshared': ['آپ کی لوکیشن ساتھ گئی', 'Location shared'],
+  'locnone': ['لوکیشن نہیں ملی', 'Location not available'],
+  'call1122': ['1122 پر کال کریں', 'Call 1122'],
+  'imsafe': ['میں محفوظ ہوں', 'I am safe'],
+  'opensms': ['ایس ایم ایس کھولیں', 'Open SMS'],
+  'openwa': ['واٹس ایپ کھولیں', 'Open WhatsApp'],
+  'sent': ['گیا', 'Sent'],
+  'waiting': ['انتظار', 'Waiting'],
+  'failed': ['نہیں گیا', 'Failed'],
+  'notset': ['سیٹ نہیں', 'Not set up'],
+  'nocontacts': [
+    'ابھی کوئی رابطہ نمبر نہیں لگا، دفتر سے کہیں',
+    'No SOS contacts yet: tell the office'
+  ],
+  'safesent': ['خیریت کا پیغام بھیج دیا', 'All-clear sent'],
 };
-
 
 /// The English text a failure reason is saved as -> its word key.
 const Map<String, String> kReasonKeys = {
@@ -259,7 +322,8 @@ class Bi extends ConsumerWidget {
           textAlign: align,
           maxLines: maxLines,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: size, height: 1.2, color: color, fontWeight: weight),
+          style: TextStyle(
+              fontSize: size, height: 1.2, color: color, fontWeight: weight),
         );
     final cross = switch (align) {
       TextAlign.center => CrossAxisAlignment.center,

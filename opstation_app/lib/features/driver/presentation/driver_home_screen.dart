@@ -14,7 +14,8 @@ import '../../../core/sync/sync_controller.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/sound_controller.dart';
 import '../../../core/services/device_gps_service.dart';
-import '../../../shared/widgets/update_app_banner.dart' show appUpdateNeededProvider, sessionLostProvider;
+import '../../../shared/widgets/update_app_banner.dart'
+    show appUpdateNeededProvider, sessionLostProvider;
 import '../../../core/supabase/supabase_pull_service.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../dispatch/data/delivery_repository.dart';
@@ -27,7 +28,9 @@ import '../ui/driver_colors.dart';
 import '../ui/driver_i18n.dart';
 import '../ui/driver_job_widgets.dart';
 import '../ui/driver_widgets.dart';
+import 'driver_issue_page.dart';
 import 'driver_location_prompt.dart';
+import 'driver_sos_pages.dart';
 import 'driver_settings_page.dart';
 import 'driver_stop_screens.dart';
 import 'vehicle_scan_flow.dart';
@@ -189,7 +192,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'deliveries',
-            filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'driver_id', value: uid),
+            filter: PostgresChangeFilter(
+                type: PostgresChangeFilterType.eq,
+                column: 'driver_id',
+                value: uid),
             callback: (_) {
               // The dispatcher adds the job's stops a moment after the job itself.
               _debounce?.cancel();
@@ -208,7 +214,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     if (user == null) return;
     _pulling = true;
     try {
-      final fresh = await ref.read(supabasePullServiceProvider).pullMyDeliveries(user.id);
+      final fresh =
+          await ref.read(supabasePullServiceProvider).pullMyDeliveries(user.id);
       if (announce && _firstPullDone && fresh.isNotEmpty && mounted) {
         HapticFeedback.mediumImpact();
         _showNewJob();
@@ -237,8 +244,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     }
     _lastResumePull = now;
     _pullMine(); // the driver's jobs first: quick
-    final orgId =
-        ref.read(authControllerProvider).valueOrNull?.organizationId;
+    final orgId = ref.read(authControllerProvider).valueOrNull?.organizationId;
     if (orgId == null || orgId.isEmpty) return;
     ref.read(supabasePullServiceProvider).pullOrgData(orgId).catchError((_) {});
   }
@@ -247,7 +253,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     final user = ref.read(authControllerProvider).valueOrNull;
     if (user != null) {
       // Keep the scan-to-start switch and the vehicle QR list on the phone (never waits, never fails).
-      VehicleScan.refresh(ref.read(appDatabaseProvider), user.organizationId ?? '');
+      VehicleScan.refresh(
+          ref.read(appDatabaseProvider), user.organizationId ?? '');
       DuaSafar.refresh(ref.read(appDatabaseProvider), user.organizationId);
     }
     if (user == null) {
@@ -282,7 +289,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     Navigator.of(context).push(
       savedRoute<void>(
         context,
-        const FlashScreen(bg: DC.blue, icon: Icons.local_shipping, wordKey: 'newjobin', ms: 1500),
+        const FlashScreen(
+            bg: DC.blue,
+            icon: Icons.local_shipping,
+            wordKey: 'newjobin',
+            ms: 1500),
       ),
     );
   }
@@ -295,8 +306,12 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     // Scan-to-start (company setting): a new free route starts only after the vehicle QR is scanned.
     // A free route that is already running just opens.
     final me = ref.read(authControllerProvider).valueOrNull;
-    if (me != null && await VehicleScan.required(ref.read(appDatabaseProvider), me.organizationId)) {
-      final running = await ref.read(deliveryRepositoryProvider).list(statuses: {DeliveryStatus.inProgress}, driverId: me.id);
+    if (me != null &&
+        await VehicleScan.required(
+            ref.read(appDatabaseProvider), me.organizationId)) {
+      final running = await ref
+          .read(deliveryRepositoryProvider)
+          .list(statuses: {DeliveryStatus.inProgress}, driverId: me.id);
       if (!running.any((r) => r.isFreeRoute)) {
         if (!mounted) return;
         final v = await scanVehicleForStart(context, ref);
@@ -307,7 +322,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const PopScope(canPop: false, child: Center(child: CircularProgressIndicator())),
+      builder: (_) => const PopScope(
+          canPop: false, child: Center(child: CircularProgressIndicator())),
     );
     void closeProgress() {
       if (nav.canPop()) nav.pop();
@@ -331,7 +347,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             lng: fix?.lng,
             accuracy: fix?.accuracy,
           );
-      if (await DuaSafar.enabled(ref.read(appDatabaseProvider), user.organizationId)) {
+      if (await DuaSafar.enabled(
+          ref.read(appDatabaseProvider), user.organizationId)) {
         DuaSafar.play();
       } else {
         ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
@@ -368,7 +385,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                 _TopBar(
                   firstName: firstName,
                   onSettings: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const DriverSettingsPage()),
+                    MaterialPageRoute<void>(
+                        builder: (_) => const DriverSettingsPage()),
                   ),
                 ),
                 Expanded(
@@ -379,15 +397,24 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                         return const Center(child: CircularProgressIndicator());
                       }
                       final data = snap.data ??
-                          const _DriverHomeData(assigned: [], inProgress: null, recentCompleted: []);
+                          const _DriverHomeData(
+                              assigned: [],
+                              inProgress: null,
+                              recentCompleted: []);
                       return RefreshIndicator(
                         // Pull-to-refresh triggers an actual Supabase fetch (as before): the driver's own jobs
                         // first, the rest of the organisation's data afterwards in the background.
                         onRefresh: () async {
                           await _pullMine(announce: false);
-                          final orgId = ref.read(authControllerProvider).valueOrNull?.organizationId;
+                          final orgId = ref
+                              .read(authControllerProvider)
+                              .valueOrNull
+                              ?.organizationId;
                           if (orgId != null && orgId.isNotEmpty) {
-                            ref.read(supabasePullServiceProvider).pullOrgData(orgId).catchError((_) {});
+                            ref
+                                .read(supabasePullServiceProvider)
+                                .pullOrgData(orgId)
+                                .catchError((_) {});
                           }
                           if (mounted) setState(() {});
                         },
@@ -397,16 +424,20 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                           children: [
                             const _Notices(),
                             ..._jobArea(data),
+                            const SizedBox(height: 10),
+                            const _IssueRow(),
                             if (data.recentCompleted.isNotEmpty) ...[
                               const SizedBox(height: 22),
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
-                                child: Bi.w('last7', color: DC.ink, urSize: 20, enSize: 12),
+                                child: Bi.w('last7',
+                                    color: DC.ink, urSize: 20, enSize: 12),
                               ),
                               for (final d in data.recentCompleted)
                                 _HistoryRow(
                                   delivery: d,
-                                  onTap: () => context.push('/driver/delivery/${d.id}'),
+                                  onTap: () =>
+                                      context.push('/driver/delivery/${d.id}'),
                                 ),
                             ],
                           ],
@@ -436,19 +467,26 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       return [
         _RunningCard(delivery: running, onContinue: () => _openActive(running)),
         for (final d in data.assigned)
-          _OtherJobRow(delivery: d, locked: true, onTap: () => _openAssigned(d, blocked: true)),
+          _OtherJobRow(
+              delivery: d,
+              locked: true,
+              onTap: () => _openAssigned(d, blocked: true)),
       ];
     }
     if (data.assigned.isEmpty) return const [_NoJobCard()];
     final first = data.assigned.first;
     final rest = data.assigned.skip(1).toList();
     return [
-      _NewJobCard(delivery: first, onOpen: () => _openAssigned(first, blocked: false)),
+      _NewJobCard(
+          delivery: first, onOpen: () => _openAssigned(first, blocked: false)),
       if (rest.isNotEmpty) ...[
         const SizedBox(height: 16),
         Bi.w('nextjob', color: DC.ink, urSize: 18, enSize: 11),
         for (final d in rest)
-          _OtherJobRow(delivery: d, locked: false, onTap: () => _openAssigned(d, blocked: false)),
+          _OtherJobRow(
+              delivery: d,
+              locked: false,
+              onTap: () => _openAssigned(d, blocked: false)),
       ],
     ];
   }
@@ -458,20 +496,20 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       await context.push<bool>('/driver/free-route/${d.id}');
       return;
     }
-    final changed =
-        await context.push<bool>('/driver/delivery/${d.id}');
+    final changed = await context.push<bool>('/driver/delivery/${d.id}');
     if (changed == true && mounted) setState(() {});
   }
 
   Future<void> _openAssigned(Delivery d, {required bool blocked}) async {
     if (blocked) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${urWord('finishfirst')} / ${enWord('finishfirst')}')),
+        SnackBar(
+            content:
+                Text('${urWord('finishfirst')} / ${enWord('finishfirst')}')),
       );
       return;
     }
-    final changed =
-        await context.push<bool>('/driver/delivery/${d.id}');
+    final changed = await context.push<bool>('/driver/delivery/${d.id}');
     if (changed == true && mounted) setState(() {});
   }
 }
@@ -487,4 +525,3 @@ class _DriverHomeData {
     required this.recentCompleted,
   });
 }
-

@@ -1,3 +1,4 @@
+import 'fleet_issues.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -129,7 +130,7 @@ class _VehicleProfileState extends State<VehicleProfile> {
     final state = vehicleState(_services, _odo, _lead);
     final openTasks = _tasks.where((t) => t['status'] == 'open').length;
     return DefaultTabController(
-      length: 5,
+      length: 6,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 8, 6),
@@ -185,11 +186,12 @@ class _VehicleProfileState extends State<VehicleProfile> {
           const Tab(text: 'Mileage log'),
           const Tab(text: 'History'),
           const Tab(text: 'Drivers trail'),
+          const Tab(text: 'Driver reports'),
         ]),
         Flexible(
           child: SizedBox(
             height: 380,
-            child: TabBarView(children: [_servicesTab(), _tasksTab(), _milesTab(), _historyTab(), _trailTab()]),
+            child: TabBarView(children: [_servicesTab(), _tasksTab(), _milesTab(), _historyTab(), _trailTab(), FleetIssuesList(vehicleId: widget.vehicleId, onChanged: _changed)]),
           ),
         ),
       ]),

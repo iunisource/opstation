@@ -37,12 +37,13 @@ class VehicleScan {
     await _flushPending(db);
     await fetchSetting(db, orgId);
     final last = _lastRefresh;
-    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 10)) return;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10)) return;
     _lastRefresh = DateTime.now();
     try {
       final rows = await _c
           .from('fleet_vehicles')
-          .select('id, reg_no, make, model, qr_token')
+          .select('id, reg_no, make, model, qr_token, driver_ids')
           .eq('org_id', orgId)
           .eq('is_active', true)
           .timeout(const Duration(seconds: 8));
@@ -64,10 +65,13 @@ class VehicleScan {
 
   static String? tokenOf(String code) {
     final t = code.trim();
-    return t.startsWith(prefix) && t.length > prefix.length ? t.substring(prefix.length) : null;
+    return t.startsWith(prefix) && t.length > prefix.length
+        ? t.substring(prefix.length)
+        : null;
   }
 
-  static Future<Map<String, dynamic>?> _find(AppDatabase db, String orgId, String token) async {
+  static Future<Map<String, dynamic>?> _find(
+      AppDatabase db, String orgId, String token) async {
     try {
       final raw = await db.getConfig(_vehKey(orgId));
       if (raw == null) return null;
@@ -82,12 +86,14 @@ class VehicleScan {
   /// Checks a scanned code and assigns the vehicle to the signed-in driver. Returns the vehicle
   /// ({id, reg_no, make, model}). Throws [StateError] with a message for the driver when the
   /// route must not start (not a vehicle of this company, on a job with another driver, ...).
-  static Future<Map<String, dynamic>> claim(AppDatabase db, String orgId, String code) async {
+  static Future<Map<String, dynamic>> claim(
+      AppDatabase db, String orgId, String code) async {
     final token = tokenOf(code);
     if (token == null) throw StateError('This QR is not a vehicle of yours.');
     final saved = await _find(db, orgId, token);
     try {
-      final r = await _c.rpc('fleet_scan_assign', params: {'p_token': token}).timeout(const Duration(seconds: 8));
+      final r = await _c.rpc('fleet_scan_assign',
+          params: {'p_token': token}).timeout(const Duration(seconds: 8));
       final m = Map<String, dynamic>.from(r as Map);
       return {...?saved, 'id': m['vehicle_id'], 'reg_no': m['reg_no']};
     } on PostgrestException catch (e) {
@@ -95,7 +101,8 @@ class VehicleScan {
     } catch (_) {
       // No signal (or too slow): fine when the vehicle is in the saved list.
       if (saved == null) {
-        throw StateError('No signal, and this vehicle is not saved on the phone yet. Try again with signal.');
+        throw StateError(
+            'No signal, and this vehicle is not saved on the phone yet. Try again with signal.');
       }
       await _queue(db, token);
       return saved;
@@ -115,7 +122,8 @@ class VehicleScan {
   static Future<void> _queue(AppDatabase db, String token) async {
     final p = await _pending(db);
     p.add(token);
-    await db.setConfig(_pendingKey, jsonEncode(p.length > 20 ? p.sublist(p.length - 20) : p));
+    await db.setConfig(
+        _pendingKey, jsonEncode(p.length > 20 ? p.sublist(p.length - 20) : p));
   }
 
   static Future<void> _flushPending(AppDatabase db) async {
@@ -124,7 +132,8 @@ class VehicleScan {
     final keep = <String>[];
     for (var i = 0; i < p.length; i++) {
       try {
-        await _c.rpc('fleet_scan_assign', params: {'p_token': p[i]}).timeout(const Duration(seconds: 8));
+        await _c.rpc('fleet_scan_assign',
+            params: {'p_token': p[i]}).timeout(const Duration(seconds: 8));
       } on PostgrestException {
         // The server said no (e.g. the vehicle is on another driver's job): drop it.
       } catch (_) {
