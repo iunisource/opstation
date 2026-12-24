@@ -113,6 +113,7 @@ class _FleetScreenState extends ConsumerState<FleetScreen> {
         _missing = false;
       });
       ref.invalidate(fleetDueCountProvider);
+      ref.invalidate(fleetAttentionCountProvider);
       if (!_openedFromLink && widget.openId != null) {
         _openedFromLink = true;
         _open(widget.openId!);

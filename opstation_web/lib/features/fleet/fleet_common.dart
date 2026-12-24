@@ -151,3 +151,42 @@ final fleetDueCountProvider = FutureProvider<int>((ref) async {
     return 0;
   }
 });
+
+
+/// What needs the office's attention on the Fleet menu: services due or overdue, open vehicle issues
+/// reported by drivers and open SOS alerts (SQL 548). Reads again every 30 seconds, so the counter
+/// moves without opening the Fleet page.
+final fleetAttentionCountProvider = StreamProvider<int>((ref) async* {
+  Future<int> read() async {
+    final u = ref.read(currentUserProvider);
+    final org = u?.orgId;
+    if (org == null) return 0;
+    var n = 0;
+    try {
+      final r = await fleetDb.rpc('fleet_due_count', params: {'p_org': org});
+      n += (r as num?)?.toInt() ?? 0;
+    } catch (_) {}
+    try {
+      final r = await fleetDb.from('fleet_issues').select('id').eq('org_id', org).eq('status', 'open');
+      n += (r as List).length;
+    } catch (_) {}
+    try {
+      final r = await fleetDb
+          .from('sos_alerts')
+          .select('id')
+          .eq('org_id', org)
+          .eq('is_test', false)
+          .eq('status', 'open')
+          .gte('created_at', DateTime.now().toUtc().subtract(const Duration(hours: 48)).toIso8601String());
+      n += (r as List).length;
+    } catch (_) {}
+    return n;
+  }
+
+  ref.watch(currentUserProvider);
+  yield await read();
+  while (true) {
+    await Future<void>.delayed(const Duration(seconds: 30));
+    yield await read();
+  }
+});

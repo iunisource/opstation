@@ -1,6 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter
 import '../attendance/web_attendance_button.dart';
-import '../../features/fleet/fleet_common.dart' show fleetDueCountProvider;
+import '../../features/fleet/fleet_common.dart' show fleetDueCountProvider, fleetAttentionCountProvider;
 import '../../features/erp/widgets/voucher_remarks_panel.dart' show kRemarkPendencyStart;
 import '../../features/erp/services/inventory_integrity_data.dart';
 import 'dart:async';
@@ -22,6 +22,7 @@ import '../notifications/notification_bell.dart';
 import '../notifications/global_job_alert.dart';
 import '../notifications/global_transfer_alert.dart';
 import '../notifications/global_po_reject_alert.dart';
+import '../notifications/global_sos_alert.dart';
 import '../notifications/user_reminders.dart';
 import '../notifications/global_badge_sync.dart';
 import '../notifications/floating_alerts_host.dart';
@@ -1409,7 +1410,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           backgroundColor: AppTheme.sidebar,
           child: SafeArea(child: _mobileDrawer(user)),
         ),
-        body: Stack(children: [Column(children: [const TrialBanner(), Expanded(child: _withScreenGear(widget.child))]), const GlobalJobAlert(), const GlobalTransferAlert(), const GlobalPoRejectAlert(), const UserRemindersEngine(), const GlobalBadgeSync(), const FloatingAlertsHost(), const FirstLoginTour(), const StationMaster(), const SupportButtons()]),
+        body: Stack(children: [Column(children: [const TrialBanner(), Expanded(child: _withScreenGear(widget.child))]), const GlobalJobAlert(), const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(), const GlobalBadgeSync(), const FloatingAlertsHost(), const FirstLoginTour(), const StationMaster(), const SupportButtons()]),
       );
     }
 
@@ -1422,7 +1423,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
             Expanded(child: Column(children: [const TrialBanner(), Expanded(child: _withScreenGear(widget.child))])),
           ]),
           const GlobalJobAlert(),
-          const GlobalTransferAlert(), const GlobalPoRejectAlert(), const UserRemindersEngine(),
+          const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(),
           const GlobalBadgeSync(), const FloatingAlertsHost(),
           const FirstLoginTour(),
           const StationMaster(),
@@ -1438,7 +1439,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           Expanded(child: _withScreenGear(widget.child)),
         ]),
         const GlobalJobAlert(),
-        const GlobalTransferAlert(), const GlobalPoRejectAlert(), const UserRemindersEngine(),
+        const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(),
         const GlobalBadgeSync(), const FloatingAlertsHost(),
         const FirstLoginTour(),
         const StationMaster(),
@@ -1581,7 +1582,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final processorOverduePending = gate('/erp/processor-tracker', ref.watch(processorOverdueCountProvider).valueOrNull ?? 0);
   final integrityCount = gate('/erp/inventory-integrity', ref.watch(inventoryIntegrityCountProvider).valueOrNull ?? 0);
   final attReviewPending = gate('/hr/attendance-review', ref.watch(attendanceReviewPendingCountProvider).valueOrNull ?? 0);
-  final fleetDue = gate('/fleet', ref.watch(fleetDueCountProvider).valueOrNull ?? 0);
+  final fleetDue = gate('/fleet', ref.watch(fleetAttentionCountProvider).valueOrNull ?? 0);
   final leavePending = gate('/hr/leave', ref.watch(leavePendingCountProvider).valueOrNull ?? 0);
   final empPending = gate('/hr/employees', ref.watch(employeePendingCountProvider).valueOrNull ?? 0);
   final targetsOn = ref.watch(customerTargetsEnabledProvider).valueOrNull ?? false;
