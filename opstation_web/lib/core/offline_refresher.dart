@@ -19,7 +19,7 @@ class OfflineRefresher {
 
   static void start(String anonKey) {
     _timer?.cancel();
-    Timer(const Duration(seconds: 45), () => _round(anonKey));
+    Timer(const Duration(minutes: 3), () => _round(anonKey));
     _timer = Timer.periodic(const Duration(minutes: 20), (_) => _round(anonKey));
   }
 

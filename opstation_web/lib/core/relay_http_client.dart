@@ -105,35 +105,43 @@ class RelayHttpClient extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final key = OfflineCache.keyFor(request);
     if (key == null) return _sendNetwork(request);
-    final hit = await OfflineCache.get(key);
+    // The network request starts at once; the saved copy is looked up beside it and only waited for
+    // when the network fails or is slow. Saving the answer happens AFTER the screen has its data.
+    final hitF = OfflineCache.get(key);
 
     Future<http.StreamedResponse> live() async {
       final resp = await _sendNetwork(request);
       final bytes = await resp.stream.toBytes();
       final ct = resp.headers['content-type'] ?? 'application/json';
       if (resp.statusCode == 200 && ct.contains('json')) {
-        await OfflineCache.put(key, 200, ct, Uint8List.fromList(bytes), request);
         OfflineCache.showingSavedFrom.value = null;
+        Future<void>.delayed(const Duration(milliseconds: 50), () {
+          OfflineCache.put(key, 200, ct, Uint8List.fromList(bytes), request);
+        });
       }
       return _fromBytes(resp.statusCode, ct, bytes, request);
     }
 
-    http.StreamedResponse fromCopy() {
-      OfflineCache.showingSavedFrom.value = DateTime.fromMillisecondsSinceEpoch(hit!['at'] as int);
+    Future<http.StreamedResponse> fromCopy(Map<String, dynamic> hit) {
+      OfflineCache.showingSavedFrom.value = DateTime.fromMillisecondsSinceEpoch(hit['at'] as int);
       final body = utf8.encode(hit['body'] as String);
-      return http.StreamedResponse(Stream.value(body), (hit['status'] as num).toInt(),
-          contentLength: body.length, request: request, headers: {'content-type': '${hit['ct']}'});
+      return Future.value(http.StreamedResponse(Stream.value(body), (hit['status'] as num).toInt(),
+          contentLength: body.length, request: request, headers: {'content-type': '${hit['ct']}'}));
     }
 
     final pending = live();
     try {
-      if (hit == null) return await pending;
       return await pending.timeout(_staleAfter);
     } on TimeoutException {
+      final hit = await hitF;
+      if (hit == null) return await pending; // nothing saved: keep waiting for the network
       pending.then((_) {}, onError: (_) {}); // let it finish and refresh the copy
-      return fromCopy();
+      return fromCopy(hit);
     } catch (e) {
-      if (hit != null && _isNetworkFailure(e)) return fromCopy();
+      if (_isNetworkFailure(e)) {
+        final hit = await hitF;
+        if (hit != null) return fromCopy(hit);
+      }
       rethrow;
     }
   }

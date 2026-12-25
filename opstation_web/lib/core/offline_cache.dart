@@ -23,7 +23,7 @@ external JSPromise<JSAny?> _jsClear();
 /// Every saved answer belongs to the signed-in user (a copy saved for one person is never shown to another),
 /// and everything is wiped on sign-out.
 class OfflineCache {
-  static const maxBytes = 3 * 1024 * 1024; // one answer; bigger ones are not saved
+  static const maxBytes = 1536 * 1024; // one answer; bigger ones are not saved
   static const maxEntries = 1500;
 
   /// Set while the screen in front is showing a saved copy: when that copy was taken. Null = live data.
