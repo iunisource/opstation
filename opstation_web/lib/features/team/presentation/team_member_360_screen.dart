@@ -2473,6 +2473,26 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
     return now.isNotEmpty && before.isNotEmpty && now == before;
   }
 
+  /// The exact reason for one phone change, from what the record shows.
+  String _whyFlagged(Map<String, dynamic> r, bool approval) {
+    final now = '${r['device_model'] ?? ''}'.trim();
+    final oldId = '${r['old_device'] ?? ''}';
+    final before = (_devInfo[oldId]?['device_model'] ?? '').toString().trim();
+    final String what;
+    if (oldId.isEmpty) {
+      what = 'No phone was registered for this user before. This is the first phone ID seen'
+          '${now.isEmpty ? '' : ' ($now)'}.';
+    } else if (_sameModel(r)) {
+      what = 'The user signed in on the same phone model ($now) but with a new phone ID. The app on it '
+          'was reinstalled, its data was cleared, or the phone was set up again.';
+    } else if (now.isNotEmpty && before.isNotEmpty) {
+      what = 'The user changed the device: signed in on a $now instead of the registered $before.';
+    } else {
+      what = 'The user signed in on a different phone than the registered one.';
+    }
+    return '$what ${approval ? 'Routes stay blocked on the new phone until you approve it.' : 'The new phone works meanwhile; please review it.'}';
+  }
+
   /// "Pixel 6 · …a1b2c3 · last seen 21 Dec, 7:32 PM" for a phone id, or null when this phone is not in the history.
   String _phoneLine(String? id) {
     if (id == null || id.isEmpty) return 'Unknown';
@@ -2585,10 +2605,7 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
         _kv('Signed in', _at(r['created_at'])),
         if (where != null) _kv('Signed in at', where),
         _kv('Supervision', approval ? 'Approval needed before routes' : 'Review (phone works meanwhile)'),
-        _kv('Why flagged',
-            'This login signed in from a phone ID that is not the registered one. Your organization has '
-            '${approval ? 'phone-change approval' : 'phone-change review'} switched on for field staff, so every new phone ID is '
-            '${approval ? 'held until you approve it' : 'listed here for you to review'}.'),
+        _kv('Why flagged', _whyFlagged(r, approval)),
         _kv('Registered phone', _phoneLine(r['old_device'] as String?)),
         _kv('New phone', _phoneLine(r['new_device'] as String?)),
         if (pending && _sameModel(r))
