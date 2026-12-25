@@ -191,6 +191,11 @@ class ReportContextBuilder {
       // Server first (saved per trip, same as the web), then Google directly.
       final orgId = _ref.read(authControllerProvider).valueOrNull?.organizationId;
       googleLegs = await serverRoadLegsKm(orgId, allPoints);
+      if (googleLegs == null) {
+        // One failed answer (weak signal, a timeout) used to turn the whole day into straight lines.
+        await Future.delayed(const Duration(milliseconds: 1500));
+        googleLegs = await serverRoadLegsKm(orgId, allPoints);
+      }
       if (googleLegs == null && MapsConfig.hasKey) {
         googleLegs = await GoogleDirectionsService.getLegsKm(allPoints);
       }

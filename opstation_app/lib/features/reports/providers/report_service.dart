@@ -160,7 +160,15 @@ class ReportService {
             key: trip.id,
             claimantId: trip.userId,
             lines: [
-              {'trip': trip.id, 'day': trip.startedAt.toLocal(), 'km': ctx.totalDistanceKm},
+              {
+                'trip': trip.id,
+                'day': trip.startedAt.toLocal(),
+                'km': ctx.totalDistanceKm,
+                'straight': !ctx.usedGoogle &&
+                    ((trip.startLat != null && trip.startLng != null ? 1 : 0) +
+                            ctx.orderedVerifiedVisits.length +
+                            (ctx.trip.endLat != null && ctx.trip.endLng != null ? 1 : 0)) >= 2,
+              },
             ],
             record: claim && !isAdminActor,
           )
@@ -401,7 +409,16 @@ class ReportService {
             lines: [
               for (var i = 0; i < trips.length; i++)
                 if (claimantId == null || trips[i].userId == claimantId)
-                  {'trip': trips[i].id, 'day': trips[i].startedAt.toLocal(), 'km': ctxs[i].totalDistanceKm},
+                  {
+                    'trip': trips[i].id,
+                    'day': trips[i].startedAt.toLocal(),
+                    'km': ctxs[i].totalDistanceKm,
+                    // Road distance was unavailable: this day was measured in a straight line (Approvals warns).
+                    'straight': !ctxs[i].usedGoogle &&
+                        ((trips[i].startLat != null && trips[i].startLng != null ? 1 : 0) +
+                                ctxs[i].orderedVerifiedVisits.length +
+                                (ctxs[i].trip.endLat != null && ctxs[i].trip.endLng != null ? 1 : 0)) >= 2,
+                  },
             ],
             record: reimbRecord && claimantId != null && !isAdminActor,
           );
