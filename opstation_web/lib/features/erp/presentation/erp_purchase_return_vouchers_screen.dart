@@ -405,6 +405,8 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
   }
 
   Future<void> _toggleLock() async {
+    // Unlocking an issued (posted) invoice is admin-only, same as Purchase Invoices.
+    if (_isLocked && !_isDraft && !_canDelete) { _showSnack('Only admins can unlock an issued invoice'); return; }
     final newLocked = !_isLocked;
     final wasIssued = !_isDraft;
     try {
@@ -652,7 +654,7 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
             IconButton(
               icon: Icon(_isLocked ? Icons.lock_open : Icons.lock_outline,
                   color: _isLocked ? Colors.orange : AppTheme.textSecondary),
-              tooltip: _isLocked ? 'Unlock' : 'Lock',
+              tooltip: _isLocked ? (!_isDraft && !_canDelete ? 'Unlock (admin only)' : 'Unlock') : 'Lock',
               onPressed: _toggleLock,
             ),
             IconButton(icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary), tooltip: 'Print / PDF', onPressed: _print),
