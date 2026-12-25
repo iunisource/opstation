@@ -137,6 +137,13 @@ class TimGap {
   Duration get length => to.difference(from);
 }
 
+class TimPlanned {
+  final String? id; // customer id (salespeople)
+  final String name;
+  final bool done; // drivers: the drop has been delivered
+  const TimPlanned(this.id, this.name, [this.done = false]);
+}
+
 class TimDay {
   final String userId;
   final String name;
@@ -148,6 +155,8 @@ class TimDay {
   final bool open;
   final List<TimEvent> events;
   final int totalStops; // planned shops / drops (0 = unknown)
+  /// The planned shops / drops of the day (salespeople: id + name; drivers: name, with [TimPlanned.done]).
+  final List<TimPlanned> planned;
   // Where the route started / ended (GPS of the first trip's start and the
   // last trip's end) — null when not recorded (e.g. deliveries).
   final (double, double)? startAt;
@@ -163,7 +172,14 @@ class TimDay {
   final int sameShopMin;
   TimDay(this.userId, this.name, this.role, this.date, this.routes, this.start, this.end, this.open,
       this.events, this.totalStops,
-      {this.startAt, this.endAt, this.trips = const [], this.visitsByTrip = const {}, this.sameShopMin = 0});
+      {this.startAt, this.endAt, this.trips = const [], this.visitsByTrip = const {}, this.sameShopMin = 0,
+      this.planned = const []});
+
+  /// Planned stops that were not marked (salespeople: no record for that shop; drivers: not delivered).
+  List<TimPlanned> get notVisited {
+    final marked = {for (final e in events) if (e.customerId != null) e.customerId!};
+    return [for (final p in planned) if (p.id != null ? !marked.contains(p.id) : !p.done) p];
+  }
 
   /// Every record, in time order (the day's list, the timeline dots, the money).
   late final List<TimEvent> sorted = [...events]..sort((a, b) => a.at.compareTo(b.at));
@@ -341,13 +357,22 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
     // Stop counts per route load at the same time as the visits.
     final routeIds = {for (final t in trips) if (t['route_id'] != null && t['route_id'] != 'offroute') '${t['route_id']}'}.toList();
     final stopRowsFuture = _parallel(routeIds, 150,
-        (chunk) => _paged((f, t) => c.from('route_stops').select('route_id').inFilter('route_id', chunk).range(f, t)));
+        (chunk) => _paged((f, t) => c.from('route_stops').select('route_id, customer_id').inFilter('route_id', chunk).range(f, t)));
     final visits = await _parallel(ids, 150, (chunk) => _paged((f, t) => c.from('visits')
         .select('trip_id, timestamp, status, amount, customer_id, distance_meters, captured_lat, captured_lng, accuracy_meters, customers(shop_name)')
         .inFilter('trip_id', chunk).range(f, t)));
     final stopsByRoute = <String, int>{};
+    final custByRoute = <String, List<String>>{};
     for (final r in await stopRowsFuture) {
       stopsByRoute['${r['route_id']}'] = (stopsByRoute['${r['route_id']}'] ?? 0) + 1;
+      if (r['customer_id'] != null) (custByRoute['${r['route_id']}'] ??= []).add('${r['customer_id']}');
+    }
+    // Shop names of the planned stops (for the "not visited" list).
+    final plannedIds = {for (final l in custByRoute.values) ...l}.toList();
+    final custNames = <String, String>{};
+    for (final r in await _parallel(plannedIds, 150, (chunk) => _paged((f, t) =>
+        c.from('customers').select('id, shop_name').inFilter('id', chunk).range(f, t)))) {
+      custNames['${r['id']}'] = '${r['shop_name'] ?? 'Shop'}';
     }
     // A trip with no visits (a duplicate the phone started, auto-closed at day end)
     // must not stretch the day's start / end — when the same person has a real trip that day.
@@ -386,6 +411,11 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
           }
         }
         a.stops += stopsByRoute['${t['route_id']}'] ?? 0;
+        if (a.plannedFrom.add('${t['route_id']}')) {
+          for (final cid in custByRoute['${t['route_id']}'] ?? const <String>[]) {
+            if (!a.planned.any((p) => p.id == cid)) a.planned.add(TimPlanned(cid, custNames[cid] ?? 'Shop'));
+          }
+        }
       }
     }
     for (final v in visits) {
@@ -448,6 +478,12 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
         if (a.end == null || en.isAfter(a.end!)) a.end = en;
       }
       a.stops += stopCount['${d['id']}'] ?? 0;
+      if (a.plannedFrom.add('${d['id']}')) {
+        for (final st2 in stops) {
+          if ('${st2['delivery_id']}' != '${d['id']}') continue;
+          a.planned.add(TimPlanned(null, '${st2['customer_name'] ?? 'Drop'}', st2['delivered_at'] != null));
+        }
+      }
     }
     for (final st in stops) {
       final d = delById['${st['delivery_id']}'];
@@ -472,7 +508,7 @@ Future<List<TimDay>> loadTimDays(String orgId, DateTime from, DateTime to, {Stri
     for (final a in days.values)
       TimDay(a.uid, a.name, a.role, a.date, a.routes.toSet().toList(), a.start, a.end,
           a.open && DateUtils.isSameDay(a.date, DateTime.now()), a.events, a.stops,
-          startAt: a.startAt, endAt: a.endAt,
+          planned: a.planned, startAt: a.startAt, endAt: a.endAt,
           trips: a.trips, visitsByTrip: visitsByTrip, sameShopMin: sameShopMin),
   ]..sort((x, y) {
       final d = y.date.compareTo(x.date);
@@ -489,6 +525,8 @@ class _Acc {
   (double, double)? startAt, endAt;
   bool open = false;
   int stops = 0;
+  final List<TimPlanned> planned = [];
+  final Set<String> plannedFrom = {}; // routes / deliveries already added
   final List<TimEvent> events = [];
   final List<Map<String, dynamic>> trips = [];
   _Acc(this.uid, this.name, this.role, this.date);
@@ -697,6 +735,9 @@ class _TimDayDetailState extends State<TimDayDetail> {
         decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(10)),
         child: Column(children: [
           for (final (l, v, c) in summary)
+            if (l == 'Planned stops not marked' && day.notVisited.isNotEmpty)
+              _NotVisitedRow(value: v, items: day.notVisited)
+            else
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border))),
@@ -779,6 +820,48 @@ class _TimDayDetailState extends State<TimDayDetail> {
               fontWeight: gap ? FontWeight.w700 : FontWeight.w400, color: gap ? AppTheme.danger : color))),
         ]),
       );
+}
+
+/// "Planned stops not marked": tap to see which shops / drops were not visited.
+class _NotVisitedRow extends StatefulWidget {
+  final String value; final List<TimPlanned> items;
+  const _NotVisitedRow({required this.value, required this.items});
+  @override
+  State<_NotVisitedRow> createState() => _NotVisitedRowState();
+}
+
+class _NotVisitedRowState extends State<_NotVisitedRow> {
+  bool _open = false;
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          onTap: () => setState(() => _open = !_open),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(children: [
+              const Expanded(child: Text('Planned stops not marked', style: TextStyle(fontSize: 12.5))),
+              Text(widget.value, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.danger)),
+              Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: AppTheme.textSecondary),
+            ]),
+          ),
+        ),
+        if (_open)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFF8FAFC),
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (var i = 0; i < widget.items.length; i++)
+                Padding(padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text('${i + 1}. ${widget.items[i].name}', style: const TextStyle(fontSize: 12.5))),
+            ]),
+          ),
+      ]),
+    );
+  }
 }
 
 /// A list of day rows (tap to expand). Used by the page and the 360 tab.
