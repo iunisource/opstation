@@ -2463,6 +2463,7 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
   List<Map<String, dynamic>> _log = [];
   bool _deciding = false;
   Map<String, String> _models = {}; // device id -> model (lower case)
+  Map<String, Map<String, dynamic>> _devInfo = {}; // device id -> its row from user_devices
 
   /// The new phone has the same model as the phone it replaced: most likely the
   /// app was reinstalled (its saved phone id was lost), not a different handset.
@@ -2470,6 +2471,16 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
     final now = '${r['device_model'] ?? ''}'.trim().toLowerCase();
     final before = _models['${r['old_device'] ?? ''}'] ?? '';
     return now.isNotEmpty && before.isNotEmpty && now == before;
+  }
+
+  /// "Pixel 6 · …a1b2c3 · last seen 21 Dec, 7:32 PM" for a phone id, or null when this phone is not in the history.
+  String _phoneLine(String? id) {
+    if (id == null || id.isEmpty) return 'Unknown';
+    final d = _devInfo[id];
+    final tail = id.length > 6 ? '…${id.substring(id.length - 6)}' : id;
+    if (d == null) return 'Phone ID $tail';
+    final m = '${d['device_model'] ?? ''}'.trim();
+    return '${m.isEmpty ? 'Phone' : m} · ID $tail · last seen ${_at(d['last_seen'])}';
   }
 
   Future<void> _loadLog() async {
@@ -2574,13 +2585,20 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
         _kv('Signed in', _at(r['created_at'])),
         if (where != null) _kv('Signed in at', where),
         _kv('Supervision', approval ? 'Approval needed before routes' : 'Review (phone works meanwhile)'),
+        _kv('Why flagged',
+            'This login signed in from a phone ID that is not the registered one. Your organization has '
+            '${approval ? 'phone-change approval' : 'phone-change review'} switched on for field staff, so every new phone ID is '
+            '${approval ? 'held until you approve it' : 'listed here for you to review'}.'),
+        _kv('Registered phone', _phoneLine(r['old_device'] as String?)),
+        _kv('New phone', _phoneLine(r['new_device'] as String?)),
         if (pending && _sameModel(r))
           Container(
             margin: const EdgeInsets.only(top: 6),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
             child: const Text(
-                'Same phone model as the one before. This is most likely the same phone with the app reinstalled or its data cleared.',
+                'Same phone model as the registered one. The app on it created a new phone ID, which happens when the app is reinstalled, '
+                'its data is cleared, or the phone is set up again. The record does not show who else signed in on it.',
                 style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
           ),
         if (!pending)
@@ -2634,6 +2652,10 @@ class _DevicesTabState extends ConsumerState<_DevicesTab> {
     _models = {
       for (final d in list)
         if ('${d['device_id'] ?? ''}'.isNotEmpty) '${d['device_id']}': '${d['device_model'] ?? ''}'.trim().toLowerCase(),
+    };
+    _devInfo = {
+      for (final d in list)
+        if ('${d['device_id'] ?? ''}'.isNotEmpty) '${d['device_id']}': d,
     };
     await _loadLog();
     for (final d in _log) {
