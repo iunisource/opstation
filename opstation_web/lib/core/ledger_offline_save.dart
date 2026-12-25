@@ -54,7 +54,7 @@ class LedgerOfflineSave {
         title: const Text('Save ledgers for offline use'),
         content: Text(
             'Opens each ledger once so it is saved on this computer and can be viewed without internet. '
-            'Each takes about 1-3 seconds. Keep this tab open while it runs.\n\n'
+            'Five run at a time. Keep this tab open while it runs.\n\n'
             'Active = had an invoice in the last 90 days.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
@@ -87,15 +87,23 @@ class LedgerOfflineSave {
         actions: [TextButton(onPressed: () => cancelled = true, child: const Text('Stop'))],
       ),
     ));
-    for (final id in choice) {
-      if (cancelled || !context.mounted) break;
-      try {
-        await loadOne(id).timeout(const Duration(seconds: 40));
-      } catch (_) {
-        // slow or failed: skip this one and go on
+    // Several ledgers at a time (each already asks for its sections in parallel). A party that was
+    // replaced by a newer one on screen still finishes asking, so its answers are saved all the same.
+    var next = 0;
+    Future<void> worker() async {
+      while (!cancelled && context.mounted) {
+        if (next >= choice.length) return;
+        final id = choice[next++];
+        try {
+          await loadOne(id).timeout(const Duration(seconds: 40));
+        } catch (_) {
+          // slow or failed: skip this one and go on
+        }
+        progress.value++;
       }
-      progress.value++;
     }
+
+    await Future.wait([for (var i = 0; i < 5; i++) worker()]);
     if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
     afterwards();
     if (context.mounted) {
