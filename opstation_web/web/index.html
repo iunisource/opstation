@@ -67,6 +67,63 @@
        Do NOT add code here that unregisters it or wipes its caches — that
        forces a full re-download on every page load. -->
 
+  <!-- Saved copies of database reads (see lib/core/offline_cache.dart): a tiny IndexedDB key/value store. -->
+  <script>
+    window.opsCache = (function () {
+      var dbp = null, writes = 0;
+      function db() {
+        if (dbp) return dbp;
+        dbp = new Promise(function (res) {
+          try {
+            var r = indexedDB.open('opstation_cache', 1);
+            r.onupgradeneeded = function () { r.result.createObjectStore('r'); };
+            r.onsuccess = function () { res(r.result); };
+            r.onerror = function () { res(null); };
+          } catch (e) { res(null); }
+        });
+        return dbp;
+      }
+      function req(rq) {
+        return new Promise(function (res) { rq.onsuccess = function () { res(rq.result); }; rq.onerror = function () { res(null); }; });
+      }
+      async function trim(max) {
+          var d = await db(); if (!d) return;
+          var os = d.transaction('r', 'readonly').objectStore('r');
+          var keys = await req(os.getAllKeys());
+          if (!keys || keys.length <= max) return;
+          var vals = await req(d.transaction('r', 'readonly').objectStore('r').getAll());
+          var rows = keys.map(function (k, i) { var at = 0; try { at = JSON.parse(vals[i]).at; } catch (e) {} return [k, at]; });
+          rows.sort(function (a, b) { return a[1] - b[1]; });
+          var t = d.transaction('r', 'readwrite');
+          rows.slice(0, rows.length >> 1).forEach(function (r) { t.objectStore('r').delete(r[0]); });
+        }
+      return {
+        get: async function (k) {
+          var d = await db(); if (!d) return null;
+          var v = await req(d.transaction('r', 'readonly').objectStore('r').get(k));
+          return v == null ? null : v;
+        },
+        put: async function (k, v, max) {
+          var d = await db(); if (!d) return null;
+          var t = d.transaction('r', 'readwrite');
+          t.objectStore('r').put(v, k);
+          await new Promise(function (res) { t.oncomplete = res; t.onerror = res; t.onabort = res; });
+          writes++;
+          if (writes % 100 === 0) trim(max);
+          return null;
+        },
+        trim: function (m) { return trim(m); },
+        clear: async function () {
+          var d = await db(); if (!d) return null;
+          var t = d.transaction('r', 'readwrite');
+          t.objectStore('r').clear();
+          await new Promise(function (res) { t.oncomplete = res; t.onerror = res; t.onabort = res; });
+          return null;
+        }
+      };
+    })();
+  </script>
+
   <!-- ── Web Push helpers (native JS; called from Dart) ───────────────────── -->
   <script>
     (function () {

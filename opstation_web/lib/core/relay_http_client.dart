@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:html' as html;
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 
 import 'long_url_split.dart';
+import 'offline_cache.dart';
 
 /// Where the data really lives. The app is built to talk to the Firebase relay
 /// (`<this site>/sb/...`, because some networks block supabase.co), but the relay
@@ -82,8 +85,56 @@ class RelayHttpClient extends http.BaseClient {
     return _inner.send(request);
   }
 
+  /// With a saved copy, wait this long for the network before showing the copy (the network answer
+  /// still refreshes the copy for next time).
+  static const Duration _staleAfter = Duration(seconds: 7);
+
+  bool _isNetworkFailure(Object e) =>
+      e is TimeoutException || e is http.ClientException;
+
+  Future<http.StreamedResponse> _fromBytes(int status, String ct, List<int> body, http.BaseRequest req) =>
+      Future.value(http.StreamedResponse(Stream.value(body), status,
+          contentLength: body.length, request: req, headers: {'content-type': ct}));
+
+  /// Reads go through here: network first, saved copy when the network fails or is very slow.
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final key = OfflineCache.keyFor(request);
+    if (key == null) return _sendNetwork(request);
+    final hit = await OfflineCache.get(key);
+
+    Future<http.StreamedResponse> live() async {
+      final resp = await _sendNetwork(request);
+      final bytes = await resp.stream.toBytes();
+      final ct = resp.headers['content-type'] ?? 'application/json';
+      if (resp.statusCode == 200 && ct.contains('json')) {
+        await OfflineCache.put(key, 200, ct, Uint8List.fromList(bytes));
+        OfflineCache.showingSavedFrom.value = null;
+      }
+      return _fromBytes(resp.statusCode, ct, bytes, request);
+    }
+
+    http.StreamedResponse fromCopy() {
+      OfflineCache.showingSavedFrom.value = DateTime.fromMillisecondsSinceEpoch(hit!['at'] as int);
+      final body = utf8.encode(hit['body'] as String);
+      return http.StreamedResponse(Stream.value(body), (hit['status'] as num).toInt(),
+          contentLength: body.length, request: request, headers: {'content-type': '${hit['ct']}'});
+    }
+
+    final pending = live();
+    try {
+      if (hit == null) return await pending;
+      return await pending.timeout(_staleAfter);
+    } on TimeoutException {
+      pending.then((_) {}, onError: (_) {}); // let it finish and refresh the copy
+      return fromCopy();
+    } catch (e) {
+      if (hit != null && _isNetworkFailure(e)) return fromCopy();
+      rethrow;
+    }
+  }
+
+  Future<http.StreamedResponse> _sendNetwork(http.BaseRequest request) async {
     if (request is http.Request &&
         request.method == 'POST' &&
         (request.bodyBytes.isEmpty || request.body == 'null') &&

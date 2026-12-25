@@ -34,6 +34,7 @@ import '../../features/support/presentation/support_buttons.dart';
 import '../../features/billing/presentation/trial_banner.dart';
 import 'erp_global_search.dart';
 import 'screen_settings_gear.dart';
+import 'package:opstation_web/core/offline_cache.dart';
 import 'package:opstation_web/core/widgets/brand_logo.dart';
 import 'package:opstation_web/core/format/time_format.dart';
 
@@ -1410,7 +1411,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           backgroundColor: AppTheme.sidebar,
           child: SafeArea(child: _mobileDrawer(user)),
         ),
-        body: Stack(children: [Column(children: [const TrialBanner(), Expanded(child: _withScreenGear(widget.child))]), const GlobalJobAlert(), const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(), const GlobalBadgeSync(), const FloatingAlertsHost(), const FirstLoginTour(), const StationMaster(), const SupportButtons()]),
+        body: Stack(children: [Column(children: [const OfflineBanner(), const TrialBanner(), Expanded(child: _withScreenGear(widget.child))]), const GlobalJobAlert(), const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(), const GlobalBadgeSync(), const FloatingAlertsHost(), const FirstLoginTour(), const StationMaster(), const SupportButtons()]),
       );
     }
 
@@ -1420,7 +1421,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
         body: Stack(children: [
           Row(children: [
             _SideNav(user: user),
-            Expanded(child: Column(children: [const TrialBanner(), Expanded(child: _withScreenGear(widget.child))])),
+            Expanded(child: Column(children: [const OfflineBanner(), const TrialBanner(), Expanded(child: _withScreenGear(widget.child))])),
           ]),
           const GlobalJobAlert(),
           const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(),
@@ -1435,7 +1436,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       body: Stack(children: [
         Column(children: [
           _TopNav(user: user),
-          const TrialBanner(),
+          const OfflineBanner(), const TrialBanner(),
           Expanded(child: _withScreenGear(widget.child)),
         ]),
         const GlobalJobAlert(),

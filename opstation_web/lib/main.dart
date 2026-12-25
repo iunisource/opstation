@@ -10,6 +10,7 @@ import 'core/utils/focus_restorer.dart';
 import 'core/utils/place_name.dart';
 import 'features/reports/pdf/report_pdf_builder.dart';
 import 'package:opstation_web/core/relay_http_client.dart';
+import 'package:opstation_web/core/offline_cache.dart';
 
 const _sentryDsn = String.fromEnvironment('SENTRY_DSN', defaultValue: '');
 
@@ -67,6 +68,10 @@ Future<void> main() async {
           autoRefreshToken: true,
         ),
       );
+      // Saved offline copies belong to the signed-in person: wipe them on sign-out.
+      Supabase.instance.client.auth.onAuthStateChange.listen((d) {
+        if (d.event == AuthChangeEvent.signedOut) OfflineCache.clear();
+      });
       html.document.addEventListener('contextmenu', (e) => e.preventDefault());
       FocusRestorer.install();
       runApp(const ProviderScope(child: OpstationWebApp()));
