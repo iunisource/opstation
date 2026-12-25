@@ -20,9 +20,12 @@ class RelayHttpClient extends http.BaseClient {
   final http.Client _inner = http.Client();
 
   static const Duration _relayFor = Duration(minutes: 10);
+  // A SLOW network is not a BLOCKED one. A timeout only sends us to the relay briefly (then direct is
+  // tried again); a refused/failed connection, which is what a block looks like, keeps the long stay.
+  static const Duration _relayForSlow = Duration(minutes: 2);
   static const Duration _directTrusted = Duration(minutes: 30);
-  static const Duration _probeTimeout = Duration(seconds: 5);
-  static const Duration _getTimeout = Duration(seconds: 15);
+  static const Duration _probeTimeout = Duration(seconds: 20);
+  static const Duration _getTimeout = Duration(seconds: 45);
 
   int _relayUntil = 0; // epoch ms: use the relay until then
   int _directOkUntil = 0; // epoch ms: direct was reachable, no need to test
@@ -38,8 +41,8 @@ class RelayHttpClient extends http.BaseClient {
     return _now() < until;
   }
 
-  void _enterRelayMode() {
-    _relayUntil = _now() + _relayFor.inMilliseconds;
+  void _enterRelayMode({bool slow = false}) {
+    _relayUntil = _now() + (slow ? _relayForSlow : _relayFor).inMilliseconds;
     _directOkUntil = 0;
     try {
       html.window.localStorage[_relayUntilKey] = '$_relayUntil';
@@ -58,6 +61,8 @@ class RelayHttpClient extends http.BaseClient {
         html.window.localStorage[_directOkUntilKey] = '$_directOkUntil';
         html.window.localStorage[_directEverKey] = '1';
       } catch (_) {}
+    } on TimeoutException {
+      _enterRelayMode(slow: true);
     } catch (_) {
       _enterRelayMode();
     }
@@ -126,8 +131,14 @@ class RelayHttpClient extends http.BaseClient {
       return isRead ? await pending.timeout(_getTimeout) : await pending;
     } on TimeoutException {
       if (!isRead) rethrow;
-      _enterRelayMode();
-      return _viaRelay(request);
+      // Slow, not blocked: try the same read once more on the direct route (the connection is warm now)
+      // before giving up on it; only then use the relay, and only for a short while.
+      try {
+        return await _inner.send(_copy(request, directUrl)).timeout(_getTimeout);
+      } catch (_) {
+        _enterRelayMode(slow: true);
+        return _viaRelay(request);
+      }
     } on http.ClientException {
       // Reads are safe to repeat; a failed write is reported as before.
       if (!isRead) rethrow;

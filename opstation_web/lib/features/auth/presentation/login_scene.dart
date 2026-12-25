@@ -217,7 +217,7 @@ class _LoginRoadTruckState extends State<LoginRoadTruck> with SingleTickerProvid
                 height: truckH,
                 child: Stack(children: [
                   Positioned.fill(
-                    child: Image.network('truck_peacock.png', fit: BoxFit.fill, filterQuality: FilterQuality.medium, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                    child: Image.network('truck_peacock.webp', fit: BoxFit.fill, filterQuality: FilterQuality.medium, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
                   ),
                   // The rims turn at the speed of the road. Each is a round picture turned in its own plane, then
                   // squeezed to the oval it shows on the truck.
