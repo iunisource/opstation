@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
-import '../../../core/theme/app_colors.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../dispatch/data/delivery_repository.dart';
 import '../../dispatch/models/delivery.dart';
+import '../services/route_vehicle.dart';
+import '../ui/driver_colors.dart';
+import '../ui/driver_i18n.dart';
+import '../ui/driver_route_row.dart';
 
-/// All past deliveries for the signed-in driver, with a date range
-/// filter. Covers the case a driver needs to look beyond the 7-day
-/// recent window on the home screen (auditor question, disputed
-/// payment, etc.) without contacting dispatch.
-///
-/// Only completed and cancelled deliveries are shown — active/assigned
-/// deliveries belong on home.
+/// Past routes: one page for what used to be History and Reports. The same finished and cancelled
+/// routes as before (same data), in the driver's colours and language, grouped by day with that
+/// day's cash. Filters: 7 days (first and selected), 30 days, this month, all, and a calendar.
+/// One tap opens the route; a PDF button on each row makes its report.
 class DriverHistoryScreen extends ConsumerStatefulWidget {
   const DriverHistoryScreen({super.key});
 
@@ -24,371 +24,266 @@ class DriverHistoryScreen extends ConsumerStatefulWidget {
 }
 
 class _DriverHistoryScreenState extends ConsumerState<DriverHistoryScreen> {
-  DateTimeRange? _range;
+  String _preset = 'd7';
+  DateTimeRange? _custom;
 
-  /// Preset ranges shown as chips above the list. "All time" is the
-  /// default — no filter applied.
-  late final _presets = <_RangePreset>[
-    _RangePreset('All time', null),
-    _RangePreset('Last 7 days', _last(7)),
-    _RangePreset('Last 30 days', _last(30)),
-    _RangePreset('This month', _thisMonth()),
-  ];
-
-  DateTimeRange _last(int days) {
+  DateTimeRange? get _range {
     final now = DateTime.now();
     final end = DateTime(now.year, now.month, now.day, 23, 59, 59);
-    final start = DateTime(now.year, now.month, now.day)
-        .subtract(Duration(days: days - 1));
-    return DateTimeRange(start: start, end: end);
-  }
-
-  DateTimeRange _thisMonth() {
-    final now = DateTime.now();
-    final start = DateTime(now.year, now.month, 1);
-    final end = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
-    return DateTimeRange(start: start, end: end);
+    if (_custom != null) {
+      final c = _custom!;
+      return DateTimeRange(
+          start: c.start,
+          end: DateTime(c.end.year, c.end.month, c.end.day, 23, 59, 59));
+    }
+    switch (_preset) {
+      case 'd7':
+        return DateTimeRange(
+            start: DateTime(now.year, now.month, now.day)
+                .subtract(const Duration(days: 6)),
+            end: end);
+      case 'd30':
+        return DateTimeRange(
+            start: DateTime(now.year, now.month, now.day)
+                .subtract(const Duration(days: 29)),
+            end: end);
+      case 'thismonth':
+        return DateTimeRange(start: DateTime(now.year, now.month, 1), end: end);
+      default:
+        return null; // all
+    }
   }
 
   Future<List<Delivery>> _load() async {
     final user = ref.read(authControllerProvider).valueOrNull;
     if (user == null) return [];
+    final r = _range;
     return ref.read(deliveryRepositoryProvider).list(
-          statuses: const {
-            DeliveryStatus.completed,
-            DeliveryStatus.cancelled,
-          },
+          statuses: const {DeliveryStatus.completed, DeliveryStatus.cancelled},
           driverId: user.id,
-          from: _range?.start,
-          to: _range?.end,
+          from: r?.start,
+          to: r?.end,
         );
   }
 
-  Future<void> _pickCustomRange() async {
+  Future<void> _pickCustom() async {
     final now = DateTime.now();
     final picked = await showDateRangePicker(
       context: context,
-      initialDateRange: _range,
+      initialDateRange: _custom,
       firstDate: DateTime(now.year - 3),
       lastDate: DateTime(now.year, now.month, now.day),
     );
-    if (picked != null) {
-      setState(() => _range = picked);
-    }
+    if (picked != null) setState(() => _custom = picked);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: const BackButton(),
-        title: const Text('Delivery history',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-      ),
-      body: Column(
-        children: [
-          _FilterBar(
-            presets: _presets,
-            current: _range,
-            onPreset: (r) => setState(() => _range = r),
-            onCustom: _pickCustomRange,
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: FutureBuilder<List<Delivery>>(
-              future: _load(),
-              builder: (context, snap) {
-                if (snap.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final list = snap.data ?? const <Delivery>[];
-                if (list.isEmpty) {
-                  return _EmptyState(range: _range);
-                }
-                final grouped = _groupByDay(list);
-                return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                  itemCount: grouped.length,
-                  itemBuilder: (_, i) {
-                    final entry = grouped[i];
-                    return _DayGroup(
-                      day: entry.$1,
-                      deliveries: entry.$2,
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Groups the flat list into (date, deliveries) tuples keyed by
-  /// delivery day. Expects the repo to return newest-first.
   List<(DateTime, List<Delivery>)> _groupByDay(List<Delivery> items) {
     final map = <DateTime, List<Delivery>>{};
     for (final d in items) {
       final w = d.completedAt ?? d.createdAt;
-      final day = DateTime(w.year, w.month, w.day);
-      map.putIfAbsent(day, () => []).add(d);
+      map.putIfAbsent(DateTime(w.year, w.month, w.day), () => []).add(d);
     }
-    final entries = map.entries.toList()
-      ..sort((a, b) => b.key.compareTo(a.key));
-    return [for (final e in entries) (e.key, e.value)];
-  }
-}
-
-class _RangePreset {
-  final String label;
-  final DateTimeRange? range;
-  _RangePreset(this.label, this.range);
-}
-
-class _FilterBar extends StatelessWidget {
-  final List<_RangePreset> presets;
-  final DateTimeRange? current;
-  final ValueChanged<DateTimeRange?> onPreset;
-  final VoidCallback onCustom;
-
-  const _FilterBar({
-    required this.presets,
-    required this.current,
-    required this.onPreset,
-    required this.onCustom,
-  });
-
-  bool _isActive(_RangePreset p) {
-    if (p.range == null && current == null) return true;
-    if (p.range == null || current == null) return false;
-    return p.range!.start == current!.start &&
-        p.range!.end.day == current!.end.day &&
-        p.range!.end.month == current!.end.month &&
-        p.range!.end.year == current!.end.year;
+    final e = map.entries.toList()..sort((a, b) => b.key.compareTo(a.key));
+    return [for (final x in e) (x.key, x.value)];
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final fmt = DateFormat('d MMM');
-    String? customLabel;
-    if (current != null && !presets.any(_isActive)) {
-      customLabel =
-          '${fmt.format(current!.start)} – ${fmt.format(current!.end)}';
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final p in presets)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(p.label),
-                  selected: _isActive(p),
-                  onSelected: (_) => onPreset(p.range),
-                ),
-              ),
-            if (customLabel != null)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(customLabel),
-                  selected: true,
-                  onSelected: (_) {},
-                ),
-              ),
-            TextButton.icon(
-              onPressed: onCustom,
-              icon: const Icon(Icons.date_range, size: 16),
-              label: const Text('Custom'),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+  static const _wd = ['پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ', 'اتوار'];
+  static const _mo = [
+    'جنوری', 'فروری', 'مارچ', 'اپریل', 'مئی', 'جون',
+    'جولائی', 'اگست', 'ستمبر', 'اکتوبر', 'نومبر', 'دسمبر'
+  ];
 
-class _EmptyState extends StatelessWidget {
-  final DateTimeRange? range;
-  const _EmptyState({this.range});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.history,
-                size: 40, color: AppColors.textTertiaryLight),
-            const SizedBox(height: 12),
-            Text(
-              range == null
-                  ? 'No past deliveries yet.'
-                  : 'No deliveries in this range.',
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w600),
-            ),
-            if (range != null) ...[
-              const SizedBox(height: 4),
-              const Text(
-                'Try a wider range or \"All time\".',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DayGroup extends StatelessWidget {
-  final DateTime day;
-  final List<Delivery> deliveries;
-  const _DayGroup({required this.day, required this.deliveries});
-
-  @override
-  Widget build(BuildContext context) {
-    // Sum what the driver actually collected on this day — useful for
-    // end-of-day reconciliation at a glance.
-    final dayCash = deliveries.fold<int>(0, (s, d) => s + d.cashCollected);
-    final dayStops =
-        deliveries.fold<int>(0, (s, d) => s + d.stops.length);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 8, bottom: 6),
-          child: Row(
-            children: [
-              Text(
-                _formatDay(day),
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.0,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '$dayStops stops · Rs $dayCash',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textSecondaryLight,
-                ),
-              ),
-            ],
-          ),
-        ),
-        for (final d in deliveries) _HistoryRow(delivery: d),
-      ],
-    );
-  }
-
-  String _formatDay(DateTime day) {
+  Widget _dayTitle(DateTime day, DriverLang lang) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-    if (day == today) return 'TODAY';
-    if (day == yesterday) return 'YESTERDAY';
-    return DateFormat('EEE, d MMM y').format(day).toUpperCase();
+    final yest = today.subtract(const Duration(days: 1));
+    final urdu = lang != DriverLang.english;
+    if (day == today) {
+      return Bi.w('today', color: DC.ink, urSize: 19, enSize: 12);
+    }
+    if (day == yest) {
+      return Bi.w('yesterday', color: DC.ink, urSize: 19, enSize: 12);
+    }
+    final ur = '${_wd[day.weekday - 1]} ${day.day} ${_mo[day.month - 1]}';
+    final en = DateFormat('EEE d MMM').format(day);
+    return Text(urdu ? ur : en,
+        style: TextStyle(
+            fontFamily: urdu ? kUrduFont : null,
+            fontSize: urdu ? 19 : 14,
+            fontWeight: FontWeight.w800,
+            color: DC.ink));
   }
-}
 
-class _HistoryRow extends StatelessWidget {
-  final Delivery delivery;
-  const _HistoryRow({required this.delivery});
+  Widget _chip(String key, String wordKey) {
+    final sel = _custom == null && _preset == key;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () => setState(() {
+          _custom = null;
+          _preset = key;
+        }),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+              color: sel ? DC.blue : DC.card,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: sel ? DC.blue : DC.line)),
+          child: Bi.w(wordKey,
+              color: sel ? Colors.white : DC.ink,
+              urSize: 16,
+              enSize: 11,
+              align: TextAlign.center),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isCancelled = delivery.status == DeliveryStatus.cancelled;
-    final when = delivery.completedAt ?? delivery.createdAt;
-    return InkWell(
-      onTap: () => GoRouter.of(context)
-          .push('/driver/delivery/${delivery.id}'),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardColor,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.borderLight),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              isCancelled
-                  ? Icons.cancel_outlined
-                  : Icons.check_circle_outline,
-              size: 20,
-              color: isCancelled ? AppColors.danger : AppColors.success,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isCancelled
-                        ? 'Cancelled · ${delivery.stops.length} stops'
-                        : '${delivery.deliveredCount}/${delivery.stops.length} delivered · Rs ${delivery.cashCollected}',
-                    style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Text(
-                        DateFormat('HH:mm').format(when),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textSecondaryLight,
-                        ),
+    DC.sync(context);
+    final lang = ref.watch(driverLangProvider);
+    final vehicles = ref.watch(routeVehiclesProvider).valueOrNull ?? const {};
+    return DriverScope(
+      child: DriverDir(
+        child: Scaffold(
+          backgroundColor: DC.bg,
+          appBar: AppBar(
+            backgroundColor: DC.card,
+            foregroundColor: DC.ink,
+            surfaceTintColor: DC.card,
+            toolbarHeight: 58,
+            leading: const BackButton(),
+            title: Bi.w('pastroute', color: DC.ink, urSize: 22, enSize: 12),
+          ),
+          body: Column(children: [
+            Container(
+              color: DC.card,
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  _chip('d7', 'd7'),
+                  _chip('d30', 'd30'),
+                  _chip('thismonth', 'thismonth'),
+                  _chip('all', 'all'),
+                  if (_custom != null)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                            color: DC.blue,
+                            borderRadius: BorderRadius.circular(22)),
+                        child: LtrText(
+                            '${DateFormat('d MMM').format(_custom!.start)} – ${DateFormat('d MMM').format(_custom!.end)}',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14)),
                       ),
-                      if (delivery.failedCount > 0) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          '${delivery.failedCount} failed',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.danger,
-                          ),
-                        ),
-                      ],
-                      if (delivery.outsideGeofenceCount > 0) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          '${delivery.outsideGeofenceCount} outside',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.warningDark,
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
+                  SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: IconButton(
+                      icon: Icon(Icons.calendar_month, size: 26, color: DC.ink),
+                      onPressed: _pickCustom,
+                    ),
                   ),
-                ],
+                ]),
               ),
             ),
-            const Icon(Icons.chevron_right,
-                size: 18, color: AppColors.textTertiaryLight),
-          ],
+            Expanded(
+              child: FutureBuilder<List<Delivery>>(
+                key: ValueKey('$_preset|${_custom?.start}|${_custom?.end}'),
+                future: _load(),
+                builder: (context, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final list = snap.data ?? const <Delivery>[];
+                  if (list.isEmpty) {
+                    return Center(
+                        child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.history, size: 64, color: DC.mute),
+                            const SizedBox(height: 10),
+                            Bi.w('nojob',
+                                color: DC.ink,
+                                urSize: 20,
+                                enSize: 12,
+                                align: TextAlign.center),
+                          ]),
+                    ));
+                  }
+                  final groups = _groupByDay(list);
+                  return ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    itemCount: groups.length,
+                    itemBuilder: (_, i) {
+                      final (day, items) = groups[i];
+                      final cash =
+                          items.fold<int>(0, (s, d) => s + d.cashCollected);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 6),
+                            child: Row(children: [
+                              Expanded(child: _dayTitle(day, lang)),
+                              if (cash > 0)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                      color: DC.yellow,
+                                      borderRadius: BorderRadius.circular(8)),
+                                  child: LtrText(rs(cash),
+                                      style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w900,
+                                          color: DC.dk)),
+                                ),
+                            ]),
+                          ),
+                          for (final d in items)
+                            DriverRouteRow(
+                              delivery: d,
+                              vehicle: vehicles[d.id],
+                              farCount: d.outsideGeofenceCount,
+                              onTap: () => context.push(d.isFreeRoute &&
+                                      d.status == DeliveryStatus.inProgress
+                                  ? '/driver/free-route/${d.id}'
+                                  : '/driver/delivery/${d.id}'),
+                              trailing: SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  icon: Icon(Icons.picture_as_pdf_outlined,
+                                      size: 24, color: DC.ink),
+                                  onPressed: () =>
+                                      driverRoutePdf(context, ref, d),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ]),
         ),
       ),
     );

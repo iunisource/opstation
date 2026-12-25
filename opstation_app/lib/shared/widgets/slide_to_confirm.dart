@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
 
 /// A slide-to-confirm button: drag the thumb to the right to commit a
 /// high-stakes action. Prevents accidental taps for operations like
@@ -22,6 +21,13 @@ class SlideToConfirm extends StatefulWidget {
   /// Replaces the text label when given (the driver screens show Urdu + English). Others leave it null.
   final Widget? labelWidget;
 
+  /// Right-to-left slider for the driver screens in Urdu: the thumb starts at the right and slides left.
+  /// Everyone else leaves it false and sees no difference.
+  final bool rtl;
+
+  /// Driver screens: thumb size and track height scaled down. Null keeps the standard size.
+  final double? thumbSize;
+
   const SlideToConfirm({
     super.key,
     required this.label,
@@ -31,6 +37,8 @@ class SlideToConfirm extends StatefulWidget {
     this.foregroundColor,
     this.disabled = false,
     this.labelWidget,
+    this.rtl = false,
+    this.thumbSize,
   });
 
   @override
@@ -48,7 +56,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
 
   late AnimationController _springBack;
 
-  static const double _thumbDiameter = 52;
+  double get _thumbDiameter => widget.thumbSize ?? 52;
   static const double _trackPadding = 4;
 
   @override
@@ -109,7 +117,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
               : (details) {
                   if (_fired) return;
                   _springBack.stop();
-                  final delta = details.delta.dx / maxThumbLeft;
+                  final delta = (widget.rtl ? -details.delta.dx : details.delta.dx) / maxThumbLeft;
                   final next = (_progress + delta).clamp(0.0, 1.0);
                   setState(() => _progress = next);
                   if (next >= 1.0) {
@@ -153,7 +161,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Icon(Icons.arrow_forward, color: fg, size: 18),
+                          Icon(widget.rtl ? Icons.arrow_back : Icons.arrow_forward, color: fg, size: 18),
                         ],
                       ),
                     ),
@@ -161,7 +169,8 @@ class _SlideToConfirmState extends State<SlideToConfirm>
                 ),
                 // The draggable thumb.
                 Positioned(
-                  left: thumbLeft,
+                  left: widget.rtl ? null : thumbLeft,
+                  right: widget.rtl ? thumbLeft : null,
                   top: _trackPadding,
                   child: Container(
                     width: _thumbDiameter,

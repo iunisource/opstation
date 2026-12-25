@@ -49,15 +49,13 @@ class _SearchPageState extends State<_SearchPage> {
         if (q.isEmpty || _match(s, q)) s,
     ];
     return DriverScope(
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Scaffold(
+      child: DriverDir(child: Scaffold(
           backgroundColor: DC.bg,
           appBar: AppBar(
             backgroundColor: DC.card,
             foregroundColor: DC.ink,
             surfaceTintColor: DC.card,
-            toolbarHeight: 68,
+            toolbarHeight: 58,
             leading: const BackButton(),
             title: TextField(
               controller: _ctl,
@@ -71,7 +69,8 @@ class _SearchPageState extends State<_SearchPage> {
               ),
               decoration: InputDecoration(
                 border: InputBorder.none,
-                hint: Bi.w('searchhint', color: DC.mute, urSize: 16, enSize: 11, bold: false),
+                hint: Bi.w('searchhint',
+                    color: DC.mute, urSize: 16, enSize: 11, bold: false),
                 suffixIcon: _q.isEmpty
                     ? null
                     : IconButton(
@@ -95,12 +94,17 @@ class _SearchPageState extends State<_SearchPage> {
                     children: [
                       Icon(Icons.search_off, size: 72, color: DC.mute),
                       const SizedBox(height: 8),
-                      Bi.w('notfound', color: DC.ink, urSize: 24, enSize: 14, align: TextAlign.center),
+                      Bi.w('notfound',
+                          color: DC.ink,
+                          urSize: 24,
+                          enSize: 14,
+                          align: TextAlign.center),
                     ],
                   ),
                 )
               : ListView(
-                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                   children: [
                     for (final s in stops)

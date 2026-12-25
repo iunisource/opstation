@@ -64,10 +64,57 @@ class DriverLangController extends Notifier<DriverLang> {
 final driverLangProvider = NotifierProvider<DriverLangController, DriverLang>(
     DriverLangController.new);
 
+/// The layout direction of the driver screens: right to left in "Urdu + English" and "Urdu only",
+/// left to right in English. Taken from the language in ONE place ([DriverDir] / [DriverScope]).
+TextDirection driverTextDirection(DriverLang l) =>
+    l == DriverLang.english ? TextDirection.ltr : TextDirection.rtl;
+
+/// Sets the layout direction of a driver page from the driver's language.
+class DriverDir extends ConsumerWidget {
+  final Widget child;
+  const DriverDir({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Directionality(
+        textDirection: driverTextDirection(ref.watch(driverLangProvider)),
+        child: child,
+      );
+}
+
+/// Always left to right inside the Urdu layout: numbers, Rs amounts, times, phone and vehicle
+/// numbers, English shop names and addresses.
+class Ltr extends StatelessWidget {
+  final Widget child;
+  const Ltr({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) =>
+      Directionality(textDirection: TextDirection.ltr, child: child);
+}
+
+/// A text that always runs left to right (see [Ltr]).
+class LtrText extends StatelessWidget {
+  final String text;
+  final TextStyle? style;
+  final TextAlign? align;
+  final int? maxLines;
+  final TextOverflow? overflow;
+  const LtrText(this.text,
+      {super.key, this.style, this.align, this.maxLines, this.overflow});
+
+  @override
+  Widget build(BuildContext context) => Text(text,
+      textDirection: TextDirection.ltr,
+      textAlign: align,
+      maxLines: maxLines,
+      overflow: overflow,
+      style: style);
+}
+
 /// Everyday words, [Urdu, English]. Failure reasons are SAVED in English with the same text as
 /// before; this only changes what is shown.
 const Map<String, List<String>> kDriverWords = {
-  'job': ['ٹرپ', 'Job'],
+  'job': ['روٹ', 'Route'],
   'delivery': ['ڈیلیوری دینی ہے', 'Delivery'],
   'pickup': ['مال اٹھانا ہے', 'Pickup'],
   'maps': ['لوکیشن دیکھیں', 'Open in Maps'],
@@ -81,10 +128,10 @@ const Map<String, List<String>> kDriverWords = {
   'next': ['اگلا اسٹاپ', 'Next stop'],
   'others': ['باقی اسٹاپ', 'Other stops'],
   'finished': ['پچھلے اسٹاپ', 'Finished stops'],
-  'slidestart': ['ٹرپ شروع کریں', 'Slide to start job'],
-  'scanstart': ['گاڑی کا کیو آر اسکین کریں', 'Scan vehicle QR to start job'],
-  'slideend': ['ٹرپ ختم کریں', 'Slide to end job'],
-  'endnow': ['ٹرپ ابھی ختم کریں', 'Slide to end now'],
+  'slidestart': ['روٹ شروع کریں', 'Slide to start route'],
+  'scanstart': ['گاڑی کا کیو آر اسکین کریں', 'Scan vehicle QR to start route'],
+  'slideend': ['روٹ ختم کریں', 'Slide to end route'],
+  'endnow': ['روٹ ابھی ختم کریں', 'Slide to end now'],
   'cashgot': ['کتنا کیش ملا؟', 'Cash received'],
   'full': ['پورا کیش', 'Full amount'],
   'change': ['رقم تبدیل کریں', 'Change amount'],
@@ -106,9 +153,10 @@ const Map<String, List<String>> kDriverWords = {
   'r_veh': ['گاڑی خراب ہو گئی', 'Vehicle issue'],
   'r_other': ['کوئی اور وجہ', 'Other'],
   'describe': ['کیا مسئلہ ہوا؟', 'Describe what happened'],
-  'endedearly': ['ٹرپ پہلے ختم کر دیا', 'Job ended early by driver'],
-  'jobdone': ['ٹرپ مکمل ہو گیا', 'Job completed'],
-  'totalcash': ['کل کیش', 'Cash collected (whole job)'],
+  'endedearly': ['روٹ پہلے ختم کر دیا', 'Route ended early by driver'],
+  'pdf': ['پی ڈی ایف رپورٹ', 'PDF report'],
+  'jobdone': ['روٹ مکمل ہو گیا', 'Route completed'],
+  'totalcash': ['کل کیش', 'Cash collected (whole route)'],
   'cashone': ['کیش ملا', 'Cash collected (one stop)'],
   'far': ['دکان سے دور', 'Far from shop'],
   'nogps': ['لوکیشن نہیں ملی', 'No GPS'],
@@ -130,18 +178,18 @@ const Map<String, List<String>> kDriverWords = {
   'ordersaved': ['ترتیب بدل گئی', 'Order changed'],
   // ---- home screen
   'hi': ['السلام علیکم', 'Hi'],
-  'newjob': ['نیا ٹرپ', 'New job'],
-  'openjob': ['ٹرپ کھولیں', 'Open job'],
-  'jobrunning': ['ٹرپ جاری ہے', 'Job running'],
+  'newjob': ['نیا روٹ', 'New route'],
+  'openjob': ['روٹ کھولیں', 'Open route'],
+  'jobrunning': ['روٹ جاری ہے', 'Route running'],
   'continue': ['آگے چلیں', 'Continue'],
-  'nojob': ['ابھی کوئی ٹرپ نہیں', 'No job right now'],
-  'nojobsub': ['نیا ٹرپ یہاں نظر آئے گا', 'New jobs will show here'],
-  'nextjob': ['اگلا ٹرپ', 'Next job'],
-  'finishfirst': ['پہلے یہ ٹرپ مکمل کریں', 'Finish the running job first'],
-  'newjobin': ['نیا ٹرپ آ گیا', 'New job assigned'],
+  'nojob': ['ابھی کوئی روٹ نہیں', 'No route right now'],
+  'nojobsub': ['آتے ہی فون پر آ جائے گا', 'It will show here by itself'],
+  'nextjob': ['اگلا روٹ', 'Next route'],
+  'finishfirst': ['پہلے یہ روٹ مکمل کریں', 'Finish the running route first'],
+  'newjobin': ['نیا روٹ آ گیا', 'New route assigned'],
   'last7': ['پچھلے 7 دن', 'Last 7 days'],
   'freeroute': ['فری روٹ', 'Free route'],
-  'history': ['پچھلے ٹرپ', 'History'],
+  'history': ['پچھلے روٹ', 'Past routes'],
   'reports': ['رپورٹس', 'Reports'],
   'settings': ['سیٹنگز', 'Settings'],
   'sound': ['آواز', 'Sound'],
@@ -178,15 +226,15 @@ const Map<String, List<String>> kDriverWords = {
   'c_engine': ['انجن', 'Engine'],
   'c_fluids': ['تیل / پانی', 'Oil / water'],
   'c_battery': ['بیٹری', 'Battery'],
-  'c_lights': ['لائٹیں', 'Lights'],
-  'c_accident': ['حادثہ', 'Accident'],
-  'c_body': ['اے سی / ڈھانچہ', 'AC / body'],
+  'c_lights': ['لائٹ', 'Lights'],
+  'c_accident': ['ایکسیڈنٹ', 'Accident'],
+  'c_body': ['اے سی / باڈی', 'AC / body'],
   'c_other': ['کچھ اور', 'Other'],
   'howserious': ['کتنا سنگین؟', 'How serious?'],
   's_ok': ['چل سکتی ہے', 'Can drive'],
   's_soon': ['جلد مرمت چاہیے', 'Repair soon'],
   's_stop': ['نہیں چل سکتی', 'Cannot drive'],
-  'photo': ['تصویر', 'Photo'],
+  'photo': ['فوٹو', 'Photo'],
   'note': ['نوٹ لکھیں', 'Write a note'],
   'sendoffice': ['دفتر کو بھیجیں', 'Send to office'],
   'issuesent': ['مسئلہ دفتر کو بھیج دیا', 'Issue sent to the office'],
@@ -201,7 +249,7 @@ const Map<String, List<String>> kDriverWords = {
     'Goes out by SMS, WhatsApp and email, with your location and vehicle number'
   ],
   'cancel': ['منسوخ', 'Cancel'],
-  'sossent': ['مدد کا پیغام بھیج دیا گیا', 'SOS sent'],
+  'sossent': ['مدد کا پیغام چلا گیا', 'SOS sent'],
   'sosqueued': [
     'سگنل نہیں ہے۔ سگنل آتے ہی پیغام چلا جائے گا',
     'No signal: the message goes as soon as there is signal'
@@ -210,10 +258,10 @@ const Map<String, List<String>> kDriverWords = {
   'locshared': ['آپ کی لوکیشن ساتھ گئی', 'Location shared'],
   'locnone': ['لوکیشن نہیں ملی', 'Location not available'],
   'call1122': ['1122 پر کال کریں', 'Call 1122'],
-  'imsafe': ['میں محفوظ ہوں', 'I am safe'],
+  'imsafe': ['میں ٹھیک ہوں', 'I am safe'],
   'opensms': ['ایس ایم ایس کھولیں', 'Open SMS'],
   'openwa': ['واٹس ایپ کھولیں', 'Open WhatsApp'],
-  'sent': ['گیا', 'Sent'],
+  'sent': ['چلا گیا', 'Sent'],
   'waiting': ['انتظار', 'Waiting'],
   'failed': ['نہیں گیا', 'Failed'],
   'notset': ['سیٹ نہیں', 'Not set up'],
@@ -222,6 +270,66 @@ const Map<String, List<String>> kDriverWords = {
     'No SOS contacts yet: tell the office'
   ],
   'safesent': ['خیریت کا پیغام بھیج دیا', 'All-clear sent'],
+  'seeroute': ['روٹ دیکھیں', 'See the route'],
+  'firststop': ['پہلا اسٹاپ', 'First stop'],
+  'today': ['آج', 'Today'],
+  'yesterday': ['کل', 'Yesterday'],
+  'd7': ['7 دن', '7 days'],
+  'd30': ['30 دن', '30 days'],
+  'thismonth': ['یہ مہینہ', 'This month'],
+  'all': ['سب', 'All'],
+  'vehicle': ['گاڑی', 'Vehicle'],
+  'vprob': ['گاڑی خراب', 'Vehicle problem'],
+  'stillruns': ['گاڑی چل رہی ہے؟', 'Does it still run?'],
+  'runsfine': ['چل رہی ہے', 'Runs fine'],
+  'needsrepair': ['مرمت چاہیے', 'Needs repair'],
+  'wontrun': ['نہیں چل رہی', 'Will not run'],
+  'officetold': ['دفتر کو بتا دیا', 'Office has been told'],
+  'sossending': ['مدد کا پیغام جا رہا ہے', 'Sending for help'],
+  'sosmistake': ['غلطی سے دب گیا؟', 'Pressed by mistake?'],
+  'soscancel': ['کینسل کریں', 'Cancel'],
+  'soscancelled': [
+    'کینسل ہو گیا، پیغام نہیں گیا',
+    'Cancelled, nothing was sent'
+  ],
+  'loctoo': ['آپ کی لوکیشن بھی چلی گئی', 'Your location went too'],
+  'sendingw': ['جا رہا ہے', 'Sending'],
+  'startfree': ['فری روٹ شروع کریں', 'Slide to start free route'],
+  'endfree': ['فری روٹ ختم کریں', 'Slide to end free route'],
+  'freehint': [
+    'جہاں رکیں، وہاں فوٹو لیں',
+    'Take a photo at every place you stop'
+  ],
+  'markvisit': ['یہاں فوٹو لیں', 'Mark visit'],
+  'novisits': [
+    'کوئی وزٹ نہیں ہوا۔ پھر بھی ختم کریں؟',
+    'No visits yet. End it anyway?'
+  ],
+  'yesend': ['ہاں، ختم کریں', 'Yes, end it'],
+  'nokeep': ['نہیں، جاری رکھیں', 'No, keep going'],
+  'allsent': ['سب کچھ دفتر پہنچ گیا', 'Everything is sent'],
+  'signoutq': ['لاگ آؤٹ کرنا ہے؟', 'Sign out?'],
+  'yes': ['ہاں', 'Yes'],
+  'no': ['نہیں', 'No'],
+  'enterpin': ['اپنا پن لکھیں', 'Enter your PIN'],
+  'usepin': ['پن سے کھولیں', 'Use my PIN'],
+  'usepass': ['پاس ورڈ سے کھولیں', 'Use email and password'],
+  'email': ['ای میل', 'Email'],
+  'password': ['پاس ورڈ', 'Password'],
+  'remember': ['اس فون پر یاد رکھیں', 'Remember me'],
+  'signinbtn': ['اندر جائیں', 'Sign in'],
+  'forgot': ['پاس ورڈ بھول گئے؟', 'Forgot password?'],
+  'officepass': ['دفتر والا پاس ورڈ', 'Password from the office'],
+  'oldpass': ['پرانا پاس ورڈ', 'Current password'],
+  'newpass': ['نیا پاس ورڈ', 'New password'],
+  'newpass2': ['نیا پاس ورڈ دوبارہ', 'New password again'],
+  'atleast6': ['کم از کم 6', 'At least 6'],
+  'save': ['محفوظ کریں', 'Save'],
+  'passchanged': ['پاس ورڈ بدل گیا', 'Password changed'],
+  'waitingn': ['انتظار میں', 'waiting to send'],
+  'route1': ['روٹ', 'Route'],
+  'pastroute': ['پچھلے روٹ', 'Past routes'],
+  'sosback': ['پیچھے', 'Back'],
 };
 
 /// The English text a failure reason is saved as -> its word key.
@@ -268,6 +376,9 @@ class Bi extends ConsumerWidget {
   final bool shrink;
   final int maxLines;
 
+  /// In "Urdu + English" show only the Urdu (small buttons and titles that must fit 360 px).
+  final bool onlyUrdu;
+
   const Bi({
     super.key,
     required this.ur,
@@ -276,9 +387,10 @@ class Bi extends ConsumerWidget {
     this.urSize = 20,
     this.enSize = 12,
     this.bold = true,
-    this.align = TextAlign.left,
+    this.align = TextAlign.start,
     this.shrink = true,
     this.maxLines = 1,
+    this.onlyUrdu = false,
   });
 
   /// From the word list.
@@ -289,9 +401,10 @@ class Bi extends ConsumerWidget {
     this.urSize = 20,
     this.enSize = 12,
     this.bold = true,
-    this.align = TextAlign.left,
+    this.align = TextAlign.start,
     this.shrink = true,
     this.maxLines = 1,
+    this.onlyUrdu = false,
   })  : ur = urWord(key),
         en = enWord(key),
         super(key: key2);
@@ -300,31 +413,50 @@ class Bi extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(driverFontProvider); // rebuilds once the font is ready
     final lang = ref.watch(driverLangProvider);
+    final layoutRtl = Directionality.of(context) == TextDirection.rtl;
     final weight = bold ? FontWeight.w800 : FontWeight.w500;
-    Text urText(double size) => Text(
-          ur,
-          textDirection: TextDirection.rtl,
-          textAlign: align,
-          maxLines: maxLines,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontFamily: _urduFont,
-            fontSize: size,
-            height: 1.9,
-            color: color,
-            fontWeight: weight,
-            fontVariations: [FontVariation('wght', bold ? 700 : 500)],
-          ),
-        );
+    final textAlign = switch (align) {
+      TextAlign.left => TextAlign.start,
+      TextAlign.right => TextAlign.end,
+      _ => align,
+    };
+    Text urText(double raw) {
+      final size = raw < 15 ? 15.0 : raw; // Urdu is never below 15
+      return Text(
+        ur,
+        textDirection: TextDirection.rtl,
+        textAlign: textAlign == TextAlign.center
+            ? textAlign
+            : (textAlign == TextAlign.end
+                ? TextAlign.left
+                : TextAlign.right), // Urdu starts at the right
+        maxLines: maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontFamily: _urduFont,
+          fontSize: size,
+          height: 1.9,
+          color: color,
+          fontWeight: weight,
+          fontVariations: [FontVariation('wght', bold ? 700 : 500)],
+        ),
+      );
+    }
+
     Text enText(double size) => Text(
           en,
           textDirection: TextDirection.ltr,
-          textAlign: align,
+          textAlign: textAlign == TextAlign.center
+              ? textAlign
+              : ((textAlign == TextAlign.end) == layoutRtl
+                  ? TextAlign.left
+                  : TextAlign.right),
           maxLines: maxLines,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
               fontSize: size, height: 1.2, color: color, fontWeight: weight),
         );
+    // left / right mean start / end here: the layout follows the language (right to left in Urdu).
     final cross = switch (align) {
       TextAlign.center => CrossAxisAlignment.center,
       TextAlign.right || TextAlign.end => CrossAxisAlignment.end,
@@ -333,6 +465,7 @@ class Bi extends ConsumerWidget {
     final Widget body = switch (lang) {
       DriverLang.urdu => urText(urSize),
       DriverLang.english => enText(enSize * 1.45 < 14 ? 14 : enSize * 1.45),
+      DriverLang.both when onlyUrdu => urText(urSize),
       DriverLang.both => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: cross,
@@ -341,10 +474,40 @@ class Bi extends ConsumerWidget {
     };
     if (!shrink) return body;
     final fitAlign = switch (align) {
-      TextAlign.center => Alignment.center,
-      TextAlign.right || TextAlign.end => Alignment.centerRight,
-      _ => Alignment.centerLeft,
+      TextAlign.center => AlignmentDirectional.center,
+      TextAlign.right || TextAlign.end => AlignmentDirectional.centerEnd,
+      _ => AlignmentDirectional.centerStart,
     };
     return FittedBox(fit: BoxFit.scaleDown, alignment: fitAlign, child: body);
   }
+}
+
+/// The truck turns around in right-to-left screens (it drives towards the next stop).
+class TruckIcon extends StatelessWidget {
+  final double? size;
+  final Color? color;
+  const TruckIcon({super.key, this.size, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final icon = Icon(Icons.local_shipping, size: size, color: color);
+    return rtl
+        ? Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.diagonal3Values(-1, 1, 1),
+            child: icon)
+        : icon;
+  }
+}
+
+/// A message in the driver's language(s), for snack bars and dialogs: "Urdu / English" in the
+/// two-language setting.
+String dt(WidgetRef ref, String ur, String en) {
+  final l = ref.read(driverLangProvider);
+  return switch (l) {
+    DriverLang.urdu => ur,
+    DriverLang.english => en,
+    DriverLang.both => '$ur / $en',
+  };
 }

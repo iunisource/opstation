@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -19,6 +20,7 @@ import '../ui/driver_i18n.dart';
 import '../ui/driver_job_widgets.dart';
 import '../ui/driver_widgets.dart';
 import 'vehicle_scan_flow.dart';
+import '../services/route_vehicle.dart';
 import '../services/vehicle_scan_service.dart';
 import '../services/dua_safar.dart';
 import '../services/trip_distance.dart';
@@ -292,6 +294,8 @@ class _DeliveryExecutionScreenState
   /// delivery. Flips status to in_progress and plays the route-start
   /// chime. Same error paths as the previous auto-start behavior —
   /// the one-active-per-driver rule still applies.
+  String? _scannedReg;
+
   Future<void> _handleStart() async {
     if (_starting) return;
     setState(() => _starting = true);
@@ -315,6 +319,15 @@ class _DeliveryExecutionScreenState
         lng: quick?.lng,
         accuracy: quick?.accuracy,
       );
+      // The vehicle is saved with the route the moment it starts (works without signal).
+      await RouteVehicle.stamp(
+        ref.read(appDatabaseProvider),
+        deliveryId: d.id,
+        orgId: user.organizationId ?? '',
+        userId: user.id,
+        scannedReg: _scannedReg,
+      );
+      ref.invalidate(routeVehiclesProvider);
       _quietly(ref.read(auditLoggerProvider).deliveryStarted(deliveryId: d.id));
       await _startSound();
       if (quick == null)
@@ -345,6 +358,7 @@ class _DeliveryExecutionScreenState
     setState(() => _startError = null);
     final v = await scanVehicleForStart(context, ref);
     if (v == null || !mounted) return;
+    _scannedReg = '${v['reg_no'] ?? ''}';
     await _handleStart();
   }
 
@@ -647,12 +661,30 @@ class _DeliveryExecutionScreenState
         _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
       ref.read(soundControllerProvider.notifier).play(AppSound.routeEnd);
       await _reload();
+      await _showEnded(d.id); // the same "route completed" page as a normal end
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('$e')));
       }
     }
+  }
+
+  /// The "route completed" page (after a normal end and after "end early"). OK goes to the home screen.
+  Future<void> _showEnded(String id) async {
+    final repo = ref.read(deliveryRepositoryProvider);
+    final done = await repo.byId(id);
+    if (done == null || !mounted) return;
+    final db = ref.read(appDatabaseProvider);
+    final km = await TripDistance.totalKmOrNull(db, done);
+    final veh = await RouteVehicle.local(db, id) ??
+        (ref.read(routeVehiclesProvider).valueOrNull ?? const {})[id];
+    if (!mounted) return;
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+          builder: (_) => DriverTripEnded(delivery: done, km: km, vehicle: veh)),
+    );
+    if (ok == true && mounted) context.go('/driver');
   }
 
   /// Slide to end job: every stop is settled. The point the driver is at is the return
@@ -683,18 +715,8 @@ class _DeliveryExecutionScreenState
       if (quick == null)
         _quietly(_recordLaterAt(repo, gps, d.id, isStart: false));
       await _reload();
-      // The trip is over: show the total distance (added up from the recorded locations).
-      final done = await repo.byId(d.id);
-      if (done != null && mounted) {
-        final km =
-            await TripDistance.totalKm(ref.read(appDatabaseProvider), done);
-        if (mounted) {
-          await Navigator.of(context).push(
-            MaterialPageRoute<void>(
-                builder: (_) => DriverTripEnded(delivery: done, km: km)),
-          );
-        }
-      }
+      // The route is over: the "route completed" page with the distance (from the recorded locations).
+      await _showEnded(d.id);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -817,15 +839,13 @@ class _DeliveryExecutionScreenState
     final cancelled = d.status == DeliveryStatus.cancelled;
 
     return DriverScope(
-        child: Directionality(
-      textDirection: TextDirection.ltr,
-      child: Scaffold(
+        child: DriverDir(child: Scaffold(
         backgroundColor: DC.bg,
         appBar: AppBar(
           backgroundColor: DC.card,
           foregroundColor: DC.ink,
           surfaceTintColor: DC.card,
-          toolbarHeight: 68,
+          toolbarHeight: 58,
           leading: const BackButton(),
           title: d.isFreeRoute
               ? Text(
@@ -835,17 +855,12 @@ class _DeliveryExecutionScreenState
                     fontWeight: FontWeight.w800,
                   ),
                 )
-              : Bi.w('job', color: DC.ink, urSize: 22, enSize: 12),
+              : Bi.w('job',
+                  color: DC.ink,
+                  urSize: 20,
+                  enSize: 12,
+                  onlyUrdu: true),
           actions: [
-            const DriverSosButton(),
-            _BarButton(
-              icon: Icons.report_problem_outlined,
-              k: 'issue',
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                    builder: (_) => const DriverIssuePage()),
-              ),
-            ),
             _BarButton(
               icon: Icons.search,
               k: 'search',
@@ -857,13 +872,22 @@ class _DeliveryExecutionScreenState
                 k: 'order',
                 onTap: () => _openOrder(d),
               ),
+            _BarButton(
+              icon: Icons.report_problem_outlined,
+              k: 'vehicle',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                    builder: (_) => const DriverIssuePage()),
+              ),
+            ),
             if (done)
               IconButton(
-                icon: const Icon(Icons.picture_as_pdf_outlined, size: 28),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 26),
                 tooltip: 'Export PDF',
-                constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 onPressed: () => _exportPdf(d),
               ),
+            const DriverSosButton(),
             const SizedBox(width: 4),
           ],
         ),
@@ -998,7 +1022,7 @@ class _DeliveryExecutionScreenState
           ),
         );
     Widget sliderLabel(String key) => Padding(
-          padding: const EdgeInsets.only(left: 44),
+          padding: const EdgeInsetsDirectional.only(start: 44),
           child: Bi.w(
             key,
             color: Colors.white,
@@ -1012,6 +1036,7 @@ class _DeliveryExecutionScreenState
       case DeliveryBottomAction.end:
         return bar(
           SlideToConfirm(
+            rtl: driverTextDirection(ref.read(driverLangProvider)) == TextDirection.rtl,
             key: const ValueKey('slide-end'),
             label: _ending ? 'Ending...' : 'Slide to end ${d.jobNounLower}',
             labelWidget: sliderLabel('slideend'),
@@ -1026,7 +1051,7 @@ class _DeliveryExecutionScreenState
           return bar(
             SizedBox(
               width: double.infinity,
-              height: 64,
+              height: 56,
               child: ElevatedButton(
                 onPressed: _starting ? null : _handleScanStart,
                 style: ElevatedButton.styleFrom(
@@ -1041,7 +1066,7 @@ class _DeliveryExecutionScreenState
                   children: [
                     const Icon(
                       Icons.qr_code_scanner,
-                      size: 32,
+                      size: 26,
                       color: Colors.white,
                     ),
                     const SizedBox(width: 12),
@@ -1062,6 +1087,7 @@ class _DeliveryExecutionScreenState
         }
         return bar(
           SlideToConfirm(
+            rtl: driverTextDirection(ref.read(driverLangProvider)) == TextDirection.rtl,
             // Distinct key: otherwise the "complete" slider that replaces this one inherits its fired state.
             key: const ValueKey('slide-start'),
             label:
@@ -1079,8 +1105,8 @@ class _DeliveryExecutionScreenState
           Row(
             children: [
               SizedBox(
-                width: 112,
-                height: 64,
+                width: 100,
+                height: 56,
                 child: OutlinedButton(
                   onPressed: () => _handleMarkFailed(current),
                   style: OutlinedButton.styleFrom(
@@ -1114,7 +1140,7 @@ class _DeliveryExecutionScreenState
               const SizedBox(width: 12),
               Expanded(
                 child: SizedBox(
-                  height: 64,
+                  height: 56,
                   child: ElevatedButton(
                     onPressed: () => _handleMarkDelivered(current),
                     style: ElevatedButton.styleFrom(
@@ -1131,7 +1157,7 @@ class _DeliveryExecutionScreenState
                           badge: current.isPickup
                               ? GoodsBadge.pickup
                               : GoodsBadge.delivered,
-                          size: 30,
+                          size: 26,
                           color: Colors.white,
                           onDark: true,
                         ),
@@ -1168,9 +1194,7 @@ class _DeliveryExecutionScreenState
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (_) => DriverScope(
-        child: Directionality(
-          textDirection: TextDirection.ltr,
-          child: _StopDetails(stop: s, number: _numberOf(s)),
+        child: DriverDir(child: _StopDetails(stop: s, number: _numberOf(s)),
         ),
       ),
     );
@@ -1281,7 +1305,7 @@ class _FarLine extends StatelessWidget {
 
 /// Completed: a large green panel with the flag and the cash collected in yellow.
 /// Cancelled: the same place, in grey.
-class _EndPanel extends StatelessWidget {
+class _EndPanel extends ConsumerWidget {
   final Delivery? d;
   final bool isCancelled;
   const _EndPanel({required Delivery this.d}) : isCancelled = false;
@@ -1290,7 +1314,7 @@ class _EndPanel extends StatelessWidget {
         isCancelled = true;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (isCancelled) {
       return Container(
         margin: const EdgeInsets.only(bottom: 12),
@@ -1311,6 +1335,8 @@ class _EndPanel extends StatelessWidget {
       );
     }
     final del = d!;
+    final vehicle =
+        (ref.watch(routeVehiclesProvider).valueOrNull ?? const {})[del.id];
     final hasCash = del.stops.any((s) => s.paymentType == PaymentType.cash);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1324,16 +1350,29 @@ class _EndPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.sports_score, size: 56, color: Colors.white),
+              const Icon(Icons.sports_score, size: 44, color: Colors.white),
               const SizedBox(width: 14),
               Expanded(
                 child: Bi.w(
                   'jobdone',
                   color: Colors.white,
-                  urSize: 28,
+                  urSize: 26,
                   enSize: 16,
                 ),
               ),
+              if ((vehicle ?? '').isNotEmpty)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                      border: Border.all(color: Colors.white70),
+                      borderRadius: BorderRadius.circular(6)),
+                  child: LtrText(vehicle!,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700)),
+                ),
             ],
           ),
           if (hasCash) ...[
@@ -1346,7 +1385,7 @@ class _EndPanel extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.payments, size: 32, color: DC.dk),
+                  const Icon(Icons.payments, size: 26, color: DC.dk),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Bi.w(
@@ -1360,7 +1399,7 @@ class _EndPanel extends StatelessWidget {
                   Flexible(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text(
+                      child: LtrText(
                         rs(del.cashCollected),
                         style: const TextStyle(
                           fontSize: 30,
@@ -1488,26 +1527,44 @@ class _CallButton extends StatelessWidget {
 }
 
 /// A small app-bar button: an icon with its word under it.
-class _BarButton extends StatelessWidget {
+class _BarButton extends ConsumerWidget {
   final IconData icon;
   final String k;
   final VoidCallback onTap;
   const _BarButton({required this.icon, required this.k, required this.onTap});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // In "Urdu + English" the small buttons show only the Urdu word (the bar must fit 360 px).
+    final lang = ref.watch(driverLangProvider);
+    final word = lang == DriverLang.english
+        ? Text(enWord(k),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w700, color: DC.ink))
+        : Text(urWord(k),
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            textDirection: TextDirection.rtl,
+            style: TextStyle(
+                fontFamily: kUrduFont,
+                fontSize: 15,
+                height: 1.4,
+                fontWeight: FontWeight.w700,
+                color: DC.ink));
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: SizedBox(
-        width: 62,
-        height: 64,
+        width: 48,
+        height: 52,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 26, color: DC.ink),
-            Bi.w(k,
-                color: DC.ink, urSize: 12, enSize: 9, align: TextAlign.center),
+            Icon(icon, size: 24, color: DC.ink),
+            FittedBox(fit: BoxFit.scaleDown, child: word),
           ],
         ),
       ),
@@ -1594,8 +1651,7 @@ class _CurrentCard extends StatelessWidget {
                         color: Colors.white,
                         onDark: true,
                       )
-                    : const Icon(
-                        Icons.local_shipping,
+                    : TruckIcon(
                         size: 28,
                         color: Colors.white,
                       ),
@@ -1620,15 +1676,17 @@ class _CurrentCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: Text(
-                        stop.customerName,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
-                          color: DC.ink,
-                          height: 1.2,
+                      child: Ltr(
+                        child: Text(
+                          stop.customerName,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            color: DC.ink,
+                            height: 1.2,
+                          ),
                         ),
                       ),
                     ),
@@ -1696,85 +1754,9 @@ class _CurrentCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                if (stop.customerCode.trim().isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      stop.customerCode,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: DC.mute,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 6),
-                if (address.isNotEmpty)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.location_on, size: 22, color: DC.ink),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          address,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: DC.ink,
-                            height: 1.25,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                if (stop.itemDescription.trim().isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      GoodsIcon(
-                        badge:
-                            pickup ? GoodsBadge.pickup : GoodsBadge.delivered,
-                        size: 24,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          stop.itemDescription,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: DC.ink,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (stop.soInvoiceNumber != null &&
-                    stop.soInvoiceNumber!.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Icon(Icons.receipt_long, size: 22, color: DC.ink),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          stop.soInvoiceNumber!,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: DC.ink,
-                            fontFamily: 'monospace',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
                 if (stop.driverNote != null &&
                     stop.driverNote!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -1914,7 +1896,7 @@ class _CurrentCard extends StatelessWidget {
                             Flexible(
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
-                                child: Text(
+                                child: LtrText(
                                   rs(stop.amount),
                                   style: const TextStyle(
                                     fontSize: 26,
@@ -1927,6 +1909,89 @@ class _CurrentCard extends StatelessWidget {
                           ],
                         ),
                       )),
+                const SizedBox(height: 10),
+                if (stop.customerCode.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      stop.customerCode,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: DC.mute,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                if (address.isNotEmpty)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.location_on, size: 18, color: DC.mute),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Ltr(
+                          child: Text(
+                            address,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: DC.mute,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                if (stop.itemDescription.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      GoodsIcon(
+                        badge:
+                            pickup ? GoodsBadge.pickup : GoodsBadge.delivered,
+                        size: 20,
+                        color: DC.mute,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Ltr(
+                          child: Text(
+                            stop.itemDescription,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: DC.mute,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (stop.soInvoiceNumber != null &&
+                    stop.soInvoiceNumber!.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.receipt_long, size: 18, color: DC.mute),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: LtrText(
+                          stop.soInvoiceNumber!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: DC.mute,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -1986,8 +2051,7 @@ class _CompactRow extends StatelessWidget {
                         size: 24,
                         color: DC.purple,
                       )
-                    : const Icon(
-                        Icons.local_shipping,
+                    : TruckIcon(
                         size: 26,
                         color: DC.blue,
                       ),
@@ -2002,7 +2066,7 @@ class _CompactRow extends StatelessWidget {
                       color: DC.yellow,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text(
+                    child: LtrText(
                       rs(stop.amount),
                       style: const TextStyle(
                         fontSize: 14,
@@ -2148,7 +2212,7 @@ class _FinishedRow extends StatelessWidget {
                                       color: DC.dk,
                                     ),
                                     const SizedBox(width: 4),
-                                    Text(
+                                    LtrText(
                                       rs(stop.cashReceived!),
                                       style: const TextStyle(
                                         fontSize: 14,
@@ -2338,7 +2402,7 @@ class _StopDetails extends StatelessWidget {
                   BadgedIcon(
                     icon: ri!.icon,
                     badge: ri.badge,
-                    size: 30,
+                    size: 26,
                     color: DC.ink,
                     badgeBg: DC.ink,
                   ),
@@ -2359,7 +2423,7 @@ class _StopDetails extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.payments, size: 30, color: DC.dk),
+                    const Icon(Icons.payments, size: 26, color: DC.dk),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Bi.w(
@@ -2369,7 +2433,7 @@ class _StopDetails extends StatelessWidget {
                         enSize: 11,
                       ),
                     ),
-                    Text(
+                    LtrText(
                       rs(stop.cashReceived!),
                       style: const TextStyle(
                         fontSize: 26,
@@ -2395,7 +2459,7 @@ class _StopDetails extends StatelessWidget {
                         shrink: false,
                       ),
                       const SizedBox(width: 8),
-                      Text(
+                      LtrText(
                         rs(short),
                         style: const TextStyle(
                           fontSize: 20,
@@ -2456,7 +2520,7 @@ class _StopDetails extends StatelessWidget {
             if (stop.capturedLat != null && stop.capturedLng != null) ...[
               const SizedBox(height: 14),
               Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: CoordsButton(
                   lat: stop.capturedLat!,
                   lng: stop.capturedLng!,
@@ -2523,10 +2587,11 @@ class _EndEarlyBlock extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           SlideToConfirm(
+            rtl: Directionality.of(context) == TextDirection.rtl,
             key: const ValueKey('slide-complete'),
             label: 'Slide to complete ($remaining remaining)',
             labelWidget: Padding(
-              padding: const EdgeInsets.only(left: 44),
+              padding: const EdgeInsetsDirectional.only(start: 44),
               child: Bi.w(
                 'endnow',
                 color: Colors.white,

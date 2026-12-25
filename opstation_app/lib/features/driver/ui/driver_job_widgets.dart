@@ -62,8 +62,7 @@ class StopDot extends StatelessWidget {
                 ),
               ],
             ),
-            child: Icon(
-              Icons.local_shipping,
+            child: TruckIcon(
               color: Colors.white,
               size: size * 0.55,
             ),
@@ -109,7 +108,7 @@ class JobRoad extends StatefulWidget {
 
 class _JobRoadState extends State<JobRoad> {
   final _scroll = ScrollController();
-  static const _slot = 76.0; // width of one stop + its line
+  static const _slot = 58.0; // width of one stop + its line
 
   @override
   void initState() {
@@ -130,9 +129,9 @@ class _JobRoadState extends State<JobRoad> {
     if (i < 0) return;
     final target =
         (i * _slot - _scroll.position.viewportDimension / 2 + _slot / 2).clamp(
-          0.0,
-          _scroll.position.maxScrollExtent,
-        );
+      0.0,
+      _scroll.position.maxScrollExtent,
+    );
     final reduce = MediaQuery.of(context).disableAnimations;
     if (reduce) {
       _scroll.jumpTo(target);
@@ -155,7 +154,7 @@ class _JobRoadState extends State<JobRoad> {
   Widget build(BuildContext context) {
     final stops = widget.stops;
     return Container(
-      height: 96,
+      height: 62,
       decoration: BoxDecoration(
         color: DC.card,
         borderRadius: BorderRadius.circular(16),
@@ -171,8 +170,8 @@ class _JobRoadState extends State<JobRoad> {
               _item(stops[i], i),
               // the line to the next stop (or to the flag)
               Container(
-                width: 26,
-                height: 5,
+                width: 14,
+                height: 4,
                 decoration: BoxDecoration(
                   color: stops[i].status == DeliveryStopStatus.delivered
                       ? DC.green
@@ -182,9 +181,9 @@ class _JobRoadState extends State<JobRoad> {
               ),
             ],
             SizedBox(
-              width: 48,
-              height: 48,
-              child: Icon(Icons.sports_score, size: 34, color: DC.ink),
+              width: 44,
+              height: 44,
+              child: Icon(Icons.sports_score, size: 28, color: DC.ink),
             ),
           ],
         ),
@@ -198,30 +197,15 @@ class _JobRoadState extends State<JobRoad> {
       onTap: () => widget.onTap(s),
       borderRadius: BorderRadius.circular(30),
       child: SizedBox(
-        width: 48,
-        height: 84,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            StopDot(
-              stop: s,
-              number: i + 1,
-              current: isCurrent,
-              size: isCurrent ? 50 : 40,
-            ),
-            const SizedBox(height: 2),
-            // The number is always readable (under the truck, check or cross).
-            Text(
-              isCurrent || s.status != DeliveryStopStatus.pending
-                  ? '${i + 1}'
-                  : '',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: DC.ink,
-              ),
-            ),
-          ],
+        width: 44,
+        height: 58,
+        child: Center(
+          child: StopDot(
+            stop: s,
+            number: i + 1,
+            current: isCurrent,
+            size: isCurrent ? 44 : 32,
+          ),
         ),
       ),
     );
@@ -233,50 +217,53 @@ class _CounterBox extends StatelessWidget {
   final Color fg;
   final Widget icon;
   final String value;
-  final Widget label;
+  final bool zero;
+  final String? word;
   const _CounterBox({
     required this.bg,
     required this.fg,
     required this.icon,
     required this.value,
-    required this.label,
+    this.zero = false,
+    this.word,
   });
 
+  /// Icon and number on one line, no word under it. A counter at 0 is grey.
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 72),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              icon,
-              const SizedBox(width: 6),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    value,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: fg,
-                    ),
+    final box = zero ? DC.grey : bg;
+    final ink = zero ? DC.mute : fg;
+    return Semantics(
+      label: word,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 46),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: box,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          textDirection: TextDirection.ltr,
+          children: [
+            IconTheme(data: IconThemeData(color: ink), child: icon),
+            const SizedBox(width: 6),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: ink,
                   ),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          label,
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -304,13 +291,7 @@ class JobCounters extends StatelessWidget {
               onDark: true,
             ),
             value: '${d.deliveredCount}/${d.stops.length}',
-            label: Bi.w(
-              pickupsOnly ? 'pickedup' : 'delivered',
-              color: Colors.white,
-              urSize: 13,
-              enSize: 10,
-              align: TextAlign.center,
-            ),
+            zero: d.deliveredCount == 0,
           ),
         ),
         const SizedBox(width: 8),
@@ -325,13 +306,7 @@ class JobCounters extends StatelessWidget {
               onDark: true,
             ),
             value: '${d.failedCount}',
-            label: Bi.w(
-              'notdone',
-              color: Colors.white,
-              urSize: 13,
-              enSize: 10,
-              align: TextAlign.center,
-            ),
+            zero: d.failedCount == 0,
           ),
         ),
         const SizedBox(width: 8),
@@ -347,26 +322,14 @@ class JobCounters extends StatelessWidget {
                     onDark: true,
                   ),
                   value: '${d.pickupCount}',
-                  label: Bi.w(
-                    'pickup',
-                    color: Colors.white,
-                    urSize: 13,
-                    enSize: 10,
-                    align: TextAlign.center,
-                  ),
+                  zero: d.pickupCount == 0,
                 )
               : _CounterBox(
                   bg: DC.yellow,
                   fg: DC.dk,
                   icon: const Icon(Icons.payments, size: 24, color: DC.dk),
                   value: rs(d.cashCollected),
-                  label: Bi.w(
-                    'cashone',
-                    color: DC.dk,
-                    urSize: 13,
-                    enSize: 10,
-                    align: TextAlign.center,
-                  ),
+                  zero: d.cashCollected <= 0,
                 ),
         ),
       ],
@@ -374,3 +337,63 @@ class JobCounters extends StatelessWidget {
   }
 }
 
+/// Today on the home screen: delivered (green), not done (red), cash (yellow). A counter at 0 is grey.
+class DayCounters extends StatelessWidget {
+  final int delivered;
+  final int failed;
+  final int cash;
+  const DayCounters(
+      {super.key,
+      required this.delivered,
+      required this.failed,
+      required this.cash});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _CounterBox(
+            bg: DC.green,
+            fg: Colors.white,
+            icon: const GoodsIcon(
+                badge: GoodsBadge.delivered,
+                size: 22,
+                color: Colors.white,
+                onDark: true),
+            value: '$delivered',
+            zero: delivered == 0,
+            word: urWord('delivered'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _CounterBox(
+            bg: DC.red,
+            fg: Colors.white,
+            icon: const GoodsIcon(
+                badge: GoodsBadge.notDone,
+                size: 22,
+                color: Colors.white,
+                onDark: true),
+            value: '$failed',
+            zero: failed == 0,
+            word: urWord('notdone'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: _CounterBox(
+            bg: DC.yellow,
+            fg: DC.dk,
+            icon: const Icon(Icons.payments, size: 24, color: DC.dk),
+            value: rs(cash),
+            zero: cash <= 0,
+            word: urWord('cashone'),
+          ),
+        ),
+      ],
+    );
+  }
+}

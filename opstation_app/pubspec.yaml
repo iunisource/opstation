@@ -1,7 +1,7 @@
 name: Opstation
 description: Opstation — multi-tenant field operations and delivery management app.
 publish_to: 'none'
-version: 0.2.1+4207
+version: 0.2.1+4206
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -58,6 +58,7 @@ dependencies:
   sentry_flutter: ^9.0.0
   flutter_local_notifications: ^17.2.4
   flutter_tts: ^4.2.5
+  wakelock_plus: ^1.2.0
   device_info_plus: ^13.3.0
   package_info_plus: ^10.2.2
   in_app_update: ^5.0.0
@@ -78,7 +79,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/sounds/
-    - assets/fonts/
     - assets/splash/
 flutter_launcher_icons:
   android: true

@@ -10,6 +10,7 @@ import '../../auth/providers/auth_controller.dart';
 import '../services/vehicle_issue_service.dart';
 import '../ui/driver_colors.dart';
 import '../ui/driver_i18n.dart';
+import '../ui/driver_widgets.dart';
 
 /// "Report a vehicle issue": what is wrong, how serious, a photo and a note. The office sees it on
 /// the Fleet screen of the web portal, with the vehicle marked red / amber until it is resolved.
@@ -34,6 +35,7 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
   };
 
   String? _cat;
+  bool _changing = false;
   String? _sev;
   String? _photo;
   final _note = TextEditingController();
@@ -149,7 +151,10 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
     Widget tile(String c) {
       final on = _cat == c;
       return InkWell(
-        onTap: () => setState(() => _cat = c),
+        onTap: () => setState(() {
+          _cat = c;
+          _changing = false;
+        }),
         borderRadius: BorderRadius.circular(16),
         child: Container(
           decoration: BoxDecoration(
@@ -160,7 +165,7 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(_icons[c], size: 30, color: on ? Colors.white : DC.ink),
+              Icon(_icons[c], size: 28, color: on ? Colors.white : DC.ink),
               const SizedBox(height: 2),
               Bi.w('c_$c',
                   color: on ? Colors.white : DC.ink,
@@ -174,32 +179,50 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
       );
     }
 
+    // "Does it still run?": three trucks (check green, wrench yellow, cross red). The saved
+    // severity values are the same as before (can_drive / repair_soon / cannot_drive).
     Widget sev(String s, Color color, Color fg) {
       final on = _sev == s;
       final key = switch (s) {
-        'can_drive' => 's_ok',
-        'repair_soon' => 's_soon',
-        _ => 's_stop',
+        'can_drive' => 'runsfine',
+        'repair_soon' => 'needsrepair',
+        _ => 'wontrun',
+      };
+      final badge = switch (s) {
+        'can_drive' => Icons.check,
+        'repair_soon' => Icons.build,
+        _ => Icons.close,
       };
       return Expanded(
         child: InkWell(
           onTap: () => setState(() => _sev = s),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           child: Container(
-            height: 68,
+            height: 92,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             decoration: BoxDecoration(
               color: on ? color : DC.card,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: color, width: on ? 3 : 2),
             ),
-            child: Center(
-              child: Bi.w(key,
-                  color: on ? fg : DC.ink,
-                  urSize: 15,
-                  enSize: 10,
-                  align: TextAlign.center,
-                  shrink: true),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                BadgedIcon(
+                    icon: Icons.local_shipping,
+                    badge: badge,
+                    size: 30,
+                    color: on ? fg : DC.ink,
+                    badgeBg: color == DC.yellow ? DC.dk : color,
+                    badgeFg: color == DC.yellow ? DC.yellow : Colors.white),
+                const SizedBox(height: 4),
+                Bi.w(key,
+                    color: on ? fg : DC.ink,
+                    urSize: 16,
+                    enSize: 10,
+                    align: TextAlign.center,
+                    shrink: true),
+              ],
             ),
           ),
         ),
@@ -207,15 +230,14 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
     }
 
     return DriverScope(
-      child: Directionality(
-        textDirection: TextDirection.ltr,
+      child: DriverDir(
         child: Scaffold(
           backgroundColor: DC.bg,
           appBar: AppBar(
             backgroundColor: DC.card,
             foregroundColor: DC.ink,
             surfaceTintColor: DC.card,
-            toolbarHeight: 68,
+            toolbarHeight: 58,
             leading: const BackButton(),
             title: Bi.w('reportissue', color: DC.ink, urSize: 22, enSize: 12),
           ),
@@ -231,13 +253,13 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
                       color: DC.card, borderRadius: BorderRadius.circular(14)),
                   child: Row(
                     children: [
-                      Icon(Icons.local_shipping_outlined, color: DC.ink),
+                      TruckIcon(size: 24, color: DC.ink),
                       const SizedBox(width: 10),
                       Expanded(
                         child: _vehicle == null
                             ? Bi.w('novehicle',
                                 color: DC.mute, urSize: 17, enSize: 11)
-                            : Text('${_vehicle!['reg_no'] ?? ''}',
+                            : LtrText('${_vehicle!['reg_no'] ?? ''}',
                                 style: TextStyle(
                                     fontSize: 22,
                                     fontWeight: FontWeight.w900,
@@ -250,104 +272,131 @@ class _DriverIssuePageState extends ConsumerState<DriverIssuePage> {
                 ),
               ),
               const SizedBox(height: 14),
-              Bi.w('whatwrong', color: DC.ink, urSize: 20, enSize: 12),
-              const SizedBox(height: 8),
-              GridView.count(
-                crossAxisCount: 3,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 1.15,
-                children: [for (final c in VehicleIssues.categories) tile(c)],
-              ),
-              const SizedBox(height: 16),
-              Bi.w('howserious', color: DC.ink, urSize: 20, enSize: 12),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  sev('can_drive', DC.green, Colors.white),
-                  const SizedBox(width: 8),
-                  sev('repair_soon', DC.yellow, DC.dk),
-                  const SizedBox(width: 8),
-                  sev('cannot_drive', DC.red, Colors.white),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  InkWell(
-                    onTap: _pickPhoto,
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      width: 96,
-                      height: 96,
-                      decoration: BoxDecoration(
-                        color: DC.card,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: DC.line, width: 2),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: _photo != null
-                          ? Image.file(File(_photo!), fit: BoxFit.cover)
-                          : Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.photo_camera_outlined,
-                                    size: 30, color: DC.ink),
-                                Bi.w('photo',
-                                    color: DC.ink,
-                                    urSize: 14,
-                                    enSize: 10,
-                                    align: TextAlign.center),
-                              ],
-                            ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: _note,
-                      minLines: 3,
-                      maxLines: 3,
-                      style: TextStyle(color: DC.ink, fontSize: 16),
-                      decoration: InputDecoration(
-                        hintText: '${urWord('note')} / ${enWord('note')}',
-                        filled: true,
-                        fillColor: DC.card,
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide.none),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                height: 68,
-                child: ElevatedButton(
-                  onPressed: ready ? _send : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: DC.blue,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: DC.grey,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18)),
-                  ),
-                  child: _sending
-                      ? const SizedBox(
-                          width: 26,
-                          height: 26,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 3, color: Colors.white))
-                      : Bi.w('sendoffice',
-                          color: ready ? Colors.white : DC.mute,
-                          urSize: 24,
-                          enSize: 14,
-                          align: TextAlign.center),
+              // One question at a time. 1: what is wrong (nine pictures). After a tap the chosen one
+              // stays on top and can be changed (tap it).
+              if (_cat == null || _changing) ...[
+                Bi.w('whatwrong', color: DC.ink, urSize: 20, enSize: 12),
+                const SizedBox(height: 8),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 1.15,
+                  children: [for (final c in VehicleIssues.categories) tile(c)],
                 ),
-              ),
+              ] else ...[
+                InkWell(
+                  onTap: () => setState(() => _changing = true),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    height: 64,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: DC.blue,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(children: [
+                      Icon(_icons[_cat!], size: 30, color: Colors.white),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Bi.w('c_$_cat',
+                              color: Colors.white, urSize: 20, enSize: 12)),
+                      const Icon(Icons.edit, size: 22, color: Colors.white70),
+                    ]),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Bi.w('stillruns', color: DC.ink, urSize: 20, enSize: 12),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    sev('can_drive', DC.green, Colors.white),
+                    const SizedBox(width: 8),
+                    sev('repair_soon', DC.yellow, DC.dk),
+                    const SizedBox(width: 8),
+                    sev('cannot_drive', DC.red, Colors.white),
+                  ],
+                ),
+                if (_sev != null) ...[
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      InkWell(
+                        onTap: _pickPhoto,
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          width: 96,
+                          height: 96,
+                          decoration: BoxDecoration(
+                            color: DC.card,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: DC.line, width: 2),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: _photo != null
+                              ? Image.file(File(_photo!), fit: BoxFit.cover)
+                              : Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.photo_camera_outlined,
+                                        size: 30, color: DC.ink),
+                                    Bi.w('photo',
+                                        color: DC.ink,
+                                        urSize: 14,
+                                        enSize: 10,
+                                        align: TextAlign.center),
+                                  ],
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _note,
+                          minLines: 3,
+                          maxLines: 3,
+                          style: TextStyle(color: DC.ink, fontSize: 16),
+                          decoration: InputDecoration(
+                            hintText: '${urWord('note')} / ${enWord('note')}',
+                            filled: true,
+                            fillColor: DC.card,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide.none),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    height: 56,
+                    child: ElevatedButton(
+                      onPressed: ready ? _send : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DC.blue,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: DC.grey,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18)),
+                      ),
+                      child: _sending
+                          ? const SizedBox(
+                              width: 26,
+                              height: 26,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 3, color: Colors.white))
+                          : Bi.w('sendoffice',
+                              color: Colors.white,
+                              urSize: 24,
+                              enSize: 14,
+                              align: TextAlign.center),
+                    ),
+                  ),
+                ],
+              ],
             ],
           ),
         ),

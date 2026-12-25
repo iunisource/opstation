@@ -2,7 +2,7 @@ part of 'driver_home_screen.dart';
 
 // ───────────────────────────── top bar ─────────────────────────────
 
-/// "السلام علیکم" with the driver's first name, the sync cloud and the settings button.
+/// Settings, the sync cloud, the greeting with the first name on one line, and SOS alone at the far end.
 class _TopBar extends StatelessWidget {
   final String firstName;
   final VoidCallback onSettings;
@@ -12,32 +12,39 @@ class _TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       color: DC.card,
-      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      constraints: const BoxConstraints(minHeight: 58),
+      padding: const EdgeInsetsDirectional.fromSTEB(4, 4, 8, 4),
       child: Row(
         children: [
+          IconButton(
+            icon: Icon(Icons.settings, size: 26, color: DC.ink),
+            tooltip: 'سیٹنگز / Settings',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: onSettings,
+          ),
+          const _DriverSyncCloud(),
+          const SizedBox(width: 6),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Bi.w('hi', color: DC.ink, urSize: 22, enSize: 12),
-                Text(
-                  firstName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 24, fontWeight: FontWeight.w900, color: DC.ink),
+                Flexible(
+                    child: Bi.w('hi', color: DC.ink, urSize: 18, enSize: 12)),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    firstName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        color: DC.ink),
+                  ),
                 ),
               ],
             ),
           ),
           const DriverSosButton(),
-          const _DriverSyncCloud(),
-          IconButton(
-            icon: Icon(Icons.settings, size: 30, color: DC.ink),
-            tooltip: 'سیٹنگز / Settings',
-            constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
-            onPressed: onSettings,
-          ),
         ],
       ),
     );
@@ -72,13 +79,13 @@ class _DriverSyncCloud extends ConsumerWidget {
       onTap: () => _showPanel(context),
       borderRadius: BorderRadius.circular(26),
       child: SizedBox(
-        height: 52,
+        height: 48,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 30, color: color),
+              Icon(icon, size: 26, color: color),
               if (badge != null) ...[
                 const SizedBox(width: 4),
                 Text(badge,
@@ -176,7 +183,7 @@ class _NoticeStrip extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 60),
+            constraints: const BoxConstraints(minHeight: 52),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Row(
               children: [
@@ -195,44 +202,30 @@ class _NoticeStrip extends StatelessWidget {
   }
 }
 
-/// Temporary password, signed out of the server, update needed: the same conditions and actions as the
-/// shared banners, shown as black strips.
+Future<void> _openStore(String package) async {
+  final market = Uri.parse('market://details?id=$package');
+  final web =
+      Uri.parse('https://play.google.com/store/apps/details?id=$package');
+  try {
+    if (!await launchUrl(market, mode: LaunchMode.externalApplication)) {
+      await launchUrl(web, mode: LaunchMode.externalApplication);
+    }
+  } catch (_) {
+    await launchUrl(web, mode: LaunchMode.externalApplication);
+  }
+}
+
+/// On top of the home screen: "Sign in again" and "Update the app" (the same conditions and actions
+/// as the shared banners), as black strips.
 class _Notices extends ConsumerWidget {
   const _Notices();
 
-  Future<void> _openStore(String package) async {
-    final market = Uri.parse('market://details?id=$package');
-    final web =
-        Uri.parse('https://play.google.com/store/apps/details?id=$package');
-    try {
-      if (!await launchUrl(market, mode: LaunchMode.externalApplication)) {
-        await launchUrl(web, mode: LaunchMode.externalApplication);
-      }
-    } catch (_) {
-      await launchUrl(web, mode: LaunchMode.externalApplication);
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authControllerProvider).valueOrNull;
     final lost = ref.watch(sessionLostProvider).valueOrNull ?? false;
     final need = ref.watch(appUpdateNeededProvider).valueOrNull;
     return Column(
       children: [
-        if (auth != null)
-          FutureBuilder(
-            future: ref.watch(teamRepositoryProvider).byId(auth.id),
-            builder: (context, snap) {
-              final u = snap.data;
-              if (u == null || !u.passwordTemporary)
-                return const SizedBox.shrink();
-              return _NoticeStrip(
-                  icon: Icons.lock_reset,
-                  k: 'setpass',
-                  onTap: () => context.push('/account/password'));
-            },
-          ),
         if (lost)
           _NoticeStrip(
             icon: Icons.cloud_off,
@@ -245,6 +238,49 @@ class _Notices extends ConsumerWidget {
               k: 'updateapp',
               onTap: () => _openStore(need.$3)),
       ],
+    );
+  }
+}
+
+/// "Set your own password": a quiet grey row under today's rows (it used to be a black strip on top).
+class _PasswordNotice extends ConsumerWidget {
+  const _PasswordNotice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authControllerProvider).valueOrNull;
+    if (auth == null) return const SizedBox.shrink();
+    return FutureBuilder(
+      future: ref.watch(teamRepositoryProvider).byId(auth.id),
+      builder: (context, snap) {
+        final u = snap.data;
+        if (u == null || !u.passwordTemporary) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Material(
+            color: DC.grey,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const DriverPasswordPage())),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(children: [
+                  Icon(Icons.lock_reset, size: 22, color: DC.mute),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Bi.w('setpass',
+                          color: DC.mute, urSize: 16, enSize: 11)),
+                  Icon(Icons.chevron_right, size: 22, color: DC.mute),
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -274,9 +310,9 @@ class _CountChip extends StatelessWidget {
         children: [
           icon,
           const SizedBox(width: 8),
-          Text(text,
+          LtrText(text,
               style: TextStyle(
-                  fontSize: 24, fontWeight: FontWeight.w900, color: fg)),
+                  fontSize: 22, fontWeight: FontWeight.w900, color: fg)),
         ],
       ),
     );
@@ -289,7 +325,9 @@ String _when(Delivery d) => DateFormat('d MMM · HH:mm').format(d.createdAt);
 class _NewJobCard extends StatelessWidget {
   final Delivery delivery;
   final VoidCallback onOpen;
-  const _NewJobCard({required this.delivery, required this.onOpen});
+  final VoidCallback onListen;
+  const _NewJobCard(
+      {required this.delivery, required this.onOpen, required this.onListen});
 
   @override
   Widget build(BuildContext context) {
@@ -304,14 +342,14 @@ class _NewJobCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.local_shipping, size: 52, color: Colors.white),
+              TruckIcon( size: 52, color: Colors.white),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Bi.w('newjob', color: Colors.white, urSize: 26, enSize: 14),
-                    Text(
+                    LtrText(
                       _when(d),
                       style: const TextStyle(
                           fontSize: 14,
@@ -323,6 +361,39 @@ class _NewJobCard extends StatelessWidget {
               ),
             ],
           ),
+          if (d.stops.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.flag_outlined, size: 20, color: Colors.white70),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Ltr(
+                  child: Text(d.stops.first.customerName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 16,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700)),
+                ),
+              ),
+              SizedBox(
+                height: 44,
+                child: TextButton.icon(
+                  onPressed: onListen,
+                  style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white24,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12))),
+                  icon: const Icon(Icons.volume_up, size: 22),
+                  label: Bi.w('listen',
+                      color: Colors.white, urSize: 16, enSize: 11),
+                ),
+              ),
+            ]),
+          ],
           const SizedBox(height: 14),
           Wrap(
             spacing: 10,
@@ -332,7 +403,7 @@ class _NewJobCard extends StatelessWidget {
                 _CountChip(
                   bg: Colors.white,
                   fg: DC.blue,
-                  icon: const Icon(Icons.local_shipping,
+                  icon: TruckIcon(
                       size: 26, color: DC.blue),
                   text: '${d.deliveryCount}',
                 ),
@@ -356,9 +427,9 @@ class _NewJobCard extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           SizedBox(
-            height: 68,
+            height: 56,
             child: ElevatedButton(
               onPressed: onOpen,
               style: ElevatedButton.styleFrom(
@@ -440,8 +511,9 @@ class _RunningCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(d.isFreeRoute ? Icons.add_road : Icons.local_shipping,
-                  size: 46, color: Colors.white),
+              d.isFreeRoute
+                  ? const Icon(Icons.add_road, size: 40, color: Colors.white)
+                  : const TruckIcon(size: 40, color: Colors.white),
               const SizedBox(width: 12),
               Expanded(
                   child: Bi.w(d.isFreeRoute ? 'freeroute' : 'jobrunning',
@@ -476,7 +548,7 @@ class _RunningCard extends StatelessWidget {
           ],
           const SizedBox(height: 16),
           SizedBox(
-            height: 68,
+            height: 56,
             child: ElevatedButton(
               onPressed: onContinue,
               style: ElevatedButton.styleFrom(
@@ -546,7 +618,7 @@ class _OtherJobRow extends StatelessWidget {
                         children: [
                           if (d.deliveryCount > 0)
                             Row(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.local_shipping, size: 20, color: fg),
+                              TruckIcon( size: 20, color: fg),
                               const SizedBox(width: 4),
                               Text('${d.deliveryCount}',
                                   style: TextStyle(
@@ -584,7 +656,7 @@ class _OtherJobRow extends StatelessWidget {
                     decoration: BoxDecoration(
                         color: DC.yellow,
                         borderRadius: BorderRadius.circular(8)),
-                    child: Text(rs(d.cashAmount),
+                    child: LtrText(rs(d.cashAmount),
                         style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w900,
@@ -603,166 +675,37 @@ class _OtherJobRow extends StatelessWidget {
   }
 }
 
-/// No job: a white card with a large grey truck.
+/// No route: a low white card, a small grey truck and two short lines.
 class _NoJobCard extends StatelessWidget {
   const _NoJobCard();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-          color: DC.card, borderRadius: BorderRadius.circular(22)),
-      child: Column(
+          color: DC.card, borderRadius: BorderRadius.circular(18)),
+      child: Row(
         children: [
-          Icon(Icons.local_shipping,
-              size: 110,
+          TruckIcon(
+              size: 48,
               color:
                   DC.dark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
-          const SizedBox(height: 10),
-          Bi.w('nojob',
-              color: DC.ink, urSize: 24, enSize: 14, align: TextAlign.center),
-          const SizedBox(height: 4),
-          Bi.w('nojobsub',
-              color: DC.mute,
-              urSize: 17,
-              enSize: 12,
-              bold: false,
-              align: TextAlign.center),
-        ],
-      ),
-    );
-  }
-}
-
-// ───────────────────────────── last 7 days ─────────────────────────────
-
-/// One job in the last 7 days: date and time, a green box with the delivered count, a red box with
-/// the not-done count (each left out when 0) and the cash in yellow. A free route shows its visits; a
-/// cancelled job is grey. One tap opens the job.
-class _HistoryRow extends StatelessWidget {
-  final Delivery delivery;
-  final VoidCallback onTap;
-  const _HistoryRow({required this.delivery, required this.onTap});
-
-  Widget _box(Color bg, Widget icon, String text, Color fg) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration:
-            BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            icon,
-            const SizedBox(width: 5),
-            Text(text,
-                style: TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w900, color: fg)),
-          ],
-        ),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final d = delivery;
-    final cancelled = d.status == DeliveryStatus.cancelled;
-    final when = d.completedAt ?? d.createdAt;
-    final pickupsOnly = !d.hasDeliveries;
-    final cash = d.cashCollected;
-    Widget right;
-    if (cancelled) {
-      right = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.cancel, size: 24, color: DC.mute),
-          const SizedBox(width: 6),
-          Bi.w('cancelled',
-              color: DC.mute, urSize: 16, enSize: 11, shrink: false),
-        ],
-      );
-    } else if (d.isFreeRoute) {
-      right = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.add_road, size: 26, color: DC.ink),
-          const SizedBox(width: 6),
-          Text('${d.stops.length}',
-              style: TextStyle(
-                  fontSize: 19, fontWeight: FontWeight.w900, color: DC.ink)),
-        ],
-      );
-    } else {
-      right = Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        alignment: WrapAlignment.end,
-        children: [
-          if (d.deliveredCount > 0)
-            _box(
-              DC.green,
-              GoodsIcon(
-                  badge: pickupsOnly ? GoodsBadge.pickup : GoodsBadge.delivered,
-                  size: 20,
-                  color: Colors.white,
-                  onDark: true),
-              '${d.deliveredCount}',
-              Colors.white,
-            ),
-          if (d.failedCount > 0)
-            _box(
-                DC.red,
-                const GoodsIcon(
-                    badge: GoodsBadge.notDone,
-                    size: 20,
-                    color: Colors.white,
-                    onDark: true),
-                '${d.failedCount}',
-                Colors.white),
-          if (cash > 0)
-            _box(DC.yellow, const Icon(Icons.payments, size: 20, color: DC.dk),
-                rs(cash), DC.dk),
-        ],
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: cancelled ? DC.grey : DC.card,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: Row(
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  width: 84,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(DateFormat('d MMM').format(when),
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: DC.ink)),
-                      Text(DateFormat('HH:mm').format(when),
-                          style: TextStyle(
-                              fontSize: 13,
-                              color: DC.mute,
-                              fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ),
-                Expanded(
-                    child:
-                        Align(alignment: Alignment.centerRight, child: right)),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right, size: 26, color: DC.mute),
+                Bi.w('nojob', color: DC.ink, urSize: 20, enSize: 13),
+                Bi.w('nojobsub',
+                    color: DC.mute,
+                    urSize: 15,
+                    enSize: 11,
+                    bold: false),
               ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -770,21 +713,23 @@ class _HistoryRow extends StatelessWidget {
 
 // ───────────────────────────── bottom bar ─────────────────────────────
 
-/// Three large buttons, always there: Free route, History, Reports.
+/// Three buttons, always there: Free route (blue icon), Past routes (black icon), Vehicle problem
+/// (grey icon).
 class _HomeBar extends StatelessWidget {
   final VoidCallback onFreeRoute;
   final VoidCallback onHistory;
-  final VoidCallback onReports;
+  final VoidCallback onIssue;
   const _HomeBar(
       {required this.onFreeRoute,
       required this.onHistory,
-      required this.onReports});
+      required this.onIssue});
 
-  Widget _btn(IconData icon, String k, VoidCallback onTap) => Expanded(
+  Widget _btn(IconData icon, Color iconColor, String k, VoidCallback onTap) =>
+      Expanded(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: SizedBox(
-            height: 76,
+            height: 66,
             child: OutlinedButton(
               onPressed: onTap,
               style: OutlinedButton.styleFrom(
@@ -798,7 +743,7 @@ class _HomeBar extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(icon, size: 30, color: DC.ink),
+                  Icon(icon, size: 25, color: iconColor),
                   Bi.w(k,
                       color: DC.ink,
                       urSize: 15,
@@ -822,9 +767,9 @@ class _HomeBar extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: Row(
             children: [
-              _btn(Icons.add_road, 'freeroute', onFreeRoute),
-              _btn(Icons.history, 'history', onHistory),
-              _btn(Icons.picture_as_pdf, 'reports', onReports),
+              _btn(Icons.add_road, DC.blue, 'freeroute', onFreeRoute),
+              _btn(Icons.history, DC.black, 'pastroute', onHistory),
+              _btn(Icons.report_problem_outlined, DC.mute, 'vprob', onIssue),
             ],
           ),
         ),
@@ -833,32 +778,157 @@ class _HomeBar extends StatelessWidget {
   }
 }
 
-/// "Report a vehicle issue": a row under the job card on the home screen.
-class _IssueRow extends StatelessWidget {
-  const _IssueRow();
+// ───────────────────────────── new route screen ─────────────────────────────
+
+/// A new route arrived: a blue full screen with the truck, the counts and the cash, and one button
+/// to open the route. It stays until the button is pressed (back closes it). It rings and reads the
+/// load aloud: "نیا روٹ۔ 4 ڈیلیوری، 1 پک اپ، 12,500 روپے کیش۔". No Urdu voice: it only rings; sound
+/// switched off: it only vibrates. Pops true when the route is to be opened.
+class NewRouteScreen extends ConsumerStatefulWidget {
+  final Delivery delivery;
+  const NewRouteScreen({super.key, required this.delivery});
+
+  @override
+  ConsumerState<NewRouteScreen> createState() => _NewRouteScreenState();
+}
+
+class _NewRouteScreenState extends ConsumerState<NewRouteScreen> {
+  late final TtsService _tts = ref.read(ttsProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _announce());
+  }
+
+  Future<void> _announce() async {
+    HapticFeedback.heavyImpact();
+    final soundOn = ref.read(soundControllerProvider);
+    if (!soundOn) return; // vibrate only
+    ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
+    final d = widget.delivery;
+    final urdu = ref.read(driverLangProvider) != DriverLang.english;
+    final cash = d.cashAmount;
+    final text = urdu
+        ? '${[
+            'نیا روٹ۔',
+            [
+              if (d.deliveryCount > 0) '${d.deliveryCount} ڈیلیوری',
+              if (d.pickupCount > 0) '${d.pickupCount} پک اپ',
+              if (cash > 0) '${commas(cash)} روپے کیش',
+            ].join('، '),
+          ].where((e) => e.isNotEmpty).join(' ')}۔'
+        : '${[
+            'New route.',
+            [
+              if (d.deliveryCount > 0) '${d.deliveryCount} deliveries',
+              if (d.pickupCount > 0) '${d.pickupCount} pickups',
+              if (cash > 0) '${commas(cash)} rupees cash',
+            ].join(', '),
+          ].where((e) => e.isNotEmpty).join(' ')}.';
+    await Future<void>.delayed(const Duration(milliseconds: 900)); // after the ring
+    if (!mounted) return;
+    try {
+      // Urdu only with an Urdu voice: without one nothing is read.
+      await _tts.speak(text,
+          lang: urdu ? 'ur-PK' : 'en-US', strict: urdu, force: true);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _tts.stop();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: DC.card,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const DriverIssuePage())),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 64),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: Row(
-            children: [
-              const Icon(Icons.report_problem_outlined,
-                  size: 30, color: DC.red),
-              const SizedBox(width: 12),
-              Expanded(
-                  child: Bi.w('reportissue',
-                      color: DC.ink, urSize: 19, enSize: 11)),
-              Icon(Icons.chevron_right, color: DC.mute),
-            ],
+    DC.sync(context);
+    final d = widget.delivery;
+    final cash = d.cashAmount;
+    return DriverScope(
+      child: DriverDir(
+        child: Scaffold(
+          backgroundColor: DC.blue,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: IconButton(
+                      icon: const Icon(Icons.arrow_back,
+                          size: 26, color: Colors.white),
+                      constraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 48),
+                      onPressed: () => Navigator.of(context).pop(false),
+                    ),
+                  ),
+                  const Spacer(),
+                  const TruckIcon(size: 96, color: Colors.white),
+                  const SizedBox(height: 16),
+                  Bi.w('newjobin',
+                      color: Colors.white,
+                      urSize: 34,
+                      enSize: 18,
+                      align: TextAlign.center),
+                  const SizedBox(height: 22),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      if (d.deliveryCount > 0)
+                        _CountChip(
+                          bg: Colors.white,
+                          fg: DC.blue,
+                          icon: const TruckIcon(size: 24, color: DC.blue),
+                          text: '${d.deliveryCount}',
+                        ),
+                      if (d.pickupCount > 0)
+                        _CountChip(
+                          bg: DC.purple,
+                          fg: Colors.white,
+                          icon: const GoodsIcon(
+                              badge: GoodsBadge.pickup,
+                              size: 24,
+                              color: Colors.white,
+                              onDark: true),
+                          text: '${d.pickupCount}',
+                        ),
+                      if (cash > 0)
+                        _CountChip(
+                          bg: DC.yellow,
+                          fg: DC.dk,
+                          icon: const Icon(Icons.payments,
+                              size: 24, color: DC.dk),
+                          text: rs(cash),
+                        ),
+                    ],
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 60,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(context).pop(true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: DC.blue,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18)),
+                      ),
+                      child: Bi.w('openjob',
+                          color: DC.blue,
+                          urSize: 24,
+                          enSize: 14,
+                          align: TextAlign.center),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

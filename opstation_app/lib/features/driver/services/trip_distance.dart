@@ -13,6 +13,18 @@ import '../../dispatch/models/delivery.dart';
 class TripDistance {
   TripDistance._();
 
+  /// Kilometres for [d], or null when fewer than two points were recorded (shown as a dash).
+  static Future<double?> totalKmOrNull(AppDatabase db, Delivery d) async {
+    final locs = await DeliveryLocations.read(db, d.id);
+    var n = (locs.start != null ? 1 : 0) + (locs.end != null ? 1 : 0);
+    for (final s in d.stops) {
+      if (s.status == DeliveryStopStatus.delivered &&
+          s.capturedLat != null &&
+          s.capturedLng != null) n++;
+    }
+    return n < 2 ? null : totalKm(db, d);
+  }
+
   /// Kilometres for [d]; 0 when fewer than two points were recorded.
   static Future<double> totalKm(AppDatabase db, Delivery d) async {
     final locs = await DeliveryLocations.read(db, d.id);

@@ -23,7 +23,6 @@ import '../../features/dispatch_manager/presentation/dispatch_delivery_history_s
 import '../../features/dispatch_manager/presentation/dispatch_home_screen.dart';
 import '../../features/driver/presentation/delivery_execution_screen.dart';
 import '../../features/driver/presentation/driver_history_screen.dart';
-import '../../features/driver/presentation/driver_reports_screen.dart';
 import '../../features/driver/presentation/driver_home_screen.dart';
 import '../../features/driver/presentation/driver_free_route_screen.dart';
 import '../../features/orgs/presentation/org_detail_screen.dart';
@@ -246,10 +245,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/driver/history',
         builder: (_, __) => const DriverHistoryScreen(),
-      ),
-      GoRoute(
-        path: '/driver/reports',
-        builder: (_, __) => const DriverReportsScreen(),
       ),
       GoRoute(
         path: '/admin/settings',

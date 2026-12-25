@@ -1,22 +1,29 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../dispatch/models/delivery.dart';
 import '../ui/driver_colors.dart';
 import '../ui/driver_i18n.dart';
+import '../ui/driver_route_row.dart';
+import '../ui/driver_widgets.dart';
 
-/// Shown when a trip has just been ended: a blue screen with the total distance, the time it took
-/// and the delivered / not-done / cash counters.
-class DriverTripEnded extends StatelessWidget {
+/// Shown when a route has just ended (also after "end early"): a blue screen with the flag, the cash
+/// as the largest number, delivered and not done, the distance, then one small line with the start
+/// time, end time and how long it took, then the PDF button and OK. OK goes back to the home screen
+/// (the page pops true).
+class DriverTripEnded extends ConsumerWidget {
   final Delivery delivery;
-  final double km;
-  const DriverTripEnded({super.key, required this.delivery, required this.km});
 
-  String _two(int n) => n.toString().padLeft(2, '0');
-  String _clock(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
+  /// Kilometres, or null when fewer than two points were recorded (a dash is shown).
+  final double? km;
+  final String? vehicle;
+  const DriverTripEnded(
+      {super.key, required this.delivery, required this.km, this.vehicle});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     DC.sync(context);
+    final lang = ref.watch(driverLangProvider);
     final d = delivery;
     final start = d.startedAt;
     final end = d.completedAt ?? DateTime.now();
@@ -25,36 +32,40 @@ class DriverTripEnded extends StatelessWidget {
         ? ''
         : (mins >= 60 ? '${mins ~/ 60}h ${mins % 60}m' : '${mins}m');
     final pickupsOnly = !d.hasDeliveries;
-    final kmText = km >= 100 ? km.toStringAsFixed(0) : km.toStringAsFixed(1);
+    final kmText = km == null
+        ? '—'
+        : (km! >= 100 ? km!.toStringAsFixed(0) : km!.toStringAsFixed(1));
 
-    Widget box(Color bg, Color fg, String value, String key, {int flex = 1}) =>
-        Expanded(
-          flex: flex,
+    Widget small(Color bg, Color fg, Widget icon, String value) => Expanded(
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+            constraints: const BoxConstraints(minHeight: 46),
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
             decoration: BoxDecoration(
-                color: bg, borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+                color: bg, borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              textDirection: TextDirection.ltr,
               children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(value,
-                      style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
-                          color: fg)),
+                icon,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(value,
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: fg)),
+                  ),
                 ),
-                Bi.w(key,
-                    color: fg, urSize: 13, enSize: 10, align: TextAlign.center),
               ],
             ),
           ),
         );
 
     return DriverScope(
-      child: Directionality(
-        textDirection: TextDirection.ltr,
+      child: DriverDir(
         child: Scaffold(
           backgroundColor: DC.blue,
           body: SafeArea(
@@ -63,40 +74,106 @@ class DriverTripEnded extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: c.maxHeight),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                     child: Column(
                       children: [
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 8),
                         Container(
-                          width: 72,
-                          height: 72,
+                          width: 64,
+                          height: 64,
                           decoration: const BoxDecoration(
                               color: Colors.white, shape: BoxShape.circle),
                           child:
-                              const Icon(Icons.flag, size: 40, color: DC.blue),
+                              const Icon(Icons.flag, size: 36, color: DC.blue),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         Bi.w('jobdone',
                             color: Colors.white,
-                            urSize: 30,
+                            urSize: 28,
                             enSize: 14,
                             align: TextAlign.center),
-                        const SizedBox(height: 18),
+                        if ((vehicle ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                                border: Border.all(color: Colors.white70),
+                                borderRadius: BorderRadius.circular(6)),
+                            child: LtrText(vehicle!,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        // the cash is the largest number on the page
+                        if (!pickupsOnly)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 14, horizontal: 14),
+                            decoration: BoxDecoration(
+                                color: DC.yellow,
+                                borderRadius: BorderRadius.circular(22)),
+                            child: Column(children: [
+                              Bi.w('totalcash',
+                                  color: DC.dk,
+                                  urSize: 18,
+                                  enSize: 11,
+                                  align: TextAlign.center),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: LtrText(rs(d.cashCollected),
+                                    style: const TextStyle(
+                                        fontSize: 60,
+                                        fontWeight: FontWeight.w900,
+                                        color: DC.dk,
+                                        height: 1.15)),
+                              ),
+                            ]),
+                          ),
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          small(
+                              DC.green,
+                              Colors.white,
+                              GoodsIcon(
+                                  badge: pickupsOnly
+                                      ? GoodsBadge.pickup
+                                      : GoodsBadge.delivered,
+                                  size: 22,
+                                  color: Colors.white,
+                                  onDark: true),
+                              '${d.deliveredCount}/${d.stops.length}'),
+                          const SizedBox(width: 8),
+                          small(
+                              DC.red,
+                              Colors.white,
+                              const GoodsIcon(
+                                  badge: GoodsBadge.notDone,
+                                  size: 22,
+                                  color: Colors.white,
+                                  onDark: true),
+                              '${d.failedCount}'),
+                        ]),
+                        const SizedBox(height: 10),
                         Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 8, horizontal: 14),
                           decoration: BoxDecoration(
                               color: DC.card,
-                              borderRadius: BorderRadius.circular(24)),
-                          child: Column(
-                            children: [
-                              Bi.w('totaldist',
-                                  color: DC.ink,
-                                  urSize: 20,
-                                  enSize: 12,
-                                  align: TextAlign.center),
-                              const SizedBox(height: 4),
-                              FittedBox(
+                              borderRadius: BorderRadius.circular(18)),
+                          child: Column(children: [
+                            Bi.w('totaldist',
+                                color: DC.ink,
+                                urSize: 17,
+                                enSize: 11,
+                                align: TextAlign.center),
+                            Ltr(
+                              child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -104,84 +181,60 @@ class DriverTripEnded extends StatelessWidget {
                                       CrossAxisAlignment.baseline,
                                   textBaseline: TextBaseline.alphabetic,
                                   children: [
-                                    Text(
-                                      kmText,
-                                      style: const TextStyle(
-                                        fontSize: 84,
-                                        fontWeight: FontWeight.w900,
-                                        color: DC.blue,
-                                        height: 1.1,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const Text(
-                                      'km',
-                                      style: TextStyle(
-                                          fontSize: 30,
-                                          fontWeight: FontWeight.w900,
-                                          color: DC.blue),
-                                    ),
+                                    Text(kmText,
+                                        style: const TextStyle(
+                                            fontSize: 40,
+                                            fontWeight: FontWeight.w900,
+                                            color: DC.blue,
+                                            height: 1.1)),
+                                    if (km != null) ...[
+                                      const SizedBox(width: 6),
+                                      const Text('km',
+                                          style: TextStyle(
+                                              fontSize: 20,
+                                              fontWeight: FontWeight.w900,
+                                              color: DC.blue)),
+                                    ],
                                   ],
                                 ),
                               ),
-                              if (start != null) ...[
-                                const SizedBox(height: 8),
-                                Divider(color: DC.line, height: 1),
-                                const SizedBox(height: 10),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      '${_clock(start)} → ${_clock(end)}',
-                                      style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w700,
-                                          color: DC.ink),
-                                    ),
-                                    Text(dur,
-                                        style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: DC.ink)),
-                                  ],
-                                ),
-                              ],
-                              const SizedBox(height: 8),
-                              Bi.w('distnote',
-                                  color: DC.mute,
-                                  urSize: 13,
-                                  enSize: 10,
-                                  bold: false,
-                                  align: TextAlign.center),
-                            ],
-                          ),
+                            ),
+                          ]),
                         ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            box(
-                                DC.green,
-                                Colors.white,
-                                '${d.deliveredCount}/${d.stops.length}',
-                                pickupsOnly ? 'pickedup' : 'delivered'),
-                            const SizedBox(width: 8),
-                            box(DC.red, Colors.white, '${d.failedCount}',
-                                'notdone'),
-                            if (!pickupsOnly) ...[
-                              const SizedBox(width: 8),
-                              box(DC.yellow, DC.dk, rs(d.cashCollected),
-                                  'cashone',
-                                  flex: 2),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 28),
+                        if (start != null) ...[
+                          const SizedBox(height: 10),
+                          LtrText(
+                              '${driverTimeLtr(start, lang)}  →  ${driverTimeLtr(end, lang)}   ·   $dur',
+                              style: const TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                        const SizedBox(height: 18),
                         SizedBox(
                           width: double.infinity,
-                          height: 68,
+                          height: 52,
+                          child: OutlinedButton.icon(
+                            onPressed: () => driverRoutePdf(context, ref, d),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(
+                                  color: Colors.white, width: 2),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                            ),
+                            icon: const Icon(Icons.picture_as_pdf_outlined,
+                                size: 24),
+                            label: Bi.w('pdf',
+                                color: Colors.white, urSize: 18, enSize: 11),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 56,
                           child: ElevatedButton(
-                            onPressed: () => Navigator.of(context).pop(),
+                            onPressed: () => Navigator.of(context).pop(true),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.white,
                               foregroundColor: DC.blue,

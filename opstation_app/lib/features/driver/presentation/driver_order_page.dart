@@ -52,9 +52,7 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
       ]);
       if (changed) {
         try {
-          await ref
-              .read(auditLoggerProvider)
-              .stopOrderChanged(
+          await ref.read(auditLoggerProvider).stopOrderChanged(
                 deliveryId: widget.delivery.id,
                 stops: _pending.length,
               );
@@ -82,23 +80,23 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
   }
 
   Widget _numberCircle(int n, bool first) => Container(
-    width: 44,
-    height: 44,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: first ? DC.blue : DC.card,
-      shape: BoxShape.circle,
-      border: first ? null : Border.all(color: DC.mute, width: 2),
-    ),
-    child: Text(
-      '$n',
-      style: TextStyle(
-        fontSize: 19,
-        fontWeight: FontWeight.w900,
-        color: first ? Colors.white : DC.ink,
-      ),
-    ),
-  );
+        width: 44,
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: first ? DC.blue : DC.card,
+          shape: BoxShape.circle,
+          border: first ? null : Border.all(color: DC.mute, width: 2),
+        ),
+        child: Text(
+          '$n',
+          style: TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w900,
+            color: first ? Colors.white : DC.ink,
+          ),
+        ),
+      );
 
   Widget _pendingRow(int i) {
     final s = _pending[i];
@@ -112,7 +110,7 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
         elevation: first ? 2 : 0,
         child: Container(
           constraints: const BoxConstraints(minHeight: 68),
-          padding: const EdgeInsets.only(left: 12),
+          padding: const EdgeInsetsDirectional.only(start: 12),
           decoration: first
               ? BoxDecoration(
                   borderRadius: BorderRadius.circular(14),
@@ -144,13 +142,13 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
                       size: 24,
                       color: DC.purple,
                     )
-                  : const Icon(Icons.local_shipping, size: 24, color: DC.blue),
+                  : TruckIcon( size: 24, color: DC.blue),
               // a large handle: dragging starts here at once, without a long press
               ReorderableDragStartListener(
                 index: i,
                 child: SizedBox(
                   width: 64,
-                  height: 68,
+                  height: 56,
                   child: Icon(Icons.drag_handle, size: 38, color: DC.ink),
                 ),
               ),
@@ -200,15 +198,13 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
   Widget build(BuildContext context) {
     DC.sync(context);
     return DriverScope(
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Scaffold(
+      child: DriverDir(child: Scaffold(
           backgroundColor: DC.bg,
           appBar: AppBar(
             backgroundColor: DC.card,
             foregroundColor: DC.ink,
             surfaceTintColor: DC.card,
-            toolbarHeight: 68,
+            toolbarHeight: 58,
             leading: const BackButton(), // changes nothing
             title: Bi.w('changeorder', color: DC.ink, urSize: 21, enSize: 12),
           ),
@@ -245,7 +241,9 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
                 _pending.insert(newIndex, item);
               });
             },
-            children: [for (var i = 0; i < _pending.length; i++) _pendingRow(i)],
+            children: [
+              for (var i = 0; i < _pending.length; i++) _pendingRow(i)
+            ],
           ),
           bottomNavigationBar: Material(
             color: DC.card,
@@ -255,7 +253,7 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                 child: SizedBox(
-                  height: 68,
+                  height: 56,
                   child: ElevatedButton(
                     onPressed: _saving ? null : _save,
                     style: ElevatedButton.styleFrom(
@@ -268,7 +266,8 @@ class _OrderPageState extends ConsumerState<_OrderPage> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.swap_vert, size: 30, color: Colors.white),
+                        const Icon(Icons.swap_vert,
+                            size: 30, color: Colors.white),
                         const SizedBox(width: 12),
                         Flexible(
                           child: Bi.w(

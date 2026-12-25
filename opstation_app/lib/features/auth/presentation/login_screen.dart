@@ -12,6 +12,7 @@ import '../../retailer/presentation/role_picker_screen.dart' show setLastLoginRo
 import '../models/user_role.dart';
 import '../providers/auth_controller.dart';
 import '../../../shared/widgets/opstation_mark.dart';
+import '../../driver/presentation/driver_login_look.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -27,6 +28,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _obscure = true;
   bool _rememberMe = true;
   bool _pinMode = false, _pinReady = false;
+  bool _driverLook = false; // the last staff sign-in on this phone was a driver
   final _pinCtrl = TextEditingController();
 
   static const _kRememberKey = 'opstation_remember_me';
@@ -35,6 +37,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     _loadRemember();
+    lastSignInWasDriver().then((v) { if (mounted && v) setState(() => _driverLook = true); });
     PinLogin.ready().then((v) { if (mounted) setState(() { _pinReady = v; _pinMode = v; }); });
   }
 
@@ -71,12 +74,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       if (ref.read(authControllerProvider).valueOrNull != null) PinLogin.registerThisPhone();
     } catch (_) {}
+    _rememberRole();
+  }
+
+  /// The phone remembers whether the last staff sign-in was a driver (the sign-in screen's look).
+  void _rememberRole() {
+    try {
+      final u = ref.read(authControllerProvider).valueOrNull;
+      if (u != null) rememberSignInRole(driver: u.role == UserRole.driver);
+    } catch (_) {}
   }
 
   Future<void> _submitPin() async {
     final pin = _pinCtrl.text.trim();
     if (!RegExp(r'^\d{4}$').hasMatch(pin)) return;
     await ref.read(authControllerProvider.notifier).signInWithPin(pin);
+    _rememberRole();
     if (mounted) _pinCtrl.clear();
   }
 
@@ -111,6 +124,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
     final auth = ref.watch(authControllerProvider);
     final loading = auth.isLoading;
+
+    if (_driverLook) {
+      return DriverLoginLook(
+        loading: loading,
+        pinReady: _pinReady,
+        pinMode: _pinMode,
+        remember: _rememberMe,
+        obscure: _obscure,
+        email: _emailCtrl,
+        password: _passwordCtrl,
+        pin: _pinCtrl,
+        formKey: _formKey,
+        onSubmit: _submit,
+        onSubmitPin: _submitPin,
+        onForgot: _showForgotPassword,
+        onBack: () async {
+          await setLastLoginRole(null);
+          if (context.mounted) context.go('/');
+        },
+        onToggleObscure: () => setState(() => _obscure = !_obscure),
+        onRemember: _setRemember,
+        onPinMode: (v) => setState(() => _pinMode = v),
+        version: const AppVersionLabel(align: TextAlign.center),
+      );
+    }
 
     return Scaffold(
       body: SafeArea(

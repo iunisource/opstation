@@ -31,18 +31,24 @@ class DriverLanguagePage extends ConsumerWidget {
       final en = Text(
         enWord('delivered'),
         maxLines: 1,
-        style: TextStyle(fontSize: lang == DriverLang.both ? 13 : 20, height: 1.2, color: Colors.white, fontWeight: FontWeight.w800),
+        style: TextStyle(
+            fontSize: lang == DriverLang.both ? 13 : 20,
+            height: 1.2,
+            color: Colors.white,
+            fontWeight: FontWeight.w800),
       );
       return Container(
-        height: 68,
+        height: 56,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: DC.green, borderRadius: BorderRadius.circular(16)),
+        decoration: BoxDecoration(
+            color: DC.green, borderRadius: BorderRadius.circular(16)),
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: switch (lang) {
             DriverLang.urdu => ur,
             DriverLang.english => en,
-            DriverLang.both => Column(mainAxisSize: MainAxisSize.min, children: [ur, en]),
+            DriverLang.both =>
+              Column(mainAxisSize: MainAxisSize.min, children: [ur, en]),
           },
         ),
       );
@@ -62,16 +68,28 @@ class DriverLanguagePage extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: on ? DC.blue : DC.grey, width: on ? 3 : 2),
+                border: Border.all(
+                    color: on ? DC.blue : DC.grey, width: on ? 3 : 2),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(children: [
-                    Icon(on ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 30, color: on ? DC.blue : DC.mute),
+                    Icon(
+                        on
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 30,
+                        color: on ? DC.blue : DC.mute),
                     const SizedBox(width: 12),
-                    Expanded(child: Text(title, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: DC.ink))),
-                    if (on) const Icon(Icons.check_circle, size: 28, color: DC.blue),
+                    Expanded(
+                        child: Text(title,
+                            style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: DC.ink))),
+                    if (on)
+                      const Icon(Icons.check_circle, size: 28, color: DC.blue),
                   ]),
                   const SizedBox(height: 12),
                   sample(lang),
@@ -83,19 +101,21 @@ class DriverLanguagePage extends ConsumerWidget {
       );
     }
 
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Scaffold(
+    return DriverDir(child: Scaffold(
         backgroundColor: DC.bg,
         appBar: AppBar(
           backgroundColor: DC.blue,
           foregroundColor: Colors.white,
-          toolbarHeight: 68,
-          leading: IconButton(icon: const Icon(Icons.arrow_back, size: 28), onPressed: () => Navigator.of(context).pop()),
+          toolbarHeight: 58,
+          leading: IconButton(
+              icon: const Icon(Icons.arrow_back, size: 28),
+              onPressed: () => Navigator.of(context).pop()),
           title: Row(children: [
             const Icon(Icons.translate, size: 26, color: Colors.white),
             const SizedBox(width: 10),
-            Expanded(child: Bi.w('language', color: Colors.white, urSize: 20, enSize: 12)),
+            Expanded(
+                child: Bi.w('language',
+                    color: Colors.white, urSize: 20, enSize: 12)),
           ]),
         ),
         body: ListView(

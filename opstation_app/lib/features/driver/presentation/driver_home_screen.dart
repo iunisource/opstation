@@ -12,28 +12,30 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/database/app_database_provider.dart';
 import '../../../core/sync/sync_controller.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/services/sound_controller.dart';
-import '../../../core/services/device_gps_service.dart';
+import '../../../core/services/sound_controller.dart' show AppSound, soundControllerProvider;
 import '../../../shared/widgets/update_app_banner.dart'
     show appUpdateNeededProvider, sessionLostProvider;
 import '../../../core/supabase/supabase_pull_service.dart';
 import '../../auth/providers/auth_controller.dart';
 import '../../dispatch/data/delivery_repository.dart';
 import '../../dispatch/models/delivery.dart';
-import '../../auth/models/user_role.dart';
 import '../../team/data/team_repository.dart';
+import '../../../core/services/tts_service.dart';
+import '../services/route_vehicle.dart';
 import '../services/vehicle_scan_service.dart';
 import '../services/dua_safar.dart';
 import '../ui/driver_colors.dart';
 import '../ui/driver_i18n.dart';
 import '../ui/driver_job_widgets.dart';
 import '../ui/driver_widgets.dart';
+import '../ui/driver_route_row.dart';
+import 'driver_free_route_screen.dart';
 import 'driver_issue_page.dart';
+import 'driver_password_page.dart';
 import 'driver_location_prompt.dart';
 import 'driver_sos_pages.dart';
 import 'driver_settings_page.dart';
 import 'driver_stop_screens.dart';
-import 'vehicle_scan_flow.dart';
 
 part 'driver_home_parts.dart';
 
@@ -103,6 +105,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   bool _pulling = false;
   bool _firstPullDone = false; // jobs found by the first pull are not "new"
 
+  /// A running route is opened straight away, once per app start (back goes to this home screen).
+  static bool _autoOpened = false;
+
   @override
   void initState() {
     super.initState();
@@ -123,6 +128,33 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _maybePromptForGps();
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshSaved();
+      _openRunningOnce();
+    });
+  }
+
+  /// Keeps the scan-to-start switch, the vehicle QR list and the dua switch on the phone (never waits,
+  /// never fails). The vehicle list is also what the route's vehicle number is taken from.
+  void _refreshSaved() {
+    final user = ref.read(authControllerProvider).valueOrNull;
+    if (user == null) return;
+    VehicleScan.refresh(
+        ref.read(appDatabaseProvider), user.organizationId ?? '');
+    DuaSafar.refresh(ref.read(appDatabaseProvider), user.organizationId);
+  }
+
+  Future<void> _openRunningOnce() async {
+    if (_autoOpened) return;
+    final user = ref.read(authControllerProvider).valueOrNull;
+    if (user == null) return;
+    _autoOpened = true;
+    try {
+      final running =
+          await ref.read(deliveryRepositoryProvider).activeForDriver(user.id);
+      if (running == null || !mounted) return;
+      await _openActive(running);
+    } catch (_) {}
   }
 
   Future<void> _maybePromptForGps() async {
@@ -218,7 +250,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
           await ref.read(supabasePullServiceProvider).pullMyDeliveries(user.id);
       if (announce && _firstPullDone && fresh.isNotEmpty && mounted) {
         HapticFeedback.mediumImpact();
-        _showNewJob();
+        _showNewJob(fresh);
       }
       _firstPullDone = true;
     } catch (_) {
@@ -249,120 +281,92 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     ref.read(supabasePullServiceProvider).pullOrgData(orgId).catchError((_) {});
   }
 
-  Future<_DriverHomeData> _load() async {
-    final user = ref.read(authControllerProvider).valueOrNull;
-    if (user != null) {
-      // Keep the scan-to-start switch and the vehicle QR list on the phone (never waits, never fails).
-      VehicleScan.refresh(
-          ref.read(appDatabaseProvider), user.organizationId ?? '');
-      DuaSafar.refresh(ref.read(appDatabaseProvider), user.organizationId);
-    }
-    if (user == null) {
-      return const _DriverHomeData(
-          assigned: [], inProgress: null, recentCompleted: []);
-    }
-    final repo = ref.read(deliveryRepositoryProvider);
-    final assigned = await repo.list(
-      statuses: {DeliveryStatus.assigned},
-      driverId: user.id,
-    );
-    final active = await repo.activeForDriver(user.id);
-    final now = DateTime.now();
-    final fromDate = DateTime(now.year, now.month, now.day)
-        .subtract(const Duration(days: 6));
-    final completed = await repo.list(
-      statuses: {DeliveryStatus.completed, DeliveryStatus.cancelled},
-      driverId: user.id,
-      from: fromDate,
-    );
-    return _DriverHomeData(
-      assigned: assigned,
-      inProgress: active,
-      recentCompleted: completed,
-    );
-  }
-
-  /// A new job arrived while this screen is open: a full blue screen with the truck for about 1.5
-  /// seconds (a tap closes it). Only when this screen is the one in front; the vibration is kept.
-  void _showNewJob() {
+  /// A new route arrived while this screen is open: a blue full screen that stays until a button is
+  /// pressed (back closes it), rings and reads the load. Only when this screen is the one in front.
+  Future<void> _showNewJob(List<String> freshIds) async {
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
-    Navigator.of(context).push(
-      savedRoute<void>(
-        context,
-        const FlashScreen(
-            bg: DC.blue,
-            icon: Icons.local_shipping,
-            wordKey: 'newjobin',
-            ms: 1500),
-      ),
+    Delivery? d;
+    try {
+      for (final id in freshIds) {
+        final x = await ref.read(deliveryRepositoryProvider).byId(id);
+        if (x != null && x.status == DeliveryStatus.assigned) {
+          d = x;
+          break;
+        }
+      }
+    } catch (_) {}
+    if (d == null || !mounted) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final opened = await Navigator.of(context).push<bool>(
+      savedRoute<bool>(context, NewRouteScreen(delivery: d)),
     );
+    if (opened == true && mounted) await _openAssigned(d, blocked: false);
   }
 
-  /// Starts a free route, or opens the one already running. A progress circle shows at once (the
-  /// start waits a few seconds at most for GPS, and used to look as if nothing was happening).
+  /// The words read aloud for a route's load.
+  String _loadSpeech(Delivery d, bool urdu) {
+    final cash = d.cashAmount;
+    if (urdu) {
+      return [
+        'نیا روٹ۔',
+        [
+          if (d.deliveryCount > 0) '${d.deliveryCount} ڈیلیوری',
+          if (d.pickupCount > 0) '${d.pickupCount} پک اپ',
+          if (cash > 0) '${commas(cash)} روپے کیش',
+        ].join('، '),
+      ].where((e) => e.isNotEmpty).join(' ') + '۔';
+    }
+    return [
+      'New route.',
+      [
+        if (d.deliveryCount > 0)
+          '${d.deliveryCount} ${d.deliveryCount == 1 ? 'delivery' : 'deliveries'}',
+        if (d.pickupCount > 0)
+          '${d.pickupCount} ${d.pickupCount == 1 ? 'pickup' : 'pickups'}',
+        if (cash > 0) '${commas(cash)} rupees cash',
+      ].join(', '),
+    ].where((e) => e.isNotEmpty).join(' ') + '.';
+  }
+
+  /// Listen on the route card: reads the load (Urdu only with an Urdu voice).
+  Future<void> _listenLoad(Delivery d) async {
+    final urdu = ref.read(driverLangProvider) != DriverLang.english;
+    final tts = ref.read(ttsProvider);
+    if (urdu && !await tts.hasVoice('ur-PK')) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${urWord('nourdu')} / ${enWord('nourdu')}')));
+      return;
+    }
+    await tts.speak(_loadSpeech(d, urdu),
+        lang: urdu ? 'ur-PK' : 'en-US', force: true, strict: urdu);
+  }
+
+  /// Free route: a running free route opens straight away; with another route running he is told to
+  /// finish it first; otherwise the Free route page opens (it starts nothing by itself).
   Future<void> _openFreeRoute() async {
-    final messenger = ScaffoldMessenger.of(context);
-    void say(String m) => messenger.showSnackBar(SnackBar(content: Text(m)));
-    // Scan-to-start (company setting): a new free route starts only after the vehicle QR is scanned.
-    // A free route that is already running just opens.
     final me = ref.read(authControllerProvider).valueOrNull;
-    if (me != null &&
-        await VehicleScan.required(
-            ref.read(appDatabaseProvider), me.organizationId)) {
+    if (me != null) {
       final running = await ref
           .read(deliveryRepositoryProvider)
           .list(statuses: {DeliveryStatus.inProgress}, driverId: me.id);
-      if (!running.any((r) => r.isFreeRoute)) {
-        if (!mounted) return;
-        final v = await scanVehicleForStart(context, ref);
-        if (v == null || !mounted) return;
-      }
-    }
-    final nav = Navigator.of(context, rootNavigator: true);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const PopScope(
-          canPop: false, child: Center(child: CircularProgressIndicator())),
-    );
-    void closeProgress() {
-      if (nav.canPop()) nav.pop();
-    }
-
-    try {
-      final user = ref.read(authControllerProvider).valueOrNull;
-      if (user == null) throw StateError('Please sign in again.');
-      DeviceFix? fix;
-      try {
-        fix = await ref
-            .read(deviceGpsServiceProvider)
-            .getFix(timeout: const Duration(seconds: 5))
-            .timeout(const Duration(seconds: 7), onTimeout: () => null);
-      } catch (_) {}
-      final d = await ref.read(deliveryRepositoryProvider).startFreeRoute(
-            driverId: user.id,
-            driverName: user.name,
-            driverRole: user.role.label,
-            lat: fix?.lat,
-            lng: fix?.lng,
-            accuracy: fix?.accuracy,
-          );
-      if (await DuaSafar.enabled(
-          ref.read(appDatabaseProvider), user.organizationId)) {
-        DuaSafar.play();
-      } else {
-        ref.read(soundControllerProvider.notifier).play(AppSound.routeStart);
-      }
-      closeProgress();
       if (!mounted) return;
-      context.push('/driver/free-route/${d.id}');
-    } on StateError catch (e) {
-      closeProgress();
-      say(e.message);
-    } catch (_) {
-      closeProgress();
-      say('Could not start a free route. Please try again.');
+      for (final r in running) {
+        if (r.isFreeRoute) {
+          await context.push<bool>('/driver/free-route/${r.id}');
+          return;
+        }
+      }
+      if (running.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:
+                Text('${urWord('finishfirst')} / ${enWord('finishfirst')}')));
+        return;
+      }
     }
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+        builder: (_) => const DriverFreeRouteStartPage()));
   }
 
   @override
@@ -374,9 +378,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     ref.watch(driverLangProvider);
 
     return DriverScope(
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Scaffold(
+      child: DriverDir(child: Scaffold(
           backgroundColor: DC.bg,
           body: SafeArea(
             bottom: false,
@@ -424,22 +426,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                           children: [
                             const _Notices(),
                             ..._jobArea(data),
-                            const SizedBox(height: 10),
-                            const _IssueRow(),
-                            if (data.recentCompleted.isNotEmpty) ...[
-                              const SizedBox(height: 22),
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: Bi.w('last7',
-                                    color: DC.ink, urSize: 20, enSize: 12),
-                              ),
-                              for (final d in data.recentCompleted)
-                                _HistoryRow(
-                                  delivery: d,
-                                  onTap: () =>
-                                      context.push('/driver/delivery/${d.id}'),
-                                ),
-                            ],
+                            const SizedBox(height: 16),
+                            ..._todayArea(data),
+                            const _PasswordNotice(),
                           ],
                         ),
                       );
@@ -452,7 +441,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
           bottomNavigationBar: _HomeBar(
             onFreeRoute: _openFreeRoute,
             onHistory: () => context.push('/driver/history'),
-            onReports: () => context.push('/driver/reports'),
+            onIssue: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const DriverIssuePage())),
           ),
         ),
       ),
@@ -461,6 +451,40 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
   /// The job card: a new job (the first assigned one, large; the others as rows), the running job
   /// (blue card; the others locked), or a card saying there is no job.
+  /// Today: three counters for the routes finished today, then only today's rows (older routes are
+  /// under Past routes). A route belongs to the day it was finished.
+  List<Widget> _todayArea(_DriverHomeData data) {
+    final vehicles = ref.watch(routeVehiclesProvider).valueOrNull ?? const {};
+    final now = DateTime.now();
+    bool isToday(Delivery d) {
+      final w = (d.completedAt ?? d.createdAt).toLocal();
+      return w.year == now.year && w.month == now.month && w.day == now.day;
+    }
+
+    final today = [for (final d in data.recentCompleted) if (isToday(d)) d]
+      ..sort((a, b) => (b.completedAt ?? b.createdAt)
+          .compareTo(a.completedAt ?? a.createdAt));
+    final done = today.where((d) => d.status == DeliveryStatus.completed);
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Bi.w('today', color: DC.ink, urSize: 20, enSize: 12),
+      ),
+      DayCounters(
+        delivered: done.fold<int>(0, (s, d) => s + d.deliveredCount),
+        failed: done.fold<int>(0, (s, d) => s + d.failedCount),
+        cash: done.fold<int>(0, (s, d) => s + d.cashCollected),
+      ),
+      const SizedBox(height: 10),
+      for (final d in today)
+        DriverRouteRow(
+          delivery: d,
+          vehicle: vehicles[d.id],
+          onTap: () => context.push('/driver/delivery/${d.id}'),
+        ),
+    ];
+  }
+
   List<Widget> _jobArea(_DriverHomeData data) {
     final running = data.inProgress;
     if (running != null) {
@@ -478,7 +502,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     final rest = data.assigned.skip(1).toList();
     return [
       _NewJobCard(
-          delivery: first, onOpen: () => _openAssigned(first, blocked: false)),
+          delivery: first,
+          onOpen: () => _openAssigned(first, blocked: false),
+          onListen: () => _listenLoad(first)),
       if (rest.isNotEmpty) ...[
         const SizedBox(height: 16),
         Bi.w('nextjob', color: DC.ink, urSize: 18, enSize: 11),

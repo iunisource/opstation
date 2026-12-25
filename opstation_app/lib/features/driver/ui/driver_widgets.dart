@@ -37,15 +37,19 @@ class BadgedIcon extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(left: 0, top: 0, child: Icon(icon, size: size, color: color ?? DC.ink)),
+          PositionedDirectional(
+              start: 0,
+              top: 0,
+              child: Icon(icon, size: size, color: color ?? DC.ink)),
           if (badge != null)
-            Positioned(
-              right: 0,
+            PositionedDirectional(
+              end: 0,
               bottom: 0,
               child: Container(
                 width: bd,
                 height: bd,
-                decoration: BoxDecoration(color: badgeBg ?? DC.ink, shape: BoxShape.circle),
+                decoration: BoxDecoration(
+                    color: badgeBg ?? DC.ink, shape: BoxShape.circle),
                 child: Icon(badge, size: bd * 0.7, color: badgeFg),
               ),
             ),
@@ -66,7 +70,12 @@ class GoodsIcon extends StatelessWidget {
 
   /// On a coloured background the badge is white with a coloured mark.
   final bool onDark;
-  const GoodsIcon({super.key, required this.badge, this.size = 28, this.color, this.onDark = false});
+  const GoodsIcon(
+      {super.key,
+      required this.badge,
+      this.size = 28,
+      this.color,
+      this.onDark = false});
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +102,11 @@ class PodPhotoBlock extends StatelessWidget {
   final List<String> paths;
   final VoidCallback onAdd;
   final ValueChanged<int> onRemove;
-  const PodPhotoBlock({super.key, required this.paths, required this.onAdd, required this.onRemove});
+  const PodPhotoBlock(
+      {super.key,
+      required this.paths,
+      required this.onAdd,
+      required this.onRemove});
 
   static const maxPhotos = 3;
 
@@ -106,21 +119,24 @@ class PodPhotoBlock extends StatelessWidget {
       children: [
         if (!full)
           SizedBox(
-            height: 76,
+            height: 62,
             child: ElevatedButton(
               onPressed: onAdd,
               style: ElevatedButton.styleFrom(
                 backgroundColor: DC.black,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.photo_camera, size: 34, color: Colors.white),
+                  const Icon(Icons.photo_camera, size: 28, color: Colors.white),
                   const SizedBox(width: 14),
-                  Flexible(child: Bi.w(paths.isEmpty ? 'takephoto' : 'onemore', color: Colors.white, urSize: 22, enSize: 13)),
+                  Flexible(
+                      child: Bi.w(paths.isEmpty ? 'takephoto' : 'onemore',
+                          color: Colors.white, urSize: 22, enSize: 13)),
                 ],
               ),
             ),
@@ -141,13 +157,16 @@ class PodPhotoBlock extends StatelessWidget {
                       Positioned.fill(
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(12),
-                          child: Image.file(File(paths[i]), fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(color: DC.grey, child: const Icon(Icons.broken_image))),
+                          child: Image.file(File(paths[i]),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                  color: DC.grey,
+                                  child: const Icon(Icons.broken_image))),
                         ),
                       ),
-                      Positioned(
+                      PositionedDirectional(
                         top: -12,
-                        right: -12,
+                        end: -12,
                         child: InkResponse(
                           onTap: () => onRemove(i),
                           radius: 28,
@@ -158,8 +177,10 @@ class PodPhotoBlock extends StatelessWidget {
                             child: Container(
                               width: 32,
                               height: 32,
-                              decoration: BoxDecoration(color: DC.black, shape: BoxShape.circle),
-                              child: const Icon(Icons.close, size: 20, color: Colors.white),
+                              decoration: BoxDecoration(
+                                  color: DC.black, shape: BoxShape.circle),
+                              child: const Icon(Icons.close,
+                                  size: 20, color: Colors.white),
                             ),
                           ),
                         ),
