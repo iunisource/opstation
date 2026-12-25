@@ -103,6 +103,7 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
   bool _wasOnline = true;
   String? _brand;
   String? _openFam;
+  final Set<String> _searchOpened = {}; // families already auto-opened by a search
   String _q = '';
   bool _review = false;
 
@@ -1001,12 +1002,43 @@ class _OrderCreatePageState extends ConsumerState<_OrderCreatePage> {
       final h = _hay[p.id] ?? '';
       return toks.every(h.contains);
     }).toList();
+    // Same as the Browse tab: products that belong to a spec grid show as ONE grid card (the family),
+    // not as separate rows. A family is shown when a product in it matches or its own name matches.
+    final famOf = <String, _Family>{};
+    for (final f in _families) {
+      for (final p in f.products) {
+        famOf[p.id] = f;
+      }
+    }
+    final fams = <_Family>[];
+    final singles = <CatalogProductRow>[];
+    for (final p in hits) {
+      final f = famOf[p.id];
+      if (f == null) {
+        singles.add(p);
+      } else if (!fams.contains(f)) {
+        fams.add(f);
+      }
+    }
+    for (final f in _families) {
+      final h = '${f.row.name} ${f.brand}'.toLowerCase();
+      if (!fams.contains(f) && toks.every(h.contains)) fams.add(f);
+    }
+    // One family found: open its grid so the matching cells are in front of the salesperson.
+    if (fams.length == 1 && _openFam != fams.first.row.id && !_searchOpened.contains(fams.first.row.id)) {
+      _searchOpened.add(fams.first.row.id);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _openFam = fams.first.row.id);
+      });
+    }
     const max = 60;
+    final total = fams.length + singles.length;
     return _lazyList([
-      () => _hint(hits.isEmpty
+      () => _hint(total == 0
           ? 'Nothing found. Try fewer letters.'
-          : '${hits.length} found${hits.length > max ? ', showing $max' : ''}'),
-      for (final p in hits.take(max)) () => _productRow(p),
+          : '$total found${singles.length > max ? ', showing $max' : ''}'),
+      for (final f in fams) () => _familyCard(f),
+      for (final p in singles.take(max)) () => _productRow(p),
     ]);
   }
 

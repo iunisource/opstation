@@ -520,6 +520,37 @@ class _DriverSosSentPageState extends ConsumerState<DriverSosSentPage> {
                   child: Bi.w(widget.lat != null ? 'locshared' : 'locnone',
                       color: Colors.white, urSize: 16, enSize: 11, bold: false),
                 ),
+                if (widget.lat != null) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(
+                            text:
+                                'https://www.google.com/maps?q=${widget.lat},${widget.lng}'));
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(
+                              content: Text(dt(ref, 'لنک کاپی ہو گیا',
+                                  'Location link copied'))));
+                      },
+                      icon: const Icon(Icons.copy, size: 22),
+                      label: Bi.w('copyloc',
+                          color: Colors.white,
+                          urSize: 17,
+                          enSize: 11,
+                          align: TextAlign.center),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white, width: 2),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                      ),
+                    ),
+                  ),
+                ],
                 if (_waiting && _contacts.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   for (final c

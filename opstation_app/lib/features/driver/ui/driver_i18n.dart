@@ -255,6 +255,7 @@ const Map<String, List<String>> kDriverWords = {
     'No signal: the message goes as soon as there is signal'
   ],
   'whotold': ['کس کس کو گیا', 'Who was told'],
+  'copyloc': ['لوکیشن لنک کاپی کریں', 'Copy location link'],
   'locshared': ['آپ کی لوکیشن ساتھ گئی', 'Location shared'],
   'locnone': ['لوکیشن نہیں ملی', 'Location not available'],
   'call1122': ['1122 پر کال کریں', 'Call 1122'],

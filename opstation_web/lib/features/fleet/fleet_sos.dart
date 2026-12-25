@@ -143,6 +143,24 @@ class _SosBannerState extends ConsumerState<SosBanner> {
                     '_blank'),
                 child: const Text('Open map'),
               ),
+            if (a['lat'] != null)
+              Builder(builder: (ctx) => TextButton.icon(
+                style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white)),
+                icon: const Icon(Icons.copy, size: 16),
+                onPressed: () async {
+                  try {
+                    await html.window.navigator.clipboard
+                        ?.writeText('https://www.google.com/maps?q=${a['lat']},${a['lng']}');
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(content: Text('Location link copied')));
+                    }
+                  } catch (_) {}
+                },
+                label: const Text('Copy location'),
+              )),
             const SizedBox(width: 8),
             if (a['status'] == 'open')
               ElevatedButton(

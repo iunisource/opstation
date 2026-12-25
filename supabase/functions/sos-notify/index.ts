@@ -20,8 +20,15 @@ import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
 
+// The web portal calls this function from the browser (the "Send a test message" button), so it must
+// answer the browser's CORS check; the phone app does not need it but is not hurt by it.
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
 const json = (o: unknown, status = 200) =>
-  new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(o), { status, headers: { ...cors, "content-type": "application/json" } });
 
 // 92XXXXXXXXXX: country code, no "+", no leading 0 (the same rule the app uses for SMS).
 function phone92(raw: string): string {
@@ -82,6 +89,7 @@ function summary(ok: number, total: number): string {
 }
 
 serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
   let body: Record<string, unknown>;
@@ -165,14 +173,40 @@ serve(async (req: Request) => {
         connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: user, password: pass } },
       });
       const accent = kind === "safe" ? "#047857" : "#C81E1E";
-      const html = `<!doctype html><html><body style="margin:0;background:#f6f8fc;font-family:Arial,Helvetica,sans-serif;color:#0f1729;">
-<div style="max-width:520px;margin:0 auto;padding:26px 22px;">
-<div style="font-weight:800;font-size:17px;color:#2f6fed;">OPSTATION ERP${org?.name ? " &middot; " + org.name : ""}</div>
-<div style="height:3px;background:${accent};width:46px;border-radius:3px;margin:8px 0 20px;"></div>
-<h1 style="font-size:20px;margin:0 0 8px;color:${accent};">${kind === "safe" ? "Driver is safe" : "SOS: driver needs help"}${alert.is_test ? " (TEST)" : ""}</h1>
-<p style="font-size:15px;line-height:1.55;margin:0 0 14px;"><b>${who}</b>${veh} &mdash; ${when}.</p>
-${map ? `<a href="${map}" style="display:inline-block;background:${accent};color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 18px;border-radius:8px;">Open location in Google Maps</a>` : "<p>Location not available.</p>"}
-<div style="border-top:1px solid #e6eaf2;margin:24px 0 0;padding-top:14px;font-size:12px;color:#8a93a3;">Automated message from Opstation ERP. You are an SOS contact for this company.</div>
+      const isSafe = kind === "safe";
+      const soft = isSafe ? "#ECFDF5" : "#FEF2F2";
+      const title = isSafe ? "Driver is safe" : "SOS: driver needs help";
+      const esc = (t: unknown) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const row = (k: string, v: string) =>
+        `<tr><td style="padding:9px 0;font-size:13px;color:#6b7385;width:96px;vertical-align:top;">${k}</td><td style="padding:9px 0;font-size:15px;font-weight:700;color:#0f1729;">${v}</td></tr>`;
+      const coords = alert.lat != null && alert.lng != null
+        ? `${Number(alert.lat).toFixed(5)}, ${Number(alert.lng).toFixed(5)}` : "";
+      const html = `<!doctype html><html><body style="margin:0;padding:0;background:#eef2f9;font-family:Arial,Helvetica,sans-serif;color:#0f1729;">
+<div style="max-width:560px;margin:0 auto;padding:22px 14px;">
+<div style="background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #dfe5f0;">
+  <div style="background:${accent};padding:22px 24px;">
+    <div style="font-size:11px;letter-spacing:2px;font-weight:700;color:#ffffff;opacity:.85;">OPSTATION ERP${org?.name ? " &middot; " + esc(String(org.name).toUpperCase()) : ""}</div>
+    <div style="font-size:24px;line-height:1.25;font-weight:800;color:#ffffff;margin-top:8px;">${isSafe ? "&#10003; " : "&#9888; "}${title}${alert.is_test ? " (TEST)" : ""}</div>
+  </div>
+  <div style="padding:20px 24px 8px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+      ${row("Driver", esc(who))}
+      ${alert.vehicle_reg ? row("Vehicle", esc(alert.vehicle_reg)) : ""}
+      ${row("Time", esc(when))}
+      ${coords ? row("Coordinates", esc(coords)) : row("Location", "Not available")}
+    </table>
+  </div>
+  ${map ? `<div style="padding:8px 24px 6px;">
+    <a href="${map}" style="display:block;text-align:center;background:${accent};color:#ffffff;text-decoration:none;font-weight:800;font-size:16px;padding:15px 18px;border-radius:12px;">&#128205; Open location in Google Maps</a>
+  </div>
+  <div style="padding:14px 24px 6px;">
+    <div style="font-size:12px;color:#6b7385;margin-bottom:6px;">Link to share (press and hold to copy):</div>
+    <div style="background:${soft};border:1px dashed ${accent};border-radius:10px;padding:11px 12px;font-family:Consolas,Menlo,monospace;font-size:13px;word-break:break-all;"><a href="${map}" style="color:#0f1729;text-decoration:none;">${map}</a></div>
+  </div>` : ""}
+  <div style="padding:18px 24px 22px;">
+    <div style="border-top:1px solid #e6eaf2;padding-top:14px;font-size:12px;line-height:1.5;color:#8a93a3;">${isSafe ? "The driver has marked himself safe." : "Call the driver now. If you cannot reach him, call the emergency number 1122."}<br>Automated message from Opstation ERP. You are an SOS contact for this company.</div>
+  </div>
+</div>
 </div></body></html>`;
       let ok = 0;
       for (const c of mailTo) {
