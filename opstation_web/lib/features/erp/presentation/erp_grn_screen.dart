@@ -754,7 +754,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
   }
 
   Future<void> _delete() async {
-    if (!_canDelete) return;
+    if (!_canDelete && !_isDraft) return; // a draft can be deleted by any user on this screen
     try {
       final pis = await Supabase.instance.client.from('purchase_invoices').select('id,voucher_number').eq('grn_id', _detail['id'] as String);
       if ((pis as List).isNotEmpty) { _showSnack('Cannot delete: PI ${pis.first['voucher_number']} exists. Delete PI first.'); return; }
@@ -1006,7 +1006,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
                   label: const Text('Print labels'),
                   onPressed: _printLabels)),
             IconButton(icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary), onPressed: _print),
-            if (_canDelete) deleteOrVoidButton(draft: !_isConfirmed, onDelete: _delete, onVoid: _void),
+            if (_canDelete || _isDraft) deleteOrVoidButton(draft: !_isConfirmed, onDelete: _delete, onVoid: _void),
           ],
         ])),
       Expanded(child: SingleChildScrollView(padding: EdgeInsets.all(context.isMobile ? 12 : 24), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
