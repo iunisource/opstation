@@ -11,7 +11,9 @@ import 'core/utils/place_name.dart';
 import 'features/reports/pdf/report_pdf_builder.dart';
 import 'package:opstation_web/core/relay_http_client.dart';
 import 'package:opstation_web/core/offline_cache.dart';
+import 'package:opstation_web/core/offline_refresher.dart';
 
+const _anonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhncHRvZGthc215dGRkbWRuYnRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY2NzA5MjUsImV4cCI6MjA5MjI0NjkyNX0.pc1VsvsvtnkBHyRzuXzzuspSTJRqU_BQgQulMQ9UCac';
 const _sentryDsn = String.fromEnvironment('SENTRY_DSN', defaultValue: '');
 
 Future<void> main() async {
@@ -62,12 +64,13 @@ Future<void> main() async {
       await Supabase.initialize(
         httpClient: RelayHttpClient(),
         url: kReleaseMode ? '${Uri.base.origin}/sb' : 'https://xgptodkasmytddmdnbtb.supabase.co',
-        anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhncHRvZGthc215dGRkbWRuYnRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY2NzA5MjUsImV4cCI6MjA5MjI0NjkyNX0.pc1VsvsvtnkBHyRzuXzzuspSTJRqU_BQgQulMQ9UCac',
+        anonKey: _anonKey,
         authOptions: const FlutterAuthClientOptions(
           authFlowType: AuthFlowType.pkce,
           autoRefreshToken: true,
         ),
       );
+      OfflineRefresher.start(_anonKey);
       // Saved offline copies belong to the signed-in person: wipe them on sign-out.
       Supabase.instance.client.auth.onAuthStateChange.listen((d) {
         if (d.event == AuthChangeEvent.signedOut) OfflineCache.clear();

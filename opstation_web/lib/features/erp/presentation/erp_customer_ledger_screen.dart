@@ -22,6 +22,7 @@ import '../../auth/auth_controller.dart';
 import '../widgets/price_check_dialog.dart';
 import '../widgets/ledger_voucher_print_button.dart';
 import '../../../core/widgets/ledger_font_control.dart';
+import '../../../core/ledger_offline_save.dart';
 import '../../../core/format/time_format.dart';
 
 class ErpCustomerLedgerScreen extends ConsumerStatefulWidget {
@@ -254,6 +255,25 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
   }
 
   /// Re-reads the open ledger from the server (new entries, balance).
+  Future<void> _saveOffline() async {
+    final orgId = _orgId;
+    if (orgId == null) return;
+    final keep = _selectedCustomer;
+    await LedgerOfflineSave.run(
+      context,
+      noun: 'customers',
+      allIds: [for (final c in _customers) c['id'] as String],
+      findActive: () => LedgerOfflineSave.activeIds(orgId, 'sales_invoices', 'customer_id'),
+      loadOne: (id) async {
+        await _loadLedger(id);
+        await _loadPendingCheques(id);
+      },
+      afterwards: () {
+        if (keep != null && mounted) _selectCustomer(keep);
+      },
+    );
+  }
+
   Future<void> _refresh() async {
     final id = _selectedCustomer?['id'] as String?;
     if (id == null) return;
@@ -1002,6 +1022,12 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                     style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
                   ),
                   OutlinedButton.icon(
+                    icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                    label: const Text('Save offline', style: TextStyle(fontSize: 12)),
+                    onPressed: _loading ? null : _saveOffline,
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                  ),
+                  OutlinedButton.icon(
                     icon: const Icon(Icons.calendar_today_outlined, size: 15),
                     label: Text(
                       _dateFrom == null && _dateTo == null ? 'Date Range'
@@ -1057,6 +1083,12 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
                       : const Icon(Icons.refresh, size: 16),
                     label: const Text('Refresh', style: TextStyle(fontSize: 12)),
                     onPressed: _loading ? null : _refresh,
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                    label: const Text('Save offline', style: TextStyle(fontSize: 12)),
+                    onPressed: _loading ? null : _saveOffline,
                     style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
                   ),
                   OutlinedButton.icon(

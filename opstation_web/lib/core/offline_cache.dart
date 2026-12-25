@@ -9,7 +9,9 @@ import 'package:http/http.dart' as http;
 @JS('opsCache.get')
 external JSPromise<JSString?> _jsGet(JSString key);
 @JS('opsCache.put')
-external JSPromise<JSAny?> _jsPut(JSString key, JSString value, JSNumber maxEntries);
+external JSPromise<JSAny?> _jsPut(JSString key, JSString value, JSNumber maxEntries, JSString meta);
+@JS('opsCache.stale')
+external JSPromise<JSString?> _jsStale(JSNumber olderThanMs, JSNumber limit);
 @JS('opsCache.clear')
 external JSPromise<JSAny?> _jsClear();
 
@@ -36,7 +38,7 @@ class OfflineCache {
     return null;
   }
 
-  static Future<void> put(String key, int status, String contentType, Uint8List body) async {
+  static Future<void> put(String key, int status, String contentType, Uint8List body, http.BaseRequest req) async {
     if (body.length > maxBytes) return;
     try {
       final value = jsonEncode({
@@ -45,8 +47,25 @@ class OfflineCache {
         'ct': contentType,
         'body': utf8.decode(body, allowMalformed: true),
       });
-      await _jsPut(key.toJS, value.toJS, maxEntries.toJS).toDart;
+      final meta = jsonEncode({
+        'at': DateTime.now().millisecondsSinceEpoch,
+        'm': req.method,
+        'u': req.url.path.substring(req.url.path.indexOf('/rest/v1/')) + (req.url.hasQuery ? '?${req.url.query}' : ''),
+        if (req is http.Request && req.method == 'POST') 'b': req.body,
+      });
+      await _jsPut(key.toJS, value.toJS, maxEntries.toJS, meta.toJS).toDart;
     } catch (_) {}
+  }
+
+  /// Saved copies older than [age], oldest first, with what is needed to ask again.
+  static Future<List<Map<String, dynamic>>> stale(Duration age, int limit) async {
+    try {
+      final t = (await _jsStale(age.inMilliseconds.toJS, limit.toJS).toDart)?.toDart;
+      if (t == null) return const [];
+      return [for (final r in jsonDecode(t) as List) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      return const [];
+    }
   }
 
   static Future<void> clear() async {

@@ -75,8 +75,12 @@
         if (dbp) return dbp;
         dbp = new Promise(function (res) {
           try {
-            var r = indexedDB.open('opstation_cache', 1);
-            r.onupgradeneeded = function () { r.result.createObjectStore('r'); };
+            var r = indexedDB.open('opstation_cache', 2);
+            r.onupgradeneeded = function () {
+              var d = r.result;
+              if (!d.objectStoreNames.contains('r')) d.createObjectStore('r');
+              if (!d.objectStoreNames.contains('m')) d.createObjectStore('m');
+            };
             r.onsuccess = function () { res(r.result); };
             r.onerror = function () { res(null); };
           } catch (e) { res(null); }
@@ -86,38 +90,48 @@
       function req(rq) {
         return new Promise(function (res) { rq.onsuccess = function () { res(rq.result); }; rq.onerror = function () { res(null); }; });
       }
+      function done(t) { return new Promise(function (res) { t.oncomplete = res; t.onerror = res; t.onabort = res; }); }
       async function trim(max) {
-          var d = await db(); if (!d) return;
-          var os = d.transaction('r', 'readonly').objectStore('r');
-          var keys = await req(os.getAllKeys());
-          if (!keys || keys.length <= max) return;
-          var vals = await req(d.transaction('r', 'readonly').objectStore('r').getAll());
-          var rows = keys.map(function (k, i) { var at = 0; try { at = JSON.parse(vals[i]).at; } catch (e) {} return [k, at]; });
-          rows.sort(function (a, b) { return a[1] - b[1]; });
-          var t = d.transaction('r', 'readwrite');
-          rows.slice(0, rows.length >> 1).forEach(function (r) { t.objectStore('r').delete(r[0]); });
-        }
+        var d = await db(); if (!d) return;
+        var keys = await req(d.transaction('m', 'readonly').objectStore('m').getAllKeys());
+        if (!keys || keys.length <= max) return;
+        var vals = await req(d.transaction('m', 'readonly').objectStore('m').getAll());
+        var rows = keys.map(function (k, i) { return [k, (vals[i] && vals[i].at) || 0]; });
+        rows.sort(function (a, b) { return a[1] - b[1]; });
+        var t = d.transaction(['r', 'm'], 'readwrite');
+        rows.slice(0, rows.length >> 1).forEach(function (r) { t.objectStore('r').delete(r[0]); t.objectStore('m').delete(r[0]); });
+      }
       return {
         get: async function (k) {
           var d = await db(); if (!d) return null;
           var v = await req(d.transaction('r', 'readonly').objectStore('r').get(k));
           return v == null ? null : v;
         },
-        put: async function (k, v, max) {
+        put: async function (k, v, max, meta) {
           var d = await db(); if (!d) return null;
-          var t = d.transaction('r', 'readwrite');
+          var t = d.transaction(['r', 'm'], 'readwrite');
           t.objectStore('r').put(v, k);
-          await new Promise(function (res) { t.oncomplete = res; t.onerror = res; t.onabort = res; });
+          try { t.objectStore('m').put(JSON.parse(meta), k); } catch (e) {}
+          await done(t);
           writes++;
           if (writes % 100 === 0) trim(max);
           return null;
         },
-        trim: function (m) { return trim(m); },
+        // Saved copies older than olderThanMs, oldest first: [{k, at, m, u, b}], as JSON text.
+        stale: async function (olderThanMs, limit) {
+          var d = await db(); if (!d) return '[]';
+          var keys = await req(d.transaction('m', 'readonly').objectStore('m').getAllKeys());
+          var vals = await req(d.transaction('m', 'readonly').objectStore('m').getAll());
+          var cut = Date.now() - olderThanMs, rows = [];
+          (keys || []).forEach(function (k, i) { var v = vals[i]; if (v && v.at < cut) rows.push({ k: k, at: v.at, m: v.m, u: v.u, b: v.b }); });
+          rows.sort(function (a, b) { return a.at - b.at; });
+          return JSON.stringify(rows.slice(0, limit));
+        },
         clear: async function () {
           var d = await db(); if (!d) return null;
-          var t = d.transaction('r', 'readwrite');
-          t.objectStore('r').clear();
-          await new Promise(function (res) { t.oncomplete = res; t.onerror = res; t.onabort = res; });
+          var t = d.transaction(['r', 'm'], 'readwrite');
+          t.objectStore('r').clear(); t.objectStore('m').clear();
+          await done(t);
           return null;
         }
       };

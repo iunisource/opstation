@@ -21,6 +21,10 @@ const String _directEverKey = 'opstation_direct_ever_ok';
 
 class RelayHttpClient extends http.BaseClient {
   final http.Client _inner = http.Client();
+  static RelayHttpClient? instance;
+  RelayHttpClient() {
+    instance = this;
+  }
 
   static const Duration _relayFor = Duration(minutes: 10);
   // A SLOW network is not a BLOCKED one. A timeout only sends us to the relay briefly (then direct is
@@ -108,7 +112,7 @@ class RelayHttpClient extends http.BaseClient {
       final bytes = await resp.stream.toBytes();
       final ct = resp.headers['content-type'] ?? 'application/json';
       if (resp.statusCode == 200 && ct.contains('json')) {
-        await OfflineCache.put(key, 200, ct, Uint8List.fromList(bytes));
+        await OfflineCache.put(key, 200, ct, Uint8List.fromList(bytes), request);
         OfflineCache.showingSavedFrom.value = null;
       }
       return _fromBytes(resp.statusCode, ct, bytes, request);

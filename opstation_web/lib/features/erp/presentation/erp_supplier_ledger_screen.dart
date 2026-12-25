@@ -17,6 +17,7 @@ import '../services/ledger_particulars.dart';
 import '../widgets/price_check_dialog.dart';
 import '../widgets/ledger_voucher_print_button.dart';
 import '../../../core/widgets/ledger_font_control.dart';
+import '../../../core/ledger_offline_save.dart';
 import '../../../core/widgets/adaptive_table.dart';
 import '../../../core/widgets/adaptive_master_detail.dart';
 import '../../auth/auth_controller.dart';
@@ -244,6 +245,22 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
   }
 
   /// Re-reads the open ledger from the server (new entries, balance).
+  Future<void> _saveOffline() async {
+    final orgId = _orgId;
+    if (orgId == null) return;
+    final keep = _selectedSupplier;
+    await LedgerOfflineSave.run(
+      context,
+      noun: 'suppliers',
+      allIds: [for (final c in _suppliers) c['id'] as String],
+      findActive: () => LedgerOfflineSave.activeIds(orgId, 'purchase_invoices', 'supplier_id'),
+      loadOne: (id) => _loadLedger(id),
+      afterwards: () {
+        if (keep != null && mounted) _selectSupplier(keep);
+      },
+    );
+  }
+
   Future<void> _refresh() async {
     final id = _selectedSupplier?['id'] as String?;
     if (id == null) return;
@@ -823,6 +840,12 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                     onPressed: _loading ? null : _refresh,
                     style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
                   ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                    label: const Text('Save offline', style: TextStyle(fontSize: 12)),
+                    onPressed: _loading ? null : _saveOffline,
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                  ),
                   _agingButton(),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.print_outlined, size: 16),
@@ -862,6 +885,12 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
                       : const Icon(Icons.refresh, size: 16),
                     label: const Text('Refresh', style: TextStyle(fontSize: 12)),
                     onPressed: _loading ? null : _refresh,
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                    label: const Text('Save offline', style: TextStyle(fontSize: 12)),
+                    onPressed: _loading ? null : _saveOffline,
                     style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
                   ),
                   _agingButton(),
