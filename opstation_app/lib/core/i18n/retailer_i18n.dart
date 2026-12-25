@@ -87,6 +87,20 @@ class T {
   String get whoAreYou => _s('Who is signing in?', 'کون سائن اِن کر رہا ہے؟');
   String get staff => _s('Staff', 'اسٹاف');
   String get staffSub => _s('Sales, delivery, office', 'سیلز، ڈیلیوری، دفتر');
+
+  // ── Staff sign-in screen ───────────────────────────────────────────────
+  String get staffSignIn => _s('Staff sign in', 'اسٹاف سائن اِن');
+  String get email => _s('Email', 'ای میل');
+  String get rememberMe => _s('Remember me', 'یاد رکھیں');
+  String get forgotPassword => _s('Forgot password?', 'پاس ورڈ بھول گئے؟');
+  String get signInBtn => _s('Sign in', 'سائن اِن کریں');
+  String get orWord => _s('or', 'یا');
+  String get signInWithPin => _s('Sign in with PIN', 'پن سے سائن اِن کریں');
+  String get enterPin => _s('Enter your PIN', 'اپنا پن لکھیں');
+  String get useEmailPassword => _s('Use email and password', 'ای میل اور پاس ورڈ سے');
+  String get enterEmail => _s('Enter your email', 'اپنا ای میل لکھیں');
+  String get invalidEmail => _s('Invalid email', 'ای میل درست نہیں ہے');
+  String get enterPassword => _s('Enter your password', 'اپنا پاس ورڈ لکھیں');
   String get retailer => _s('Retailer', 'دکاندار');
   String get retailerSub => _s('Place orders for your shop', 'اپنی دکان کے لیے آرڈر دیں');
   String get notYou => _s('Not you? Change', 'آپ نہیں؟ تبدیل کریں');

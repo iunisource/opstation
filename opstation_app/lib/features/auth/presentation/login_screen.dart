@@ -8,11 +8,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/database/app_database_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/pin_login.dart';
-import '../../retailer/presentation/role_picker_screen.dart' show setLastLoginRole;
-import '../models/user_role.dart';
+import '../../retailer/presentation/role_picker_screen.dart'
+    show setLastLoginRole;
 import '../providers/auth_controller.dart';
 import '../../../shared/widgets/opstation_mark.dart';
-import '../../driver/presentation/driver_login_look.dart';
+import '../../../core/i18n/retailer_i18n.dart';
+import '../../driver/ui/driver_i18n.dart' show kUrduFont;
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -28,7 +29,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _obscure = true;
   bool _rememberMe = true;
   bool _pinMode = false, _pinReady = false;
-  bool _driverLook = false; // the last staff sign-in on this phone was a driver
   final _pinCtrl = TextEditingController();
 
   static const _kRememberKey = 'opstation_remember_me';
@@ -37,8 +37,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     _loadRemember();
-    lastSignInWasDriver().then((v) { if (mounted && v) setState(() => _driverLook = true); });
-    PinLogin.ready().then((v) { if (mounted) setState(() { _pinReady = v; _pinMode = v; }); });
+    PinLogin.ready().then((v) {
+      if (mounted)
+        setState(() {
+          _pinReady = v;
+          _pinMode = v;
+        });
+    });
   }
 
   Future<void> _loadRemember() async {
@@ -72,16 +77,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     // reading after the await was unreliable (the screen could be unmounted).
     // A good password sign-in lets this phone use the PIN next time (if the person has one).
     try {
-      if (ref.read(authControllerProvider).valueOrNull != null) PinLogin.registerThisPhone();
-    } catch (_) {}
-    _rememberRole();
-  }
-
-  /// The phone remembers whether the last staff sign-in was a driver (the sign-in screen's look).
-  void _rememberRole() {
-    try {
-      final u = ref.read(authControllerProvider).valueOrNull;
-      if (u != null) rememberSignInRole(driver: u.role == UserRole.driver);
+      if (ref.read(authControllerProvider).valueOrNull != null)
+        PinLogin.registerThisPhone();
     } catch (_) {}
   }
 
@@ -89,7 +86,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final pin = _pinCtrl.text.trim();
     if (!RegExp(r'^\d{4}$').hasMatch(pin)) return;
     await ref.read(authControllerProvider.notifier).signInWithPin(pin);
-    _rememberRole();
     if (mounted) _pinCtrl.clear();
   }
 
@@ -104,6 +100,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         prefillEmail: _emailCtrl.text.trim(),
       ),
     );
+  }
+
+  void _pinKey(String k) {
+    if (ref.read(authControllerProvider).isLoading) return;
+    HapticFeedback.selectionClick();
+    final t = _pinCtrl.text;
+    if (k == 'del') {
+      if (t.isNotEmpty)
+        setState(() => _pinCtrl.text = t.substring(0, t.length - 1));
+      return;
+    }
+    if (t.length >= 4) return;
+    setState(() => _pinCtrl.text = t + k);
+    if (_pinCtrl.text.length == 4)
+      _submitPin(); // the fourth digit signs in by itself
   }
 
   @override
@@ -125,188 +136,365 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final auth = ref.watch(authControllerProvider);
     final loading = auth.isLoading;
 
-    if (_driverLook) {
-      return DriverLoginLook(
-        loading: loading,
-        pinReady: _pinReady,
-        pinMode: _pinMode,
-        remember: _rememberMe,
-        obscure: _obscure,
-        email: _emailCtrl,
-        password: _passwordCtrl,
-        pin: _pinCtrl,
-        formKey: _formKey,
-        onSubmit: _submit,
-        onSubmitPin: _submitPin,
-        onForgot: _showForgotPassword,
-        onBack: () async {
-          await setLastLoginRole(null);
-          if (context.mounted) context.go('/');
-        },
-        onToggleObscure: () => setState(() => _obscure = !_obscure),
-        onRemember: _setRemember,
-        onPinMode: (v) => setState(() => _pinMode = v),
-        version: const AppVersionLabel(align: TextAlign.center),
-      );
-    }
+    // One neutral screen for every staff role. Same language as the first screen (English / Urdu);
+    // Urdu runs right to left, while email, password and PIN are always typed left to right.
+    return RetailerLocaleScope(
+      child: Builder(builder: (context) {
+        final t = T.of(context);
+        final theme = Theme.of(context);
+        final urdu = t.isUrdu;
+        final muted = theme.hintColor;
 
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
+        TextStyle ts({double size = 15, FontWeight? w, Color? color}) =>
+            TextStyle(
+              fontSize: size,
+              fontWeight: w,
+              color: color,
+              fontFamily: urdu ? kUrduFont : null,
+              height: urdu ? 1.7 : null,
+            );
+
+        Widget label(String text) => Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(text, style: ts(size: 14, w: FontWeight.w700)),
+            );
+
+        OutlineInputBorder border(Color c, [double w = 1]) =>
+            OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: c, width: w),
+            );
+
+        InputDecoration deco({required IconData icon, Widget? suffix}) =>
+            InputDecoration(
+              filled: true,
+              fillColor: theme.colorScheme.surface,
+              constraints: const BoxConstraints(minHeight: 52),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              prefixIcon: Icon(icon, size: 22, color: muted),
+              suffixIcon: suffix,
+              enabledBorder: border(theme.dividerColor),
+              border: border(theme.dividerColor),
+              focusedBorder: border(AppColors.primary, 1.8),
+              errorBorder: border(AppColors.danger),
+              focusedErrorBorder: border(AppColors.danger, 1.8),
+              errorStyle: ts(size: 12.5, color: AppColors.danger),
+            );
+
+        final header = <Widget>[
+          const SizedBox(height: 6),
+          const Center(child: OpstationLogoTile(size: 56)),
+          const SizedBox(height: 14),
+          Text(t.staffSignIn,
+              textAlign: TextAlign.center,
+              style: ts(size: 22, w: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(t.staffSub,
+              textAlign: TextAlign.center, style: ts(size: 14, color: muted)),
+          const SizedBox(height: 24),
+        ];
+
+        Widget pinKey(String k) => Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: SizedBox(
+                  height: 58,
+                  child: OutlinedButton(
+                    onPressed: loading ? null : () => _pinKey(k),
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: theme.colorScheme.surface,
+                      foregroundColor: theme.colorScheme.onSurface,
+                      side: BorderSide(color: theme.dividerColor),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: k == 'del'
+                        ? const Icon(Icons.backspace_outlined, size: 24)
+                        : Text(k,
+                            style: const TextStyle(
+                                fontSize: 26, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
+            );
+
+        Widget pinBody() => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(t.enterPin,
+                    textAlign: TextAlign.center,
+                    style: ts(size: 17, w: FontWeight.w700)),
+                const SizedBox(height: 16),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < 4; i++)
+                        Container(
+                          width: 20,
+                          height: 20,
+                          margin: const EdgeInsets.symmetric(horizontal: 9),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i < _pinCtrl.text.length
+                                ? AppColors.primary
+                                : Colors.transparent,
+                            border:
+                                Border.all(color: AppColors.primary, width: 2),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 34,
+                  child: loading
+                      ? const Center(
+                          child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2.5)))
+                      : null,
+                ),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Column(children: [
+                    Row(children: [pinKey('1'), pinKey('2'), pinKey('3')]),
+                    Row(children: [pinKey('4'), pinKey('5'), pinKey('6')]),
+                    Row(children: [pinKey('7'), pinKey('8'), pinKey('9')]),
+                    Row(children: [
+                      const Expanded(child: SizedBox()),
+                      pinKey('0'),
+                      pinKey('del')
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 48,
+                  child: TextButton(
+                    onPressed: loading
+                        ? null
+                        : () => setState(() {
+                              _pinCtrl.clear();
+                              _pinMode = false;
+                            }),
+                    child: Text(t.useEmailPassword,
+                        style: ts(size: 15, w: FontWeight.w600)),
+                  ),
+                ),
+              ],
+            );
+
+        Widget formBody() => AutofillGroup(
               child: Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: loading
-                            ? null
-                            : () async {
-                                await setLastLoginRole(null);
-                                if (context.mounted) context.go('/');
-                              },
-                        icon: const Icon(Icons.arrow_back, size: 18),
-                        label: const Text('Back'),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const _Logo(),
-                    const SizedBox(height: 24),
-                    Text(
-                      'Welcome back',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Sign in to your Opstation account',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: AppColors.textSecondaryLight,
-                          ),
-                    ),
-                    const SizedBox(height: 32),
-                    if (_pinMode) ...[
-                      TextField(
-                        controller: _pinCtrl,
-                        autofocus: true,
-                        obscureText: true,
-                        keyboardType: TextInputType.number,
-                        maxLength: 4,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w700),
-                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                        decoration: const InputDecoration(hintText: 'PIN', counterText: ''),
-                        onChanged: (v) { if (v.length == 4 && !loading) _submitPin(); },
-                        onSubmitted: (_) => _submitPin(),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: loading ? null : _submitPin,
-                        child: loading
-                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Text('Sign in with PIN'),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton(onPressed: loading ? null : () => setState(() => _pinMode = false), child: const Text('Use email and password')),
-                    ] else ...[
+                    label(t.email),
                     TextFormField(
                       controller: _emailCtrl,
                       keyboardType: TextInputType.emailAddress,
                       autofillHints: const [AutofillHints.email],
                       textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        hintText: 'Email',
-                        prefixIcon: Icon(Icons.mail_outline),
-                      ),
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.left,
+                      style: const TextStyle(fontSize: 16),
+                      decoration: deco(icon: Icons.mail_outline),
                       validator: (v) {
-                        if (v == null || v.trim().isEmpty) return 'Enter your email';
-                        if (!v.contains('@')) return 'Invalid email';
+                        if (v == null || v.trim().isEmpty) return t.enterEmail;
+                        if (!v.contains('@')) return t.invalidEmail;
                         return null;
                       },
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
+                    label(t.password),
                     TextFormField(
                       controller: _passwordCtrl,
                       obscureText: _obscure,
                       autofillHints: const [AutofillHints.password],
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _submit(),
-                      decoration: InputDecoration(
-                        hintText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          icon: Icon(_obscure
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined),
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.left,
+                      style: const TextStyle(fontSize: 16),
+                      decoration: deco(
+                        icon: Icons.lock_outline,
+                        suffix: IconButton(
+                          icon: Icon(
+                              _obscure
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              size: 22,
+                              color: muted),
                           onPressed: () => setState(() => _obscure = !_obscure),
                         ),
                       ),
                       validator: (v) =>
-                          (v == null || v.isEmpty) ? 'Enter your password' : null,
+                          (v == null || v.isEmpty) ? t.enterPassword : null,
                     ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: _showForgotPassword,
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.primary,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 4, vertical: 4),
-                        ),
-                        child: const Text(
-                          'Forgot password?',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                      ),
-                    ),
-                    Row(
+                    const SizedBox(height: 6),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Checkbox(
-                          value: _rememberMe,
-                          onChanged: (v) => _setRemember(v ?? true),
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _setRemember(!_rememberMe),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 48),
+                            child:
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                              Checkbox(
+                                  value: _rememberMe,
+                                  onChanged: (v) => _setRemember(v ?? true)),
+                              Text(t.rememberMe, style: ts(size: 14.5)),
+                              const SizedBox(width: 6),
+                            ]),
+                          ),
                         ),
-                        const Text('Remember me',
-                            style: TextStyle(fontSize: 13)),
+                        TextButton(
+                          onPressed: _showForgotPassword,
+                          style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              foregroundColor: AppColors.primary),
+                          child: Text(t.forgotPassword,
+                              style: ts(size: 14.5, w: FontWeight.w600)),
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    ElevatedButton(
-                      onPressed: loading ? null : _submit,
-                      child: loading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
-                            )
-                          : const Text('Sign in'),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 54,
+                      child: FilledButton(
+                        onPressed: loading ? null : _submit,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: loading
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.5, color: Colors.white))
+                            : Text(t.signInBtn,
+                                style: ts(
+                                    size: 17,
+                                    w: FontWeight.w700,
+                                    color: Colors.white)),
+                      ),
                     ),
                     if (_pinReady) ...[
-                      const SizedBox(height: 4),
-                      TextButton(onPressed: loading ? null : () => setState(() => _pinMode = true), child: const Text('Sign in with PIN')),
+                      const SizedBox(height: 14),
+                      Row(children: [
+                        const Expanded(child: Divider()),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child:
+                              Text(t.orWord, style: ts(size: 13, color: muted)),
+                        ),
+                        const Expanded(child: Divider()),
+                      ]),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        height: 54,
+                        child: OutlinedButton.icon(
+                          onPressed: loading
+                              ? null
+                              : () => setState(() {
+                                    _pinCtrl.clear();
+                                    _pinMode = true;
+                                  }),
+                          icon: const Icon(Icons.dialpad, size: 22),
+                          label: Text(t.signInWithPin,
+                              style: ts(size: 16, w: FontWeight.w700)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primary,
+                            side: BorderSide(
+                                color: theme.dividerColor, width: 1.4),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                      ),
                     ],
-                    ],
-                    const SizedBox(height: 28),
-                    const AppVersionLabel(align: TextAlign.center),
                   ],
                 ),
               ),
+            );
+
+        return Scaffold(
+          body: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  AppColors.primary.withValues(alpha: 0.07),
+                  Colors.transparent
+                ],
+                stops: const [0.0, 0.45],
+              ),
+            ),
+            child: SafeArea(
+              child: Column(children: [
+                // Fixed top bar: back at the start, language at the end.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 16, 0),
+                  child: Row(children: [
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: IconButton(
+                        tooltip:
+                            MaterialLocalizations.of(context).backButtonTooltip,
+                        icon: const Icon(Icons.arrow_back),
+                        onPressed: loading
+                            ? null
+                            : () async {
+                                await setLastLoginRole(null);
+                                if (context.mounted) context.go('/');
+                              },
+                      ),
+                    ),
+                    const Spacer(),
+                    const LanguageToggle(),
+                  ]),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ...header,
+                            if (_pinMode) pinBody() else formBody(),
+                            const SizedBox(height: 28),
+                            const AppVersionLabel(align: TextAlign.center),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
             ),
           ),
-        ),
-      ),
+        );
+      }),
     );
   }
 }
@@ -345,7 +533,10 @@ class _ForgotPasswordSheetState extends ConsumerState<_ForgotPasswordSheet> {
       setState(() => _result = _LookupResult.invalidEmail);
       return;
     }
-    setState(() { _loading = true; _result = null; });
+    setState(() {
+      _loading = true;
+      _result = null;
+    });
     try {
       final db = ref.read(appDatabaseProvider);
       final row = await (db.select(db.users)
@@ -353,18 +544,30 @@ class _ForgotPasswordSheetState extends ConsumerState<_ForgotPasswordSheet> {
           .getSingleOrNull();
       if (!mounted) return;
       if (row == null) {
-        setState(() { _loading = false; _result = _LookupResult.notFound; });
+        setState(() {
+          _loading = false;
+          _result = _LookupResult.notFound;
+        });
         return;
       }
       // Superadmin: show default credential hint.
       if (row.role == 'superAdmin') {
-        setState(() { _loading = false; _result = _LookupResult.isSuperAdmin; });
+        setState(() {
+          _loading = false;
+          _result = _LookupResult.isSuperAdmin;
+        });
         return;
       }
-      setState(() { _loading = false; _result = _LookupResult.contactAdmin; });
+      setState(() {
+        _loading = false;
+        _result = _LookupResult.contactAdmin;
+      });
     } catch (_) {
       if (!mounted) return;
-      setState(() { _loading = false; _result = _LookupResult.error; });
+      setState(() {
+        _loading = false;
+        _result = _LookupResult.error;
+      });
     }
   }
 
@@ -394,8 +597,7 @@ class _ForgotPasswordSheetState extends ConsumerState<_ForgotPasswordSheet> {
           const SizedBox(height: 4),
           const Text(
             'Enter your email to find your account.',
-            style: TextStyle(
-                color: AppColors.textSecondaryLight, fontSize: 13),
+            style: TextStyle(color: AppColors.textSecondaryLight, fontSize: 13),
           ),
           const SizedBox(height: 20),
           TextField(
@@ -497,12 +699,9 @@ class _ResultCard extends StatelessWidget {
               children: [
                 Text(title,
                     style: TextStyle(
-                        color: fg,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14)),
+                        color: fg, fontWeight: FontWeight.w700, fontSize: 14)),
                 const SizedBox(height: 4),
-                Text(body,
-                    style: TextStyle(color: fg, fontSize: 13)),
+                Text(body, style: TextStyle(color: fg, fontSize: 13)),
               ],
             ),
           ),
@@ -512,60 +711,26 @@ class _ResultCard extends StatelessWidget {
   }
 }
 
-// ---- Logo -------------------------------------------------------------
-
-class _Logo extends StatelessWidget {
-  const _Logo();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Center(child: OpstationLogoTile(size: 64));
-  }
-}
-
-class _RolePill extends StatelessWidget {
-  final UserRole role;
-  final VoidCallback onTap;
-
-  const _RolePill({required this.role, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: AppColors.primaryLight,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          role.label,
-          style: const TextStyle(
-            color: AppColors.primaryDark,
-            fontWeight: FontWeight.w600,
-            fontSize: 13,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Sign-in errors in plain words — never a raw technical message.
 String _friendlyLoginError(Object? e) {
   final raw = (e ?? '').toString().replaceFirst('Exception: ', '').trim();
   final l = raw.toLowerCase();
-  if (l.contains('timeout') || l.contains('timed out') || l.contains('future not completed')) {
+  if (l.contains('timeout') ||
+      l.contains('timed out') ||
+      l.contains('future not completed')) {
     return 'The internet is too slow or not working. Check your connection and try again.';
   }
-  if (l.contains('socketexception') || l.contains('failed host lookup') ||
-      l.contains('network is unreachable') || l.contains('connection refused') ||
-      l.contains('connection reset') || l.contains('clientexception') || l.contains('handshake')) {
+  if (l.contains('socketexception') ||
+      l.contains('failed host lookup') ||
+      l.contains('network is unreachable') ||
+      l.contains('connection refused') ||
+      l.contains('connection reset') ||
+      l.contains('clientexception') ||
+      l.contains('handshake')) {
     return 'Could not reach the server. Check your internet and try again.';
   }
-  if (l.contains('invalid login credentials')) return 'Wrong email or password.';
+  if (l.contains('invalid login credentials'))
+    return 'Wrong email or password.';
   if (raw.isEmpty) return 'Sign in failed. Please try again.';
   return raw;
 }
