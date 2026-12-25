@@ -88,6 +88,9 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
   String? get _branchId => ref.read(selectedBranchProvider)?['id'] as String?;
   bool get _isLocked => _detail['is_locked'] as bool? ?? false;
   bool get _isDraft  => (_detail['status'] as String? ?? 'draft') == 'draft';
+  // Lines can be edited on a draft, and on an issued invoice while it is unlocked (like a Purchase
+  // Invoice). Locking again re-syncs the ledger to the new total.
+  bool get _canEditLines => !_isVoided && (_isDraft || !_isLocked);
   bool get _isVoided => isVoidedRow(_detail);
   bool get _canDelete {
     final role = ref.read(currentUserProvider)?.role;
@@ -310,6 +313,10 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
         }
       });
       await _recalcTotals();
+      if (!_isDraft) {
+        final nm = item['products']?['name'] ?? '';
+        await _logAudit(_detail['id'] as String, 'edited', 'Price/discount changed on $nm: price ${price.toStringAsFixed(2)}, discount ${disc.toStringAsFixed(0)}%');
+      }
     } catch (e) { _showSnack(friendlyError('Failed to save price', e)); }
   }
 
@@ -399,6 +406,7 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
 
   Future<void> _toggleLock() async {
     final newLocked = !_isLocked;
+    final wasIssued = !_isDraft;
     try {
       await Supabase.instance.client.from('purchase_return_invoices').update({
         'is_locked': newLocked,
@@ -407,7 +415,24 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', _detail['id']);
       await _logAudit(_detail['id'] as String, newLocked ? 'locked' : 'unlocked', null);
-      _showSnack(newLocked ? 'Locked' : 'Unlocked');
+      String? syncMsg;
+      if (newLocked && wasIssued) {
+        // Re-locking an issued invoice: bring the ledger to the (possibly edited) total.
+        try {
+          final r = await Supabase.instance.client.rpc('pri_sync_ledger', params: {'p_id': _detail['id']});
+          syncMsg = '$r';
+          await _logAudit(_detail['id'] as String, 'ledger_synced', syncMsg);
+        } catch (e) {
+          // Keep the books safe: unlock again so the ledger and the invoice never disagree silently.
+          await Supabase.instance.client.from('purchase_return_invoices').update({
+            'is_locked': false, 'locked_by': null, 'locked_at': null,
+          }).eq('id', _detail['id']);
+          _showSnack(friendlyError('The ledger could not be updated, so the invoice stays unlocked', e));
+          _loadDetail(_detail['id'] as String);
+          return;
+        }
+      }
+      _showSnack(newLocked ? (syncMsg ?? 'Locked') : 'Unlocked — prices can be edited');
       _loadDetail(_detail['id'] as String);
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
@@ -710,7 +735,7 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
                   // Frozen drafts show cost price (read-only); editable drafts
                   // show the stored unit price in an editable field; issued
                   // invoices show the locked-in unit price.
-                  final price = (_isDraft && !_priceFieldEditable)
+                  final price = (_canEditLines && !_priceFieldEditable)
                       ? _costOf(it)
                       : ((it['unit_price'] as num?)?.toDouble() ?? 0);
                   final lt    = price > 0 ? qty * price * (1 - disc / 100) : 0.0;
@@ -720,17 +745,17 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
                       Expanded(flex: 4, child: Text(it['products']?['name'] as String? ?? '-', style: const TextStyle(fontSize: 13))),
                       Expanded(flex: 1, child: Text(it['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
                       Expanded(flex: 1, child: Text(qty.toStringAsFixed(qty % 1 == 0 ? 0 : 2), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600))),
-                      Expanded(flex: 2, child: (_isDraft && _priceFieldEditable)
+                      Expanded(flex: 2, child: (_canEditLines && _priceFieldEditable)
                           ? TextField(controller: _priceCtrl[id],
                               decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 4)),
                               textAlign: TextAlign.right,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               onSubmitted: (_) => _saveItemPrice(id))
                           : Tooltip(
-                              message: (_isDraft && !_priceFieldEditable) ? 'Frozen to product Cost Price — adjust value via Discount' : '',
+                              message: (_canEditLines && !_priceFieldEditable) ? 'Frozen to product Cost Price — adjust value via Discount' : '',
                               child: Text(price.toStringAsFixed(2), textAlign: TextAlign.right,
-                                  style: TextStyle(color: (_isDraft && !_priceFieldEditable) ? AppTheme.textSecondary : null)))),
-                      Expanded(flex: 1, child: _isDraft
+                                  style: TextStyle(color: (_canEditLines && !_priceFieldEditable) ? AppTheme.textSecondary : null)))),
+                      Expanded(flex: 1, child: _canEditLines
                           ? TextField(controller: _discCtrl[id],
                               decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 4)),
                               textAlign: TextAlign.right,
