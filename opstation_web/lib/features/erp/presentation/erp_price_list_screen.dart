@@ -71,10 +71,10 @@ class _Fx {
   final double margin;
   const _Fx(this.source, this.method, this.margin);
   Map<String, dynamic> toJson() => {
-    'source': source,
-    'method': method,
-    'margin': margin,
-  };
+        'source': source,
+        'method': method,
+        'margin': margin,
+      };
   static _Fx? fromJson(dynamic j) => j is Map
       ? _Fx(
           '${j['source'] ?? 'purchase'}',
@@ -117,7 +117,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       {}; // product_id -> manually entered rate
   final Map<String, _Fx> _pf = {}; // product_id -> its own formula
   Map<String, dynamic>?
-  _snap; // a saved price list being viewed (read-only); null = live generator
+      _snap; // a saved price list being viewed (read-only); null = live generator
   // A saved list reopened in the generator for editing: {id, name, notes, title, created_by}.
   Map<String, dynamic>? _editing;
   final _qty = NumberFormat('#,##0.##');
@@ -147,16 +147,14 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     }
     try {
       final c = Supabase.instance.client;
-      final uoms = await c
-          .from('uoms')
-          .select('id, abbreviation')
-          .eq('org_id', orgId);
+      final uoms =
+          await c.from('uoms').select('id, abbreviation').eq('org_id', orgId);
       final uomMap = {
         for (final u in uoms as List)
           u['id'] as String: (u['abbreviation'] as String? ?? ''),
       };
       final rows = <_P>[];
-      for (int from = 0; ; from += 1000) {
+      for (int from = 0;; from += 1000) {
         final page = List<Map<String, dynamic>>.from(
           await c
               .from('products')
@@ -211,7 +209,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       dynamic Function(int from, int to) q,
     ) async {
       final out = <Map<String, dynamic>>[];
-      for (int from = 0; ; from += 1000) {
+      for (int from = 0;; from += 1000) {
         final page = List<Map<String, dynamic>>.from(await q(from, from + 999));
         out.addAll(page);
         if (page.length < 1000 || from > 500000) break;
@@ -303,26 +301,24 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
   List<String> get _mainOptions =>
       (_products.map((p) => p.main).where((s) => s.isNotEmpty).toSet().toList()
         ..sort());
-  List<String> get _groupOptions =>
-      (_products
-          .where((p) => _mains.isEmpty || _mains.contains(p.main))
-          .map((p) => p.group)
-          .where((s) => s.isNotEmpty)
-          .toSet()
-          .toList()
-        ..sort());
-  List<String> get _subOptions =>
-      (_products
-          .where(
-            (p) =>
-                (_mains.isEmpty || _mains.contains(p.main)) &&
-                (_groups.isEmpty || _groups.contains(p.group)),
-          )
-          .map((p) => p.sub)
-          .where((s) => s.isNotEmpty)
-          .toSet()
-          .toList()
-        ..sort());
+  List<String> get _groupOptions => (_products
+      .where((p) => _mains.isEmpty || _mains.contains(p.main))
+      .map((p) => p.group)
+      .where((s) => s.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort());
+  List<String> get _subOptions => (_products
+      .where(
+        (p) =>
+            (_mains.isEmpty || _mains.contains(p.main)) &&
+            (_groups.isEmpty || _groups.contains(p.group)),
+      )
+      .map((p) => p.sub)
+      .where((s) => s.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort());
 
   int _cmp(_P a, _P b) {
     final m = a.main.compareTo(b.main);
@@ -367,7 +363,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     final all = _pickedIds.isEmpty
         ? _candidates
         : (_products.where((p) => _pickedIds.contains(p.id)).toList()
-            ..sort(_cmp));
+          ..sort(_cmp));
     return _excluded.isEmpty
         ? all
         : all.where((p) => !_excluded.contains(p.id)).toList();
@@ -436,8 +432,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       calc: l.calc!,
       margin: (st['margin'] as num?)?.toDouble() ?? 0,
       method: method,
-      methodLabel:
-          (st['method_label'] as String?) ??
+      methodLabel: (st['method_label'] as String?) ??
           (method == 'margin' ? 'margin on price' : 'markup on cost'),
       sourceLabel: (st['source_label'] as String?) ?? 'Cost',
     );
@@ -455,8 +450,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     final diff = rate - calc;
     final diffPct = calc > 0 ? diff / calc * 100 : 0.0;
     final sign = diff >= 0 ? '+' : '−';
-    final vs =
-        'formula ${_qty.format(margin)}% → ${_qty.format(calc)} '
+    final vs = 'formula ${_qty.format(margin)}% → ${_qty.format(calc)} '
         '($sign${_qty.format(diff.abs())}, $sign${diffPct.abs().toStringAsFixed(1)}%)';
     if (base <= 0)
       return 'Quoted ${_qty.format(rate)} · no $sourceLabel to compare · $vs';
@@ -485,10 +479,10 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       extentOffset: rateCtrl.text.length,
     );
     InputDecoration dec(String l) => InputDecoration(
-      labelText: l,
-      isDense: true,
-      border: const OutlineInputBorder(),
-    );
+          labelText: l,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        );
     final res = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -500,48 +494,48 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
           final noBom =
               own.source == 'bom' && _bomLoaded && !_bomRate.containsKey(p.id);
           Widget opt(String v, String title, String sub) => InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => setD(() => mode = v),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    mode == v
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_unchecked,
-                    size: 20,
-                    color: mode == v
-                        ? AppTheme.primary
-                        : AppTheme.textSecondary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setD(() => mode = v),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        mode == v
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 20,
+                        color: mode == v
+                            ? AppTheme.primary
+                            : AppTheme.textSecondary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              sub,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          sub,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          );
+                ),
+              );
           return AlertDialog(
             title: Text(
               p.name,
@@ -612,8 +606,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                     decoration: dec('%'),
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
+                                      decimal: true,
+                                    ),
                                     onChanged: (v) => setD(
                                       () => own = _Fx(
                                         own.source,
@@ -679,8 +673,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                               decoration: dec('Rate'),
                               keyboardType:
                                   const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
+                                decimal: true,
+                              ),
                               onChanged: (_) => setD(() {}),
                               onSubmitted: (_) => Navigator.pop(ctx, 'save'),
                             ),
@@ -730,8 +724,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         _pf.remove(p.id);
       } else if (mode == 'own') {
         _override.remove(p.id);
-        final same =
-            own.source == listFx.source &&
+        final same = own.source == listFx.source &&
             own.method == listFx.method &&
             (own.margin - listFx.margin).abs() < 0.0001;
         if (same) {
@@ -893,12 +886,11 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) {
           final terms = _terms(searchCtrl.text);
-          final matches =
-              (terms.isEmpty
-                      ? _products.where((p) => temp.contains(p.id))
-                      : _products.where((p) => _matchTerms(p, terms)))
-                  .toList()
-                ..sort(_cmp);
+          final matches = (terms.isEmpty
+                  ? _products.where((p) => temp.contains(p.id))
+                  : _products.where((p) => _matchTerms(p, terms)))
+              .toList()
+            ..sort(_cmp);
           final shown = matches.take(400).toList();
           return AlertDialog(
             shape: RoundedRectangleBorder(
@@ -1017,7 +1009,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                                       overflow: open
                                                           ? TextOverflow.visible
                                                           : TextOverflow
-                                                                .ellipsis,
+                                                              .ellipsis,
                                                     ),
                                                   ),
                                                   if (p.name.length > 40)
@@ -1114,19 +1106,21 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
   String get _outTitle => (_snap?['title'] as String?) ?? _title;
 
   List<_Line> _snapLines(Map<String, dynamic> snap) => [
-    for (final l in (snap['lines'] as List? ?? const []))
-      _Line(
-        '${l['product_id'] ?? ''}',
-        '${l['sku'] ?? ''}',
-        '${l['name'] ?? ''}',
-        '${l['uom'] ?? ''}',
-        (l['rate'] as num?)?.toDouble() ?? 0,
-        l['edited'] == true,
-        base: (l['base'] as num?)?.toDouble(),
-        calc: (l['calc'] as num?)?.toDouble(),
-        fx: l['fx'] is Map ? Map<String, dynamic>.from(l['fx'] as Map) : null,
-      ),
-  ];
+        for (final l in (snap['lines'] as List? ?? const []))
+          _Line(
+            '${l['product_id'] ?? ''}',
+            '${l['sku'] ?? ''}',
+            '${l['name'] ?? ''}',
+            '${l['uom'] ?? ''}',
+            (l['rate'] as num?)?.toDouble() ?? 0,
+            l['edited'] == true,
+            base: (l['base'] as num?)?.toDouble(),
+            calc: (l['calc'] as num?)?.toDouble(),
+            fx: l['fx'] is Map
+                ? Map<String, dynamic>.from(l['fx'] as Map)
+                : null,
+          ),
+      ];
 
   List<_Line> get _outLines => _snap != null
       ? _snapLines(_snap!)
@@ -1157,28 +1151,27 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
   bool _canUpdateSaved(Map<String, dynamic>? r) {
     if (r == null) return false;
     final user = ref.read(currentUserProvider);
-    final isAdmin =
-        user?.role == WebUserRole.admin ||
+    final isAdmin = user?.role == WebUserRole.admin ||
         user?.role == WebUserRole.masterAdmin ||
         user?.role == WebUserRole.superAdmin;
     return isAdmin || r['created_by'] == user?.id;
   }
 
   Map<String, dynamic> _currentSettings() => {
-    'source': _source,
-    'source_label': _sourceLabel,
-    'method': _method,
-    'method_label': _methodLabel,
-    'margin': _margin,
-    'main_groups': _mains.toList(),
-    'groups': _groups.toList(),
-    'sub_groups': _subs.toList(),
-    'search': _searchCtrl.text.trim(),
-    'picked_products': _pickedIds.length,
-    'picked_ids': _pickedIds.toList(),
-    if (_remarksCtrl.text.trim().isNotEmpty)
-      'remarks': _remarksCtrl.text.trim(),
-  };
+        'source': _source,
+        'source_label': _sourceLabel,
+        'method': _method,
+        'method_label': _methodLabel,
+        'margin': _margin,
+        'main_groups': _mains.toList(),
+        'groups': _groups.toList(),
+        'sub_groups': _subs.toList(),
+        'search': _searchCtrl.text.trim(),
+        'picked_products': _pickedIds.length,
+        'picked_ids': _pickedIds.toList(),
+        if (_remarksCtrl.text.trim().isNotEmpty)
+          'remarks': _remarksCtrl.text.trim(),
+      };
 
   /// Remarks for the document: the saved list's when viewing one, else typed.
   String get _outRemarks {
@@ -1191,19 +1184,21 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
   }
 
   List<Map<String, dynamic>> _linesJson(List<_Line> lines) => [
-    for (final l in lines)
-      {
-        'product_id': l.productId,
-        'sku': l.sku,
-        'name': l.name,
-        'uom': l.uom,
-        'rate': double.parse(l.rate.toStringAsFixed(4)),
-        'edited': l.edited,
-        if (l.base != null) 'base': double.parse(l.base!.toStringAsFixed(4)),
-        if (l.calc != null) 'calc': double.parse(l.calc!.toStringAsFixed(4)),
-        if (l.fx != null) 'fx': l.fx,
-      },
-  ];
+        for (final l in lines)
+          {
+            'product_id': l.productId,
+            'sku': l.sku,
+            'name': l.name,
+            'uom': l.uom,
+            'rate': double.parse(l.rate.toStringAsFixed(4)),
+            'edited': l.edited,
+            if (l.base != null)
+              'base': double.parse(l.base!.toStringAsFixed(4)),
+            if (l.calc != null)
+              'calc': double.parse(l.calc!.toStringAsFixed(4)),
+            if (l.fx != null) 'fx': l.fx,
+          },
+      ];
 
   /// Overwrite the saved list being edited (the previous version is kept in
   /// its history by SQL 343).
@@ -1283,23 +1278,18 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     }
     final user = ref.read(currentUserProvider);
     try {
-      await Supabase.instance.client
-          .from('price_list_snapshots')
-          .update({
-            'title': _title,
-            'name': name,
-            'notes': notesCtrl.text.trim().isEmpty
-                ? null
-                : notesCtrl.text.trim(),
-            'settings': _currentSettings(),
-            'lines': _linesJson(lines),
-            'item_count': lines.length,
-            'edited_count': lines.where((l) => l.edited).length,
-            'updated_by': user?.id,
-            'updated_by_name': user?.name,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('id', ed['id'] as String);
+      await Supabase.instance.client.from('price_list_snapshots').update({
+        'title': _title,
+        'name': name,
+        'notes': notesCtrl.text.trim().isEmpty ? null : notesCtrl.text.trim(),
+        'settings': _currentSettings(),
+        'lines': _linesJson(lines),
+        'item_count': lines.length,
+        'edited_count': lines.where((l) => l.edited).length,
+        'updated_by': user?.id,
+        'updated_by_name': user?.name,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', ed['id'] as String);
       final id = ed['id'] as String;
       setState(() => _editing = null);
       await _loadSnap(id); // show the updated list
@@ -1325,9 +1315,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       ),
     );
     final known = {for (final p in _products) p.id};
-    final missing = lines
-        .where((l) => !known.contains('${l['product_id']}'))
-        .length;
+    final missing =
+        lines.where((l) => !known.contains('${l['product_id']}')).length;
     _searchCtrl.text = (st['search'] as String?) ?? '';
     _remarksCtrl.text = '${st['remarks'] ?? ''}';
     setState(() {
@@ -1337,9 +1326,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       _marginCtrl.text = m == null
           ? ''
           : (m == m.roundToDouble() ? m.toStringAsFixed(0) : m.toString());
-      _title = (s['title'] as String?) == 'Cost Sheet'
-          ? 'Cost Sheet'
-          : 'Price List';
+      _title =
+          (s['title'] as String?) == 'Cost Sheet' ? 'Cost Sheet' : 'Price List';
       _mains
         ..clear()
         ..addAll(List<String>.from(st['main_groups'] as List? ?? const []));
@@ -1544,17 +1532,14 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     }
     try {
       final user = ref.read(currentUserProvider);
-      await Supabase.instance.client
-          .from('price_list_snapshots')
-          .update({
-            'lines': all,
-            'item_count': all.length,
-            'edited_count': next['edited_count'],
-            'updated_by': user?.id,
-            'updated_by_name': user?.name,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('id', snap['id'] as String);
+      await Supabase.instance.client.from('price_list_snapshots').update({
+        'lines': all,
+        'item_count': all.length,
+        'edited_count': next['edited_count'],
+        'updated_by': user?.id,
+        'updated_by_name': user?.name,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', snap['id'] as String);
       if (mounted) setState(() => _snap = next);
       _toast('Removed from "${snap['name']}"');
     } catch (e) {
@@ -1796,8 +1781,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     }
     if (!mounted) return;
     final user = ref.read(currentUserProvider);
-    final isAdmin =
-        user?.role == WebUserRole.admin ||
+    final isAdmin = user?.role == WebUserRole.admin ||
         user?.role == WebUserRole.masterAdmin ||
         user?.role == WebUserRole.superAdmin;
     final q = TextEditingController();
@@ -1869,15 +1853,14 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                       dense: true,
                                       contentPadding:
                                           const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                          ),
+                                        horizontal: 6,
+                                      ),
                                       leading: CircleAvatar(
                                         radius: 16,
-                                        backgroundColor:
-                                            (isCost
-                                                    ? Colors.deepPurple
-                                                    : AppTheme.primary)
-                                                .withValues(alpha: 0.1),
+                                        backgroundColor: (isCost
+                                                ? Colors.deepPurple
+                                                : AppTheme.primary)
+                                            .withValues(alpha: 0.1),
                                         child: Icon(
                                           isCost
                                               ? Icons.calculate_outlined
@@ -1921,7 +1904,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                                 color: AppTheme.danger,
                                               ),
                                               onPressed: () async {
-                                                final yes = await showDialog<bool>(
+                                                final yes =
+                                                    await showDialog<bool>(
                                                   context: ctx,
                                                   builder: (c2) => AlertDialog(
                                                     title: const Text(
@@ -1934,9 +1918,9 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                                       TextButton(
                                                         onPressed: () =>
                                                             Navigator.pop(
-                                                              c2,
-                                                              false,
-                                                            ),
+                                                          c2,
+                                                          false,
+                                                        ),
                                                         child: const Text(
                                                           'Cancel',
                                                         ),
@@ -1944,9 +1928,9 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                                       TextButton(
                                                         onPressed: () =>
                                                             Navigator.pop(
-                                                              c2,
-                                                              true,
-                                                            ),
+                                                          c2,
+                                                          true,
+                                                        ),
                                                         child: const Text(
                                                           'Delete',
                                                           style: TextStyle(
@@ -1981,8 +1965,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                                               r['id'])) {
                                                     setState(() {
                                                       if (_snap?['id'] ==
-                                                          r['id'])
-                                                        _snap = null;
+                                                          r['id']) _snap = null;
                                                       if (_editing?['id'] ==
                                                           r['id'])
                                                         _editing = null;
@@ -2312,18 +2295,20 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       xls.HorizontalAlign align = xls.HorizontalAlign.Left,
       bool bold = false,
       bool money = false,
-    }) => xls.CellStyle(
-      fontSize: 10,
-      bold: bold,
-      backgroundColorHex: zebra ? c('#F1F5F9') : c('#FFFFFF'),
-      horizontalAlign: align,
-      verticalAlign: xls.VerticalAlign.Center,
-      leftBorder: thin,
-      rightBorder: thin,
-      topBorder: thin,
-      bottomBorder: thin,
-      numberFormat: money ? xls.NumFormat.standard_4 : xls.NumFormat.standard_0,
-    );
+    }) =>
+        xls.CellStyle(
+          fontSize: 10,
+          bold: bold,
+          backgroundColorHex: zebra ? c('#F1F5F9') : c('#FFFFFF'),
+          horizontalAlign: align,
+          verticalAlign: xls.VerticalAlign.Center,
+          leftBorder: thin,
+          rightBorder: thin,
+          topBorder: thin,
+          bottomBorder: thin,
+          numberFormat:
+              money ? xls.NumFormat.standard_4 : xls.NumFormat.standard_0,
+        );
 
     var r = 0;
     if (org.isNotEmpty) {
@@ -2453,371 +2438,380 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         return Container(
           color: AppTheme.background,
           padding: EdgeInsets.all(mobile ? 16 : 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Price List Generator',
-                style: TextStyle(
-                  fontSize: mobile ? 22 : 28,
-                  fontWeight: FontWeight.w800,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Price List Generator',
+                  style: TextStyle(
+                    fontSize: mobile ? 22 : 28,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Pick the groups, a margin and a cost source, then generate a printable price list.',
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 16),
-              if (_loading)
-                const Expanded(
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (_error != null)
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      'Failed to load: $_error',
-                      style: const TextStyle(color: AppTheme.danger),
+                const SizedBox(height: 4),
+                const Text(
+                  'Pick the groups, a margin and a cost source, then generate a printable price list.',
+                  style: TextStyle(color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 16),
+                if (_loading)
+                  const SizedBox(
+                    height: 300,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (_error != null)
+                  SizedBox(
+                    height: 300,
+                    child: Center(
+                      child: Text(
+                        'Failed to load: $_error',
+                        style: const TextStyle(color: AppTheme.danger),
+                      ),
                     ),
-                  ),
-                )
-              else ...[
-                Container(
-                  constraints: const BoxConstraints(maxWidth: 1040),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: mobile ? double.infinity : 240,
-                            child: _filterChip(
-                              'Main Group',
-                              _mains,
-                              _mainOptions,
-                              icon: Icons.folder_outlined,
-                            ),
-                          ),
-                          SizedBox(
-                            width: mobile ? double.infinity : 240,
-                            child: _filterChip(
-                              'Group',
-                              _groups,
-                              _groupOptions,
-                              icon: Icons.folder_open_outlined,
-                            ),
-                          ),
-                          SizedBox(
-                            width: mobile ? double.infinity : 240,
-                            child: _filterChip(
-                              'Sub Group',
-                              _subs,
-                              _subOptions,
-                              icon: Icons.subdirectory_arrow_right,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      // Brand / keyword narrowing + explicit product picker
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: mobile ? double.infinity : 320,
-                            child: TextField(
-                              controller: _searchCtrl,
-                              decoration: InputDecoration(
-                                labelText: 'Search brand / product / SKU',
-                                hintText: 'e.g. Alfa  ·  Honda  ·  Air Filter',
-                                prefixIcon: const Icon(Icons.search, size: 18),
-                                isDense: true,
-                                border: const OutlineInputBorder(),
-                                suffixIcon: _searchCtrl.text.isEmpty
-                                    ? null
-                                    : IconButton(
-                                        icon: const Icon(Icons.clear, size: 16),
-                                        onPressed: () => _searchCtrl.clear(),
-                                      ),
+                  )
+                else ...[
+                  Container(
+                    constraints: const BoxConstraints(maxWidth: 1040),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: mobile ? double.infinity : 240,
+                              child: _filterChip(
+                                'Main Group',
+                                _mains,
+                                _mainOptions,
+                                icon: Icons.folder_outlined,
                               ),
                             ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _pickProducts,
-                            icon: const Icon(Icons.checklist_rtl, size: 18),
-                            label: Text(
-                              _pickedIds.isEmpty
-                                  ? 'Choose specific products…'
-                                  : 'Chosen: ${_pickedIds.length}',
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppTheme.primary,
-                            ),
-                          ),
-                          if (_pickedIds.isNotEmpty)
-                            TextButton.icon(
-                              onPressed: () =>
-                                  setState(() => _pickedIds.clear()),
-                              icon: const Icon(Icons.close, size: 15),
-                              label: const Text('Use all filtered instead'),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: 150,
-                            child: TextField(
-                              controller: _marginCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              onChanged: (_) => setState(() {}),
-                              decoration: const InputDecoration(
-                                labelText: 'Margin %',
-                                hintText: '15',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                                suffixText: '%',
+                            SizedBox(
+                              width: mobile ? double.infinity : 240,
+                              child: _filterChip(
+                                'Group',
+                                _groups,
+                                _groupOptions,
+                                icon: Icons.folder_open_outlined,
                               ),
                             ),
-                          ),
-                          SizedBox(
-                            width: 220,
-                            child: DropdownButtonFormField<String>(
-                              value: _source,
-                              isDense: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Source of cost',
-                                isDense: true,
-                                border: OutlineInputBorder(),
+                            SizedBox(
+                              width: mobile ? double.infinity : 240,
+                              child: _filterChip(
+                                'Sub Group',
+                                _subs,
+                                _subOptions,
+                                icon: Icons.subdirectory_arrow_right,
                               ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'purchase',
-                                  child: Text('Purchase (cost price)'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'selling',
-                                  child: Text('Selling (selling price)'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'bom',
-                                  child: Text('BoM (recipe roll-up)'),
-                                ),
-                              ],
-                              onChanged: (v) async {
-                                setState(() => _source = v ?? 'purchase');
-                                // Load the recipe costs straight away, so the table shows
-                                // BoM rates now (not purchase cost until the PDF is made).
-                                if (_source == 'bom') {
-                                  await _ensureBomRates();
-                                  if (mounted) setState(() {});
-                                }
-                              },
                             ),
-                          ),
-                          SizedBox(
-                            width: 240,
-                            child: DropdownButtonFormField<String>(
-                              value: _method,
-                              isDense: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Costing method',
-                                isDense: true,
-                                border: OutlineInputBorder(),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        // Brand / keyword narrowing + explicit product picker
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: mobile ? double.infinity : 320,
+                              child: TextField(
+                                controller: _searchCtrl,
+                                decoration: InputDecoration(
+                                  labelText: 'Search brand / product / SKU',
+                                  hintText:
+                                      'e.g. Alfa  ·  Honda  ·  Air Filter',
+                                  prefixIcon:
+                                      const Icon(Icons.search, size: 18),
+                                  isDense: true,
+                                  border: const OutlineInputBorder(),
+                                  suffixIcon: _searchCtrl.text.isEmpty
+                                      ? null
+                                      : IconButton(
+                                          icon:
+                                              const Icon(Icons.clear, size: 16),
+                                          onPressed: () => _searchCtrl.clear(),
+                                        ),
+                                ),
                               ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'markup',
-                                  child: Text('Markup on cost'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'margin',
-                                  child: Text('Margin on price'),
-                                ),
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => _method = v ?? 'markup'),
                             ),
-                          ),
-                          SizedBox(
-                            width: 180,
-                            child: DropdownButtonFormField<String>(
-                              value: _title,
-                              isDense: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Document title',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'Price List',
-                                  child: Text('Price List'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'Cost Sheet',
-                                  child: Text('Cost Sheet'),
-                                ),
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => _title = v ?? 'Price List'),
-                            ),
-                          ),
-                          ElevatedButton.icon(
-                            onPressed: (rows.isEmpty && _snap == null)
-                                ? null
-                                : _generatePdf,
-                            icon: const Icon(
-                              Icons.picture_as_pdf_outlined,
-                              size: 18,
-                            ),
-                            label: const Text('PDF / Print'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primary,
-                              foregroundColor: Colors.white,
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: (rows.isEmpty && _snap == null)
-                                ? null
-                                : _exportExcel,
-                            icon: const Icon(
-                              Icons.table_view_outlined,
-                              size: 18,
-                            ),
-                            label: const Text('Excel'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF1D6F42),
-                            ),
-                          ),
-                          if (_snap == null && _editing == null)
                             OutlinedButton.icon(
-                              onPressed: rows.isEmpty ? null : _save,
+                              onPressed: _pickProducts,
+                              icon: const Icon(Icons.checklist_rtl, size: 18),
+                              label: Text(
+                                _pickedIds.isEmpty
+                                    ? 'Choose specific products…'
+                                    : 'Chosen: ${_pickedIds.length}',
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppTheme.primary,
+                              ),
+                            ),
+                            if (_pickedIds.isNotEmpty)
+                              TextButton.icon(
+                                onPressed: () =>
+                                    setState(() => _pickedIds.clear()),
+                                icon: const Icon(Icons.close, size: 15),
+                                label: const Text('Use all filtered instead'),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: 150,
+                              child: TextField(
+                                controller: _marginCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(
+                                  labelText: 'Margin %',
+                                  hintText: '15',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                  suffixText: '%',
+                                ),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 220,
+                              child: DropdownButtonFormField<String>(
+                                value: _source,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Source of cost',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'purchase',
+                                    child: Text('Purchase (cost price)'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'selling',
+                                    child: Text('Selling (selling price)'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'bom',
+                                    child: Text('BoM (recipe roll-up)'),
+                                  ),
+                                ],
+                                onChanged: (v) async {
+                                  setState(() => _source = v ?? 'purchase');
+                                  // Load the recipe costs straight away, so the table shows
+                                  // BoM rates now (not purchase cost until the PDF is made).
+                                  if (_source == 'bom') {
+                                    await _ensureBomRates();
+                                    if (mounted) setState(() {});
+                                  }
+                                },
+                              ),
+                            ),
+                            SizedBox(
+                              width: 240,
+                              child: DropdownButtonFormField<String>(
+                                value: _method,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Costing method',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'markup',
+                                    child: Text('Markup on cost'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'margin',
+                                    child: Text('Margin on price'),
+                                  ),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => _method = v ?? 'markup'),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 180,
+                              child: DropdownButtonFormField<String>(
+                                value: _title,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Document title',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'Price List',
+                                    child: Text('Price List'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'Cost Sheet',
+                                    child: Text('Cost Sheet'),
+                                  ),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => _title = v ?? 'Price List'),
+                              ),
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: (rows.isEmpty && _snap == null)
+                                  ? null
+                                  : _generatePdf,
                               icon: const Icon(
-                                Icons.bookmark_add_outlined,
+                                Icons.picture_as_pdf_outlined,
                                 size: 18,
                               ),
-                              label: const Text('Save'),
+                              label: const Text('PDF / Print'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primary,
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: (rows.isEmpty && _snap == null)
+                                  ? null
+                                  : _exportExcel,
+                              icon: const Icon(
+                                Icons.table_view_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Excel'),
                               style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF1D6F42),
+                              ),
+                            ),
+                            if (_snap == null && _editing == null)
+                              OutlinedButton.icon(
+                                onPressed: rows.isEmpty ? null : _save,
+                                icon: const Icon(
+                                  Icons.bookmark_add_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Save'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF3730A3),
+                                ),
+                              ),
+                            OutlinedButton.icon(
+                              onPressed: (rows.isEmpty && _snap == null)
+                                  ? null
+                                  : _toQuotation,
+                              icon: const Icon(
+                                Icons.request_quote_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('To Quotation'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF0F766E),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _openSaved,
+                              icon: const Icon(
+                                Icons.bookmarks_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Saved'),
+                              style: TextButton.styleFrom(
                                 foregroundColor: const Color(0xFF3730A3),
                               ),
                             ),
-                          OutlinedButton.icon(
-                            onPressed: (rows.isEmpty && _snap == null)
-                                ? null
-                                : _toQuotation,
-                            icon: const Icon(
-                              Icons.request_quote_outlined,
-                              size: 18,
-                            ),
-                            label: const Text('To Quotation'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F766E),
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _openSaved,
-                            icon: const Icon(
-                              Icons.bookmarks_outlined,
-                              size: 18,
-                            ),
-                            label: const Text('Saved'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: const Color(0xFF3730A3),
+                          ],
+                        ),
+                        if (_snap == null) ...[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _remarksCtrl,
+                            minLines: 1,
+                            maxLines: 5,
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Remarks / terms (optional)',
+                              hintText:
+                                  'e.g. Prices valid till 31 Oct · Ex-factory Lahore · 50% advance, balance on delivery',
+                              helperText:
+                                  'Printed at the end of the PDF and Excel only when filled in.',
+                              isDense: true,
+                              border: OutlineInputBorder(),
                             ),
                           ),
                         ],
-                      ),
-                      if (_snap == null) ...[
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _remarksCtrl,
-                          minLines: 1,
-                          maxLines: 5,
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Remarks / terms (optional)',
-                            hintText: 'e.g. Prices valid till 31 Oct · Ex-factory Lahore · 50% advance, balance on delivery',
-                            helperText: 'Printed at the end of the PDF and Excel only when filled in.',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                if (_snap == null && _editing != null) _editingBanner(),
-                if (_snap != null)
-                  _snapBanner()
-                else
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    children: [
-                      Text(
-                        '${rows.length} product(s)  ·  Rate = $_sourceLabel, ${_qty.format(_margin)}% ($_methodLabel)'
-                        '  ·  tap a rate to edit it',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      if (_excluded.isNotEmpty)
-                        TextButton.icon(
-                          onPressed: () => setState(_excluded.clear),
-                          icon: const Icon(Icons.undo, size: 15),
-                          label: Text(
-                            'Restore ${_excluded.length} removed',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          style: TextButton.styleFrom(
-                            foregroundColor: const Color(0xFF3730A3),
-                            visualDensity: VisualDensity.compact,
+                  const SizedBox(height: 10),
+                  if (_snap == null && _editing != null) _editingBanner(),
+                  if (_snap != null)
+                    _snapBanner()
+                  else
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      children: [
+                        Text(
+                          '${rows.length} product(s)  ·  Rate = $_sourceLabel, ${_qty.format(_margin)}% ($_methodLabel)'
+                          '  ·  tap a rate to edit it',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondary,
                           ),
                         ),
-                      if (_override.isNotEmpty || _pf.isNotEmpty)
-                        TextButton.icon(
-                          onPressed: () => setState(() {
-                            _override.clear();
-                            _pf.clear();
-                          }),
-                          icon: const Icon(Icons.restart_alt, size: 15),
-                          label: Text(
-                            'Reset ${_override.length + _pf.length} edited rate${_override.length + _pf.length == 1 ? '' : 's'}',
-                            style: const TextStyle(fontSize: 12),
+                        if (_excluded.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () => setState(_excluded.clear),
+                            icon: const Icon(Icons.undo, size: 15),
+                            label: Text(
+                              'Restore ${_excluded.length} removed',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFF3730A3),
+                              visualDensity: VisualDensity.compact,
+                            ),
                           ),
-                          style: TextButton.styleFrom(
-                            foregroundColor: const Color(0xFFB45309),
-                            visualDensity: VisualDensity.compact,
+                        if (_override.isNotEmpty || _pf.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () => setState(() {
+                              _override.clear();
+                              _pf.clear();
+                            }),
+                            icon: const Icon(Icons.restart_alt, size: 15),
+                            label: Text(
+                              'Reset ${_override.length + _pf.length} edited rate${_override.length + _pf.length == 1 ? '' : 's'}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFFB45309),
+                              visualDensity: VisualDensity.compact,
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                const SizedBox(height: 8),
-                Expanded(child: _preview(_outLines, mobile)),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+                  _preview(_outLines, mobile),
+                ],
               ],
-            ],
+            ),
           ),
         );
       },
@@ -2835,13 +2829,17 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         border: Border.all(color: AppTheme.border),
       ),
       child: rows.isEmpty
-          ? const Center(
-              child: Text(
-                'No products match the selected groups.',
-                style: TextStyle(color: AppTheme.textSecondary),
+          ? const SizedBox(
+              height: 200,
+              child: Center(
+                child: Text(
+                  'No products match the selected groups.',
+                  style: TextStyle(color: AppTheme.textSecondary),
+                ),
               ),
             )
           : Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -2880,103 +2878,77 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                   ),
                 ),
                 const Divider(height: 1),
-                Expanded(
-                  child: ListView.separated(
-                    itemCount: rows.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final p = rows[i];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 9,
-                        ),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 40,
-                              child: Text(
-                                '${i + 1}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.textSecondary,
-                                ),
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: rows.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final p = rows[i];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 40,
+                            child: Text(
+                              '${i + 1}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary,
                               ),
                             ),
-                            SizedBox(
-                              width: 80,
-                              child: Text(
-                                p.sku,
-                                style: const TextStyle(fontSize: 12),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                          ),
+                          SizedBox(
+                            width: 80,
+                            child: Text(
+                              p.sku,
+                              style: const TextStyle(fontSize: 12),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            Expanded(
-                              child: Builder(
-                                builder: (_) {
-                                  final name = Text(
-                                    p.name,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                          ),
+                          Expanded(
+                            child: Builder(
+                              builder: (_) {
+                                final name = Text(
+                                  p.name,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                );
+                                // BoM chosen but this product has no active recipe → its
+                                // purchase cost is used instead. Say so, don't hide it.
+                                final srcUsed = p.edited
+                                    ? _source
+                                    : (_pf[p.productId]?.source ?? _source);
+                                if (live &&
+                                    srcUsed == 'bom' &&
+                                    _bomLoaded &&
+                                    !_bomRate.containsKey(p.productId)) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      name,
+                                      const SizedBox(height: 2),
+                                      const Text(
+                                        'No active BoM for this product — rate is from its purchase cost',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFFB91C1C),
+                                        ),
+                                      ),
+                                    ],
                                   );
-                                  // BoM chosen but this product has no active recipe → its
-                                  // purchase cost is used instead. Say so, don't hide it.
-                                  final srcUsed = p.edited
-                                      ? _source
-                                      : (_pf[p.productId]?.source ?? _source);
-                                  if (live &&
-                                      srcUsed == 'bom' &&
-                                      _bomLoaded &&
-                                      !_bomRate.containsKey(p.productId)) {
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        name,
-                                        const SizedBox(height: 2),
-                                        const Text(
-                                          'No active BoM for this product — rate is from its purchase cost',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: Color(0xFFB91C1C),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  }
-                                  if (!p.edited && p.fx != null) {
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        name,
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          _fxNote(p.fx!, p.rate),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: Color(0xFF1D4ED8),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  }
-                                  if (!p.edited) return name;
-                                  // Manually quoted: show what that rate works out to vs the formula.
-                                  final src = live ? byId[p.productId] : null;
-                                  final basis = src != null
-                                      ? _quoteBasis(src, p.rate)
-                                      : (_snap != null
-                                            ? _savedBasis(p, _snap!)
-                                            : null);
-                                  if (basis == null) return name;
+                                }
+                                if (!p.edited && p.fx != null) {
                                   return Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -2984,114 +2956,138 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                       name,
                                       const SizedBox(height: 2),
                                       Text(
-                                        basis,
+                                        _fxNote(p.fx!, p.rate),
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: 11,
-                                          color: Color(0xFF92400E),
+                                          color: Color(0xFF1D4ED8),
                                         ),
                                       ),
                                     ],
                                   );
-                                },
-                              ),
-                            ),
-                            SizedBox(
-                              width: 60,
-                              child: Text(
-                                p.uom,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.textSecondary,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                            SizedBox(
-                              width: 110,
-                              child: Builder(
-                                builder: (_) {
-                                  final edited = p.edited || p.fx != null;
-                                  final src = byId[p.productId];
-                                  return InkWell(
-                                    onTap: (live && src != null)
-                                        ? () => _editRate(src)
-                                        : null,
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: edited
-                                            ? const Color(0xFFFFF7E6)
-                                            : null,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(
-                                          color: edited
-                                              ? const Color(0xFFF5C26B)
-                                              : (live
-                                                    ? AppTheme.border
-                                                    : Colors.transparent),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.end,
-                                        children: [
-                                          if (live || edited)
-                                            Icon(
-                                              edited
-                                                  ? Icons.edit
-                                                  : Icons.edit_outlined,
-                                              size: 11,
-                                              color: edited
-                                                  ? const Color(0xFFB45309)
-                                                  : AppTheme.textSecondary,
-                                            ),
-                                          const SizedBox(width: 4),
-                                          Flexible(
-                                            child: Text(
-                                              _qty.format(p.rate),
-                                              textAlign: TextAlign.right,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: edited
-                                                    ? const Color(0xFF7C4A03)
-                                                    : AppTheme.textPrimary,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                                }
+                                if (!p.edited) return name;
+                                // Manually quoted: show what that rate works out to vs the formula.
+                                final src = live ? byId[p.productId] : null;
+                                final basis = src != null
+                                    ? _quoteBasis(src, p.rate)
+                                    : (_snap != null
+                                        ? _savedBasis(p, _snap!)
+                                        : null);
+                                if (basis == null) return name;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    name,
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      basis,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF92400E),
                                       ),
                                     ),
-                                  );
-                                },
-                              ),
+                                  ],
+                                );
+                              },
                             ),
-                            SizedBox(
-                              width: 36,
-                              child: IconButton(
-                                tooltip: 'Remove this line',
-                                padding: EdgeInsets.zero,
-                                iconSize: 17,
-                                visualDensity: VisualDensity.compact,
-                                icon: const Icon(
-                                  Icons.close,
-                                  color: AppTheme.textSecondary,
-                                ),
-                                onPressed: () => _removeLine(i, p),
+                          ),
+                          SizedBox(
+                            width: 60,
+                            child: Text(
+                              p.uom,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary,
                               ),
+                              textAlign: TextAlign.center,
                             ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
+                          ),
+                          SizedBox(
+                            width: 110,
+                            child: Builder(
+                              builder: (_) {
+                                final edited = p.edited || p.fx != null;
+                                final src = byId[p.productId];
+                                return InkWell(
+                                  onTap: (live && src != null)
+                                      ? () => _editRate(src)
+                                      : null,
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: edited
+                                          ? const Color(0xFFFFF7E6)
+                                          : null,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: edited
+                                            ? const Color(0xFFF5C26B)
+                                            : (live
+                                                ? AppTheme.border
+                                                : Colors.transparent),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        if (live || edited)
+                                          Icon(
+                                            edited
+                                                ? Icons.edit
+                                                : Icons.edit_outlined,
+                                            size: 11,
+                                            color: edited
+                                                ? const Color(0xFFB45309)
+                                                : AppTheme.textSecondary,
+                                          ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            _qty.format(p.rate),
+                                            textAlign: TextAlign.right,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: edited
+                                                  ? const Color(0xFF7C4A03)
+                                                  : AppTheme.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 36,
+                            child: IconButton(
+                              tooltip: 'Remove this line',
+                              padding: EdgeInsets.zero,
+                              iconSize: 17,
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.close,
+                                color: AppTheme.textSecondary,
+                              ),
+                              onPressed: () => _removeLine(i, p),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
