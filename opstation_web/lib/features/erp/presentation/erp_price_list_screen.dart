@@ -2015,7 +2015,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     }
   }
 
-  Widget _snapBanner() {
+  Widget _snapBanner(bool mobile) {
     final s = _snap!;
     final st = Map<String, dynamic>.from(s['settings'] as Map? ?? {});
     final when = DateTime.tryParse('${s['created_at']}')?.toLocal();
@@ -2028,11 +2028,17 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFFC7D2FE)),
       ),
-      child: Row(
+      child: Flex(
+        direction: mobile ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment:
+            mobile ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
         children: [
-          const Icon(Icons.bookmark, size: 20, color: Color(0xFF3730A3)),
-          const SizedBox(width: 10),
-          Expanded(
+          if (!mobile) ...[
+            const Icon(Icons.bookmark, size: 20, color: Color(0xFF3730A3)),
+            const SizedBox(width: 10),
+          ],
+          Flexible(
+            fit: mobile ? FlexFit.loose : FlexFit.tight,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -2067,19 +2073,26 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
               ],
             ),
           ),
-          OutlinedButton.icon(
-            onPressed: _loading ? null : _editSnap,
-            icon: const Icon(Icons.edit_outlined, size: 16),
-            label: const Text('Edit'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF3730A3),
-            ),
-          ),
-          const SizedBox(width: 4),
-          TextButton.icon(
-            onPressed: () => setState(() => _snap = null),
-            icon: const Icon(Icons.close, size: 16),
-            label: const Text('Back to generator'),
+          if (mobile) const SizedBox(height: 8),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _loading ? null : _editSnap,
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Edit'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF3730A3),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() => _snap = null),
+                icon: const Icon(Icons.close, size: 16),
+                label: const Text('Back to generator'),
+              ),
+            ],
           ),
         ],
       ),
@@ -2435,6 +2448,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     return LayoutBuilder(
       builder: (context, c) {
         final mobile = c.maxWidth < 640;
+        // Width inside the controls card on a phone (page padding + card padding + border).
+        final avail = (c.maxWidth - 32 - 28 - 2).clamp(120.0, 1040.0);
         return Container(
           color: AppTheme.background,
           padding: EdgeInsets.all(mobile ? 16 : 28),
@@ -2573,7 +2588,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             SizedBox(
-                              width: 150,
+                              width: mobile ? avail : 150,
                               child: TextField(
                                 controller: _marginCtrl,
                                 keyboardType:
@@ -2591,8 +2606,9 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                               ),
                             ),
                             SizedBox(
-                              width: 220,
+                              width: mobile ? avail : 220,
                               child: DropdownButtonFormField<String>(
+                                isExpanded: true,
                                 value: _source,
                                 isDense: true,
                                 decoration: const InputDecoration(
@@ -2626,8 +2642,9 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                               ),
                             ),
                             SizedBox(
-                              width: 240,
+                              width: mobile ? avail : 240,
                               child: DropdownButtonFormField<String>(
+                                isExpanded: true,
                                 value: _method,
                                 isDense: true,
                                 decoration: const InputDecoration(
@@ -2650,8 +2667,9 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                               ),
                             ),
                             SizedBox(
-                              width: 180,
+                              width: mobile ? avail : 180,
                               child: DropdownButtonFormField<String>(
+                                isExpanded: true,
                                 value: _title,
                                 isDense: true,
                                 decoration: const InputDecoration(
@@ -2762,7 +2780,7 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                   const SizedBox(height: 10),
                   if (_snap == null && _editing != null) _editingBanner(),
                   if (_snap != null)
-                    _snapBanner()
+                    _snapBanner(mobile)
                   else
                     Wrap(
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -2818,6 +2836,27 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     );
   }
 
+  /// On a phone the Sr.# / SKU / UOM columns are folded into a small line under the name.
+  Widget _withMeta(bool mobile, _Line p, Widget main) {
+    if (!mobile) return main;
+    final meta = [
+      if (p.sku.isNotEmpty) p.sku,
+      if (p.uom.isNotEmpty) p.uom,
+    ].join(' · ');
+    if (meta.isEmpty) return main;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        main,
+        const SizedBox(height: 2),
+        Text(
+          meta,
+          style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+        ),
+      ],
+    );
+  }
+
   Widget _preview(List<_Line> rows, bool mobile) {
     final live = _snap == null;
     final byId = live ? {for (final p in _rows) p.id: p} : const <String, _P>{};
@@ -2853,27 +2892,35 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                     ),
                   ),
                   child: Row(
-                    children: const [
-                      SizedBox(width: 40, child: Text('Sr.#', style: _hs)),
-                      SizedBox(width: 80, child: Text('SKU', style: _hs)),
-                      Expanded(child: Text('Product Name', style: _hs)),
-                      SizedBox(
-                        width: 60,
+                    children: [
+                      if (!mobile) ...const [
+                        SizedBox(width: 40, child: Text('Sr.#', style: _hs)),
+                        SizedBox(width: 80, child: Text('SKU', style: _hs)),
+                      ],
+                      Expanded(
                         child: Text(
-                          'UOM',
+                          mobile ? 'Product' : 'Product Name',
                           style: _hs,
-                          textAlign: TextAlign.center,
                         ),
                       ),
+                      if (!mobile)
+                        const SizedBox(
+                          width: 60,
+                          child: Text(
+                            'UOM',
+                            style: _hs,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                       SizedBox(
-                        width: 110,
-                        child: Text(
+                        width: mobile ? 96 : 110,
+                        child: const Text(
                           'Rate',
                           style: _hs,
                           textAlign: TextAlign.right,
                         ),
                       ),
-                      SizedBox(width: 36),
+                      const SizedBox(width: 36),
                     ],
                   ),
                 ),
@@ -2886,69 +2933,101 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                   itemBuilder: (_, i) {
                     final p = rows[i];
                     return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: mobile ? 10 : 16,
                         vertical: 9,
                       ),
                       child: Row(
                         children: [
-                          SizedBox(
-                            width: 40,
-                            child: Text(
-                              '${i + 1}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.textSecondary,
+                          if (!mobile)
+                            SizedBox(
+                              width: 40,
+                              child: Text(
+                                '${i + 1}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textSecondary,
+                                ),
                               ),
                             ),
-                          ),
-                          SizedBox(
-                            width: 80,
-                            child: Text(
-                              p.sku,
-                              style: const TextStyle(fontSize: 12),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          if (!mobile)
+                            SizedBox(
+                              width: 80,
+                              child: Text(
+                                p.sku,
+                                style: const TextStyle(fontSize: 12),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
                           Expanded(
-                            child: Builder(
-                              builder: (_) {
-                                final name = Text(
-                                  p.name,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                );
-                                // BoM chosen but this product has no active recipe → its
-                                // purchase cost is used instead. Say so, don't hide it.
-                                final srcUsed = p.edited
-                                    ? _source
-                                    : (_pf[p.productId]?.source ?? _source);
-                                if (live &&
-                                    srcUsed == 'bom' &&
-                                    _bomLoaded &&
-                                    !_bomRate.containsKey(p.productId)) {
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      name,
-                                      const SizedBox(height: 2),
-                                      const Text(
-                                        'No active BoM for this product — rate is from its purchase cost',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Color(0xFFB91C1C),
-                                        ),
-                                      ),
-                                    ],
+                            child: _withMeta(
+                              mobile,
+                              p,
+                              Builder(
+                                builder: (_) {
+                                  final name = Text(
+                                    p.name,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    maxLines: mobile ? 2 : 1,
+                                    overflow: TextOverflow.ellipsis,
                                   );
-                                }
-                                if (!p.edited && p.fx != null) {
+                                  // BoM chosen but this product has no active recipe → its
+                                  // purchase cost is used instead. Say so, don't hide it.
+                                  final srcUsed = p.edited
+                                      ? _source
+                                      : (_pf[p.productId]?.source ?? _source);
+                                  if (live &&
+                                      srcUsed == 'bom' &&
+                                      _bomLoaded &&
+                                      !_bomRate.containsKey(p.productId)) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        name,
+                                        const SizedBox(height: 2),
+                                        const Text(
+                                          'No active BoM for this product — rate is from its purchase cost',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFFB91C1C),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  }
+                                  if (!p.edited && p.fx != null) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        name,
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          _fxNote(p.fx!, p.rate),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  }
+                                  if (!p.edited) return name;
+                                  // Manually quoted: show what that rate works out to vs the formula.
+                                  final src = live ? byId[p.productId] : null;
+                                  final basis = src != null
+                                      ? _quoteBasis(src, p.rate)
+                                      : (_snap != null
+                                          ? _savedBasis(p, _snap!)
+                                          : null);
+                                  if (basis == null) return name;
                                   return Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -2956,58 +3035,34 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                       name,
                                       const SizedBox(height: 2),
                                       Text(
-                                        _fxNote(p.fx!, p.rate),
+                                        basis,
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: 11,
-                                          color: Color(0xFF1D4ED8),
+                                          color: Color(0xFF92400E),
                                         ),
                                       ),
                                     ],
                                   );
-                                }
-                                if (!p.edited) return name;
-                                // Manually quoted: show what that rate works out to vs the formula.
-                                final src = live ? byId[p.productId] : null;
-                                final basis = src != null
-                                    ? _quoteBasis(src, p.rate)
-                                    : (_snap != null
-                                        ? _savedBasis(p, _snap!)
-                                        : null);
-                                if (basis == null) return name;
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    name,
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      basis,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Color(0xFF92400E),
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                          SizedBox(
-                            width: 60,
-                            child: Text(
-                              p.uom,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.textSecondary,
+                                },
                               ),
-                              textAlign: TextAlign.center,
                             ),
                           ),
+                          if (!mobile)
+                            SizedBox(
+                              width: 60,
+                              child: Text(
+                                p.uom,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textSecondary,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
                           SizedBox(
-                            width: 110,
+                            width: mobile ? 96 : 110,
                             child: Builder(
                               builder: (_) {
                                 final edited = p.edited || p.fx != null;
