@@ -34,6 +34,7 @@ class _ErpCustomerBalanceReportScreenState
   String _span = '3M'; // '3M' | '3W'
   String? _routeFilter;
   String? _groupFilter;
+  String? _categoryFilter; // null = all, '__none__' = customers with no category
   String? _salespersonFilter;
   String? _branchFilter;
   String _statusFilter = 'active'; // active | inactive | all
@@ -41,6 +42,8 @@ class _ErpCustomerBalanceReportScreenState
 
   List<Map<String, dynamic>> _routes = [];
   List<String> _groups = [];
+  List<String> _categories = [];
+  Map<String, String> _catById = {}; // customer id -> category (only those that have one)
   List<Map<String, dynamic>> _salespeople = []; // {id, name}
   Map<String, Set<String>> _routeToSalespeople = {};
   bool _loadingMeta = true;
@@ -76,7 +79,7 @@ class _ErpCustomerBalanceReportScreenState
   void _openLedger(String customerId) {
     try {
       html.window.sessionStorage[_kBack] = jsonEncode({
-        'asOf': _asOf.toIso8601String(), 'span': _span, 'route': _routeFilter, 'group': _groupFilter,
+        'asOf': _asOf.toIso8601String(), 'span': _span, 'route': _routeFilter, 'group': _groupFilter, 'cat': _categoryFilter,
         'sp': _salespersonFilter, 'branch': _branchFilter, 'status': _statusFilter,
         'sortKey': _sortKey, 'sortAsc': _sortAsc, 'showZero': _showZero, 'search': _search,
         'loaded': _loaded, 'scroll': _scroll.hasClients ? _scroll.offset : 0.0,
@@ -95,6 +98,7 @@ class _ErpCustomerBalanceReportScreenState
       _span = (m['span'] as String?) ?? _span;
       _routeFilter = m['route'] as String?;
       _groupFilter = m['group'] as String?;
+      _categoryFilter = m['cat'] as String?;
       _salespersonFilter = m['sp'] as String?;
       _branchFilter = m['branch'] as String?;
       _statusFilter = (m['status'] as String?) ?? _statusFilter;
@@ -170,6 +174,25 @@ class _ErpCustomerBalanceReportScreenState
       }
       final groupList = groupSet.toList()..sort();
 
+      // Customer categories (customers.category): read page by page, so a long
+      // customer list is not cut at 1,000.
+      final catById = <String, String>{};
+      for (var from = 0;; from += 1000) {
+        final page = await client
+            .from('customers')
+            .select('id, category')
+            .eq('org_id', orgId)
+            .order('id')
+            .range(from, from + 999);
+        for (final c in page as List) {
+          final cat = (c['category'] as String?)?.trim() ?? '';
+          if (cat.isNotEmpty) catById[c['id'] as String] = cat;
+        }
+        if ((page as List).length < 1000) break;
+      }
+      final catList = catById.values.toSet().toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
       // Collection-columns toggle.
       final cfg = await client
           .from('app_config')
@@ -188,6 +211,8 @@ class _ErpCustomerBalanceReportScreenState
           _routeToSalespeople = r2sp;
           _salespeople = salespeople;
           _groups = groupList;
+          _categories = catList;
+          _catById = catById;
           _collectionCols = coll;
           _loadingMeta = false;
         });
@@ -240,6 +265,13 @@ class _ErpCustomerBalanceReportScreenState
     if (_statusFilter == 'active') return active;
     if (_statusFilter == 'inactive') return !active;
     return true;
+  }
+
+  bool _passesCategory(Map<String, dynamic> row) {
+    if (_categoryFilter == null) return true;
+    final cat = _catById['${row['customer_id']}'];
+    if (_categoryFilter == '__none__') return cat == null;
+    return cat == _categoryFilter;
   }
 
   bool _passesGroup(Map<String, dynamic> row) {
@@ -310,7 +342,8 @@ class _ErpCustomerBalanceReportScreenState
         rawGroups.add({'name': name, 'rows': rows});
       }
 
-      bool custOk(Map<String, dynamic> row) => _passesStatus(row) && _passesGroup(row);
+      bool custOk(Map<String, dynamic> row) =>
+          _passesStatus(row) && _passesGroup(row) && _passesCategory(row);
 
       final routesToShow = _routes.where((r) {
         if (_routeFilter != null && r['id'] != _routeFilter) return false;
@@ -650,6 +683,16 @@ class _ErpCustomerBalanceReportScreenState
                         ..._groups.map((g) => (g as String?, g)),
                       ],
                       onChanged: (v) => setState(() => _groupFilter = v),
+                    )),
+                    _field('Customer Category', _searchableDropdown<String?>(
+                      width: 190,
+                      value: _categoryFilter,
+                      options: <(String?, String)>[
+                        (null, 'All categories'),
+                        ..._categories.map((c) => (c as String?, c)),
+                        ('__none__', '(No category)'),
+                      ],
+                      onChanged: (v) => setState(() => _categoryFilter = v),
                     )),
                     _field('Salesperson', _searchableDropdown<String?>(
                       width: 180,
