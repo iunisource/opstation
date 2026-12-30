@@ -845,7 +845,6 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       // ── INSERT path ──────────────────────────────────────────────────────
       // Batch product inserts; collect stock rows and opening-stock lines, then
       // batch the stock inserts too.
-      const chunk = 200;
       final productRows = <Map<String, dynamic>>[];
       final stockRows = <Map<String, dynamic>>[];
       for (var i = 0; i < rows.length; i++) {
@@ -875,22 +874,47 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
           });
         }
       }
-      // Insert products in chunks (progress tracks this, the main cost).
-      for (var start = 0; start < productRows.length; start += chunk) {
-        final end = (start + chunk < productRows.length) ? start + chunk : productRows.length;
-        final slice = productRows.sublist(start, end);
+      // Insert products in chunks (progress tracks this, the main cost). Chunks go
+      // up in small parallel waves; a chunk that fails is retried in small
+      // concurrent groups, and anything still failing is tried once more on its
+      // own (that also settles rare clashes between parallel barcode numbers).
+      String errText(Object e) => e is PostgrestException ? '${e.message}${e.code == null ? '' : ' (${e.code})'}' : e.toString().split('\n').first;
+      Future<void> insertSlice(List<Map<String, dynamic>> slice) async {
         try {
           await client.from('products').insert(slice);
           success += slice.length;
-        } catch (_) {
-          for (final p in slice) {
-            try { await client.from('products').insert(p); success++; } catch (e) {
-              failed++;
-              firstError ??= e is PostgrestException ? '${e.message}${e.code == null ? '' : ' (${e.code})'}' : e.toString().split('\n').first;
-            }
+          return;
+        } catch (_) {}
+        final retry = <Map<String, dynamic>>[];
+        for (var i = 0; i < slice.length; i += 8) {
+          final grp = slice.sublist(i, (i + 8 < slice.length) ? i + 8 : slice.length);
+          await Future.wait(grp.map((p) async {
+            try { await client.from('products').insert(p); success++; } catch (_) { retry.add(p); }
+          }));
+        }
+        for (final p in retry) {
+          try { await client.from('products').insert(p); success++; } catch (e) {
+            failed++;
+            firstError ??= errText(e);
           }
         }
-        onProgress?.call(end, totalRows);
+      }
+      const chunkSize = 100;
+      const parallel = 3;
+      var doneRows = 0;
+      for (var start = 0; start < productRows.length; start += chunkSize * parallel) {
+        final futures = <Future<void>>[];
+        var end = start;
+        for (var k = 0; k < parallel; k++) {
+          final s0 = start + k * chunkSize;
+          if (s0 >= productRows.length) break;
+          final e0 = (s0 + chunkSize < productRows.length) ? s0 + chunkSize : productRows.length;
+          futures.add(insertSlice(productRows.sublist(s0, e0)));
+          end = e0;
+        }
+        await Future.wait(futures);
+        doneRows = end;
+        onProgress?.call(doneRows, totalRows);
       }
       // Insert branch stock allocations in chunks (best-effort).
       for (var start = 0; start < stockRows.length; start += 500) {
