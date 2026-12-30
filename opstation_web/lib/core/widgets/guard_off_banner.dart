@@ -36,8 +36,7 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
       var scope = 'all main groups';
       if (raw.startsWith('[')) {
         final l = (jsonDecode(raw) as List).map((e) => '$e').toList();
-        if (l.isEmpty) return; // nothing ticked: still fully blocked
-        scope = l.length <= 3 ? l.join(', ') : '${l.length} main groups';
+        scope = l.isEmpty ? '' : (l.length <= 3 ? l.join(', ') : '${l.length} main groups');
       }
       if (mounted) setState(() => _scope = scope);
     } catch (_) {}
@@ -47,6 +46,7 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
   Widget build(BuildContext context) {
     final scope = _scope;
     if (scope == null) return const SizedBox.shrink();
+    final none = scope.isEmpty;
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Container(
@@ -61,8 +61,11 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Safety guard is OFF: Delivery Orders can go out without stock ($scope). '
-              'Stock can go negative. Turn it off when you no longer need it.',
+              none
+                  ? 'Stock guard setting is ON but no main group is selected, so Delivery Orders are still blocked without stock. '
+                      'Pick the groups, or turn the setting off.'
+                  : 'Safety guard is OFF: Delivery Orders can go out without stock ($scope). '
+                      'Stock can go negative. Turn it off when you no longer need it.',
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
             ),
           ),
