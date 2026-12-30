@@ -69,6 +69,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     if (!widget.crmMode && _customerSuperviseEnabled) 'supervise_pending': 'Supervision pending',
     if (!widget.crmMode && (_reviewPendingIds.isNotEmpty || _missingFilter == 'review_pending'))
       'review_pending': 'Changes to review (${_reviewPendingIds.length})',
+    if (!widget.crmMode && (_incPendingIds.isNotEmpty || _missingFilter == 'incentive_pending'))
+      'incentive_pending': 'Incentive change to supervise (${_incPendingIds.length})',
     if (!widget.crmMode && (_sharedLoc.isNotEmpty || _missingFilter == 'shared_location'))
       'shared_location': 'Same location as another customer (${_sharedLoc.length})',
     'all': 'All customers',
@@ -312,6 +314,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             return c['supervised_at'] == null; // not yet supervised
           case 'review_pending':
             return _reviewPendingIds.contains(c['id']); // edits / field locations to review
+          case 'incentive_pending':
+            return _incPendingIds.contains(c['id']); // instant-incentive change waiting for supervision
           case 'shared_location':
             return _sharedLoc.containsKey(c['id']); // same spot as another customer
           default:
@@ -559,6 +563,17 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                 side: BorderSide(color: AppTheme.danger.withOpacity(0.4)),
                 backgroundColor: AppTheme.danger.withOpacity(0.06),
                 onPressed: () { setState(() => _missingFilter = 'review_pending'); _filter(); },
+              ),
+            ],
+            if (!widget.crmMode && _incPendingIds.isNotEmpty && _missingFilter != 'incentive_pending') ...[
+              const SizedBox(width: 8),
+              ActionChip(
+                avatar: Icon(Icons.price_check_outlined, size: 16, color: Colors.amber.shade800),
+                label: Text('${_incPendingIds.length} incentive to supervise',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.amber.shade800)),
+                side: BorderSide(color: Colors.amber.shade700.withOpacity(0.5)),
+                backgroundColor: Colors.amber.shade700.withOpacity(0.08),
+                onPressed: () { setState(() => _missingFilter = 'incentive_pending'); _filter(); },
               ),
             ],
           ]),
@@ -818,6 +833,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                             Colors.amber.shade800),
                       ),
                     if (_reviewPendingIds.contains(c['id'])) _tag('Changes to review', AppTheme.danger, icon: Icons.circle),
+                    if (_incPendingIds.contains(c['id'])) _tag('Incentive change to supervise', Colors.amber.shade800),
                     if (_sharedLoc.containsKey(c['id']))
                       Tooltip(message: 'Same location as: ${_sharedLoc[c['id']]}',
                           child: _tag('Same location', Colors.deepOrange, icon: Icons.wrong_location_outlined)),
