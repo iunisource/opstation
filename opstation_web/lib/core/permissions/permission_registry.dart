@@ -176,6 +176,7 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('hr_attendance_review', 'Attendance Review', PermKind.report, '/hr/attendance-review'),
     PermItem('hr_attendance_kiosk', 'Attendance Kiosk', PermKind.report, '/hr/attendance-kiosk'),
     PermItem('hr_attendance_board', 'Attendance Board', PermKind.report, '/hr/attendance-board'),
+    PermItem('hr_closing_reports', 'Closing Reports', PermKind.report, '/hr/closing-reports'),
     PermItem('hr_leave', 'Leave', PermKind.doc, '/hr/leave'),
     PermItem('hr_payroll', 'Payroll', PermKind.doc, '/hr/payroll'),
   ]),

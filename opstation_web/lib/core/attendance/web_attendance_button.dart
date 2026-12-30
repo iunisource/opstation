@@ -12,6 +12,7 @@ import '../../features/auth/auth_controller.dart';
 import '../theme/app_theme.dart';
 import '../utils/friendly_error.dart';
 import '../format/time_format.dart';
+import 'closing_report_dialog.dart';
 
 /// Top-bar attendance button for ERP users (SQL 460, Admin Settings →
 /// "Web check-in on office Wi-Fi").
@@ -39,6 +40,8 @@ class _WebAttendanceButtonState extends ConsumerState<WebAttendanceButton> with 
   bool _busy = false;
   String? _orgId;
   String? _userId;
+  ClosingReportConfig _cr = ClosingReportConfig.off;
+  bool _crDone = false; // today's closing report has been sent
 
   SupabaseClient get _db => Supabase.instance.client;
 
@@ -76,9 +79,40 @@ class _WebAttendanceButtonState extends ConsumerState<WebAttendanceButton> with 
         _fetchedAt = DateTime.now();
       });
       _tick();
+      _refreshClosing();
     } catch (_) {
       // SQL 460 not run yet, or offline — stay hidden.
     }
+  }
+
+  Future<void> _refreshClosing() async {
+    final org = _orgId, uid = _userId;
+    if (org == null || uid == null || !_linked) return;
+    final cfg = await loadClosingReportConfig(org, uid);
+    var done = false;
+    if (cfg.applies && _day.isNotEmpty) done = (await loadMyClosingReport(org, _day)) != null;
+    if (mounted) setState(() { _cr = cfg; _crDone = done; });
+  }
+
+  Future<bool> _openClosingReport({bool mustSubmit = false}) async {
+    final org = _orgId;
+    if (org == null) return false;
+    final ok = await showClosingReportDialog(context,
+        orgId: org, day: _day, name: '${_s?['name'] ?? ''}', mustSubmit: mustSubmit);
+    if (ok && mounted) {
+      setState(() => _crDone = true);
+      _snack('Closing report sent');
+    }
+    return ok;
+  }
+
+  /// Check out, after the closing report when the manager made it required.
+  Future<void> _checkout() async {
+    if (_cr.applies && _cr.required && !_crDone) {
+      final sent = await _openClosingReport(mustSubmit: true);
+      if (!sent) return;
+    }
+    await _punch('out');
   }
 
   // ── this computer (for quiet screening of punches) ──────────────────────
@@ -362,12 +396,40 @@ class _WebAttendanceButtonState extends ConsumerState<WebAttendanceButton> with 
         ] else if (_out == null) ...[
           Text('Checked in at ${_fmt(_in)} · ${_worked()}', style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
           const SizedBox(height: 10),
-          btn('Check out', const Color(0xFFF59E0B), !_busy ? () { Navigator.pop(ctx); _punch('out'); } : null),
+          if (_cr.applies) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () { Navigator.pop(ctx); _openClosingReport(); },
+                icon: Icon(_crDone ? Icons.check_circle_outline : Icons.assignment_turned_in_outlined, size: 18),
+                label: Text(_crDone ? 'Closing report sent — edit' : 'Submit closing report',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12),
+                    foregroundColor: _crDone ? const Color(0xFF047857) : AppTheme.primary),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          btn('Check out', const Color(0xFFF59E0B), !_busy ? () { Navigator.pop(ctx); _checkout(); } : null),
           const SizedBox(height: 10),
         ] else ...[
           Text('Checked in at ${_fmt(_in)} · out at ${_fmt(_out)}. All done for today.',
               style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
           const SizedBox(height: 10),
+          if (_cr.applies) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () { Navigator.pop(ctx); _openClosingReport(); },
+                icon: Icon(_crDone ? Icons.check_circle_outline : Icons.assignment_turned_in_outlined, size: 18),
+                label: Text(_crDone ? 'Closing report sent — edit' : 'Submit closing report',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12),
+                    foregroundColor: _crDone ? const Color(0xFF047857) : AppTheme.primary),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
         ],
       ]),
     );
@@ -422,7 +484,7 @@ class _WebAttendanceButtonState extends ConsumerState<WebAttendanceButton> with 
       ),
     );
     if (choice == 'out') {
-      await _punch('out');
+      await _checkout();
     } else if (choice == 'dismiss') {
       _setMem('outDismiss', true);
     } else {

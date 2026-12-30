@@ -699,6 +699,26 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.damage_supervisors', 'Extra users allowed to supervise Damage Stock Vouchers'),
   ),
   _AdminToggle(
+    'org.closing_report_enabled',
+    'Closing report (from the attendance button)',
+    'When ON, the people picked below get a "Submit closing report" button in the attendance '
+        'popover after they check in: tasks done, pending items and tomorrow\'s plan. They can edit it '
+        'until the date changes. Reviewers see it under HR → Closing Reports. Only web users who '
+        'check in from the web (Web check-in) see the button.',
+    users: _UsersField('org.closing_report_users', 'Who submits a closing report', roles: ['erpUser'], emptyText: 'Nobody picked yet'),
+    choice: _ChoiceField('org.closing_report_mode', 'How strict', [
+      ('optional', 'Optional — missing reports are only flagged'),
+      ('required', 'Required — Check out waits for the report'),
+    ], 'optional'),
+  ),
+  _AdminToggle(
+    'org.closing_report_review_extra',
+    'Extra closing-report reviewers',
+    'Admins can always review closing reports. Turn this ON to also pick other people who may '
+        'read them (they also need the "Closing Reports" screen permission under HR).',
+    users: _UsersField('org.closing_report_reviewers', 'Can review closing reports', emptyText: 'Only admins review'),
+  ),
+  _AdminToggle(
     'org.do_allow_no_stock',
     'Allow Delivery Orders without stock',
     'When ON, a Delivery Order can be saved even if the branch does not have enough stock '
@@ -1430,6 +1450,8 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
   ]),
   _ToggleGroup('HR & Attendance', Icons.badge_outlined, [
     'org.web_checkin',
+    'org.closing_report_enabled',
+    'org.closing_report_review_extra',
   ]),
   _ToggleGroup('Assistant', Icons.hub_outlined, [
     'org.station_master_enabled',

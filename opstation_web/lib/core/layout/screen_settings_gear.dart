@@ -157,6 +157,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
   '/hr/attendance': _hr,
   '/hr/attendance-review': _hr,
   '/hr/attendance-board': _hr,
+  '/hr/closing-reports': _ScreenSettings('Closing reports', ['org.closing_report_enabled', 'org.closing_report_review_extra']),
   '/hr/attendance-kiosk': _hr,
   '/hr/employees': _hr,
   '/hr/leave': _hr,

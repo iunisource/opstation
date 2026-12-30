@@ -110,6 +110,7 @@ import '../../features/erp/presentation/erp_pdf_import_screen.dart' deferred as 
 import '../../features/erp/presentation/erp_stock_counts_screen.dart' deferred as _s992;
 import '../../features/erp/presentation/erp_item_lookup_screen.dart' deferred as _s993;
 import '../../features/erp/presentation/erp_balance_alert_overrides_screen.dart' deferred as _s994;
+import '../../features/hr/presentation/hr_closing_reports_screen.dart' deferred as _s995;
 import '../../features/erp/presentation/erp_field_orders_screen.dart' deferred as _s094;
 import '../../features/erp/presentation/erp_retailer_orders_screen.dart' deferred as _s095;
 import '../../features/erp/presentation/erp_npl_screen.dart' deferred as _sNpl;
@@ -588,6 +589,7 @@ final webRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/hr/setup', builder: (_, state) => _deferred('_s150', _s150.loadLibrary, () => _s150.HrSetupScreen(initialTab: state.uri.queryParameters['tab']))),
       GoRoute(path: '/hr/employee-attendance', builder: (_, state) => _deferred('_s031', _s031.loadLibrary, () => _s031.HrEmployeeAttendanceScreen(empId: state.uri.queryParameters['emp'] ?? ''))),
       GoRoute(path: '/hr/attendance', builder: (_, __) => _deferred('_s036', _s036.loadLibrary, () => _s036.HrAttendanceScreen())),
+      GoRoute(path: '/hr/closing-reports', builder: (_, __) => _deferred('_s995', _s995.loadLibrary, () => _s995.HrClosingReportsScreen())),
       GoRoute(path: '/hr/attendance-review', builder: (_, __) => _deferred('_s032', _s032.loadLibrary, () => _s032.HrAttendanceReviewScreen())),
       // These two screens existed and were registered in the permission registry
       // (so they rendered as menu items) but had no GoRoute — clicking them threw
@@ -994,6 +996,7 @@ final Map<String, Future<void> Function()> _allScreens = {
   '_s132': _s132.loadLibrary,
   '_s133': _s133.loadLibrary,
   '_s994': _s994.loadLibrary,
+  '_s995': _s995.loadLibrary,
   '_s134': _s134.loadLibrary,
   '_s135': _s135.loadLibrary,
   '_s136': _s136.loadLibrary,
