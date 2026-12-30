@@ -15,6 +15,7 @@ class GuardOffBanner extends ConsumerStatefulWidget {
 
 class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
   String? _scope; // null = guard is on (nothing to show)
+  String? _loadedFor;
 
   @override
   void initState() {
@@ -22,9 +23,18 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
     _load();
   }
 
+  // The signed-in user can arrive after this widget is built (invite / multi-org
+  // logins), so look again whenever the company changes.
+  void _maybeReload(WebUser? u) {
+    final id = u == null ? null : '${u.orgId}|${u.role.name}';
+    if (id == null || id == _loadedFor) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _load(); });
+  }
+
   Future<void> _load() async {
     final u = ref.read(currentUserProvider);
     if (u == null || u.orgId == null) return;
+    _loadedFor = '${u.orgId}|${u.role.name}';
     if (u.role != WebUserRole.masterAdmin && u.role != WebUserRole.superAdmin && u.role != WebUserRole.admin) return;
     try {
       final cfg = await Supabase.instance.client.from('app_config').select('key, value')
@@ -44,6 +54,7 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
 
   @override
   Widget build(BuildContext context) {
+    _maybeReload(ref.watch(currentUserProvider));
     final scope = _scope;
     if (scope == null) return const SizedBox.shrink();
     final none = scope.isEmpty;
