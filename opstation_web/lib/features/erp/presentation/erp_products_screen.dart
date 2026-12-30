@@ -959,6 +959,52 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     _load();
   }
 
+  /// The unit id for a picked value: an id already, or a name/abbreviation just typed in.
+  String? _uomIdFor(String? v) {
+    if (v == null) return null;
+    if (_uoms.any((u) => u['id'] == v)) return v;
+    final k = v.trim().toLowerCase();
+    final m = RegExp(r'^(.*?)\s*\((.+)\)\s*$').firstMatch(v.trim());
+    final nm = (m?.group(1) ?? v).trim().toLowerCase();
+    final ab = (m?.group(2) ?? v).trim().toLowerCase();
+    for (final u in _uoms) {
+      final un = '${u['name'] ?? ''}'.trim().toLowerCase();
+      final ua = '${u['abbreviation'] ?? ''}'.trim().toLowerCase();
+      if (un == k || ua == k || (un == nm && ua == ab)) return u['id'] as String;
+    }
+    return null;
+  }
+
+  /// Adds a Base UOM straight from the product form (Units of Measure list).
+  /// "Kilogram (kg)" gives name + abbreviation; a single word is used for both.
+  Future<bool> _addUom(String text) async {
+    final orgId = ref.read(currentUserProvider)?.orgId;
+    final t = text.trim();
+    if (orgId == null || t.isEmpty) return false;
+    if (_uomIdFor(t) != null) return true; // already exists; it just gets selected
+    final m = RegExp(r'^(.*?)\s*\((.+)\)\s*$').firstMatch(t);
+    final name = (m?.group(1) ?? t).trim();
+    final abbr = (m?.group(2) ?? t).trim();
+    if (name.isEmpty || abbr.isEmpty) return false;
+    final row = {
+      'id': 'uom_${DateTime.now().microsecondsSinceEpoch}',
+      'org_id': orgId, 'name': name, 'abbreviation': abbr,
+    };
+    try {
+      await Supabase.instance.client.from('uoms').insert(row);
+      if (mounted) {
+        setState(() {
+          _uoms = [..._uoms, row]..sort((a, b) => '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()));
+        });
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unit "$name ($abbr)" added to Units of Measure')));
+      }
+      return true;
+    } catch (e) {
+      if (mounted) _showSnack(friendlyError('That unit was not added', e));
+      return false;
+    }
+  }
+
   /// Adds a classification value straight from the product form. It is saved
   /// to Product Classifications (product_taxonomies) so it appears everywhere.
   Future<bool> _addTaxonomy(String type, String label, String name) async {
@@ -1384,7 +1430,9 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                   hint: 'Select UOM',
                   value: uomId,
                   items: [for (final u in _uoms) <String, String>{'value': u['id'] as String, 'label': '${u['name']} (${u['abbreviation']})'}],
-                  onChanged: (v) => setS(() => uomId = v),
+                  // Type a new unit to add it: "Kilogram (kg)", or just "Kg".
+                  onCreate: (name) => _addUom(name),
+                  onChanged: (v) => setS(() => uomId = _uomIdFor(v)),
                 ),
                 ]),
                 sectionCard(Icons.category_outlined, 'Classification', [

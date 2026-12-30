@@ -1,7 +1,20 @@
 -- 559 — Master Pack Units become a Product Classification (own tab).
--- Adds the usual ones (Ctn, Bundle, Box, Dozen, Packet) plus every pack name
--- already used on a product, for each organisation. Only what is missing is added.
--- Safe to run again.
+-- First allows the new type 'pack_unit' in the taxonomy type check (keeping every
+-- type already in use), then adds the usual pack units (Ctn, Bundle, Box, Dozen,
+-- Packet) plus every pack name already used on a product, for each organisation.
+-- Only what is missing is added. Safe to run again.
+do $$
+declare
+  v_types text[];
+begin
+  select array(select distinct t from unnest(
+           array['product_type','main_group','group','sub_group','class','movement_category','pack_unit']
+           || coalesce((select array_agg(distinct taxonomy_type) from public.product_taxonomies), '{}')) t)
+    into v_types;
+  alter table public.product_taxonomies drop constraint if exists product_taxonomies_taxonomy_type_check;
+  execute format('alter table public.product_taxonomies add constraint product_taxonomies_taxonomy_type_check check (taxonomy_type = any (%L::text[]))', v_types);
+end $$;
+
 do $$
 declare
   r record;
