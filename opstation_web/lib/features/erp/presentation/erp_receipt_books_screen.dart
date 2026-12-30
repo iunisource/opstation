@@ -177,14 +177,68 @@ class _State extends ConsumerState<ErpReceiptBooksScreen> {
     _load();
   }
 
+  int _loadSeq = 0; // a newer load makes an older one's late results ignored
+
+  /// Collections not from any book, by people who hold (or held) a book. This is the
+  /// slow part (pages through every collection since the first issue), so it fills in
+  /// after the books are already on screen.
+  Future<List<Map<String, dynamic>>> _loadOutside(String orgId, List<_Book> books) async {
+    final outside = <Map<String, dynamic>>[];
+    final letters = {for (final b in books) if (b.prefix != null) b.prefix!};
+    if (books.isEmpty) return outside;
+    final holders = {for (final b in books) b.holderId}.toList();
+    DateTime first = DateTime.now();
+    for (final b in books) {
+      final t = DateTime.tryParse('${b.row['issued_at']}');
+      if (t != null && t.isBefore(first)) first = t;
+    }
+    for (var f = 0;; f += 1000) {
+      final page = List<Map<String, dynamic>>.from(await _db.from('visits')
+          .select('id, user_id, user_name, receipt_number, amount, timestamp, customers(shop_name)')
+          .eq('org_id', orgId).inFilter('user_id', holders)
+          .gt('amount', 0).gte('timestamp', first.toUtc().toIso8601String())
+          .order('timestamp').range(f, f + 999) as List);
+      for (final v in page) {
+        final slips = slipKeys('${v['receipt_number'] ?? ''}', letters);
+        final bad = [for (final k in slips) if (!books.any((b) => b.holds(k))) slipNumber(k)];
+        if (slips.isEmpty || bad.isNotEmpty) outside.add({...v, 'bad': bad});
+      }
+      if (page.length < 1000 || f > 100000) break;
+    }
+    return outside;
+  }
+
   Future<void> _load() async {
     final orgId = _orgId;
     if (orgId == null) return;
+    final seq = ++_loadSeq;
     setState(() { _loading = true; _error = null; });
     try {
       final me = ref.read(currentUserProvider);
-      final cfg = await _db.from('app_config').select('key, value').eq('org_id', orgId)
+      // Everything independent goes out at once instead of one after another.
+      final cfgF = _db.from('app_config').select('key, value').eq('org_id', orgId)
           .inFilter('key', ['org.receipt_books_flow', 'org.receipt_book_issuer_users']);
+      final resF = _db.rpc('receipt_books_status', params: {'p_org': orgId});
+      final teamF = _db.from('users')
+          .select('id, name, role, is_active').eq('org_id', orgId)
+          .or('role.is.null,role.neq.retailer').order('name');
+      // Slips already marked as checked (SQL 458; missing table = none yet).
+      final checksF = Future<List<Map<String, dynamic>>?>(() async {
+        try {
+          return List<Map<String, dynamic>>.from(await _db.from('receipt_slip_checks')
+              .select('id, book_id, serial, kind, note, checked_by_name, checked_at').eq('org_id', orgId) as List);
+        } catch (_) { return null; }
+      });
+      // Serials cleared in the Skipped Receipts report count as accounted for here too.
+      final clrF = Future<List<Map<String, dynamic>>?>(() async {
+        try {
+          return List<Map<String, dynamic>>.from(await _db.from('skipped_receipt_clearances')
+              .select('user_id, serial_number, comment, cleared_by, cleared_at').eq('org_id', orgId) as List);
+        } catch (_) { return null; }
+      });
+      final releasedF = loadSlipReleases(orgId);
+
+      final cfg = await cfgF;
       var on = false;
       var issuers = <String>{};
       for (final c in cfg as List) {
@@ -195,54 +249,26 @@ class _State extends ConsumerState<ErpReceiptBooksScreen> {
       }
       final isAdmin = me?.role == WebUserRole.superAdmin || me?.role == WebUserRole.masterAdmin || me?.role == WebUserRole.admin;
 
-      final res = await _db.rpc('receipt_books_status', params: {'p_org': orgId});
+      final res = await resF;
       final books = <_Book>[
         for (final r in res as List)
           _Book(Map<String, dynamic>.from(r as Map),
               List<Map<String, dynamic>>.from((r['used'] as List?) ?? const []),
               List<Map<String, dynamic>>.from((r['cancelled'] as List?) ?? const [])),
       ];
-      final team = List<Map<String, dynamic>>.from(await _db.from('users')
-          .select('id, name, role, is_active').eq('org_id', orgId)
-          .or('role.is.null,role.neq.retailer').order('name') as List)
+      // The slow "from no book" scan starts now, in parallel with the rest.
+      final outsideF = _loadOutside(orgId, books);
+      final team = List<Map<String, dynamic>>.from(await teamF as List)
           .where((u) => u['is_active'] != false).toList();
 
-      // Collections not from any book, by people who hold (or held) a book.
-      final outside = <Map<String, dynamic>>[];
-      final letters = {for (final b in books) if (b.prefix != null) b.prefix!};
-      if (books.isNotEmpty) {
-        final holders = {for (final b in books) b.holderId}.toList();
-        DateTime first = DateTime.now();
-        for (final b in books) {
-          final t = DateTime.tryParse('${b.row['issued_at']}');
-          if (t != null && t.isBefore(first)) first = t;
-        }
-        for (var f = 0;; f += 1000) {
-          final page = List<Map<String, dynamic>>.from(await _db.from('visits')
-              .select('id, user_id, user_name, receipt_number, amount, timestamp, customers(shop_name)')
-              .eq('org_id', orgId).inFilter('user_id', holders)
-              .gt('amount', 0).gte('timestamp', first.toUtc().toIso8601String())
-              .order('timestamp').range(f, f + 999) as List);
-          for (final v in page) {
-            final slips = slipKeys('${v['receipt_number'] ?? ''}', letters);
-            final bad = [for (final k in slips) if (!books.any((b) => b.holds(k))) slipNumber(k)];
-            if (slips.isEmpty || bad.isNotEmpty) outside.add({...v, 'bad': bad});
-          }
-          if (page.length < 1000 || f > 100000) break;
-        }
-      }
-      // Slips already marked as checked (SQL 458; missing table = none yet).
-      try {
-        final rows = List<Map<String, dynamic>>.from(await _db.from('receipt_slip_checks')
-            .select('id, book_id, serial, kind, note, checked_by_name, checked_at').eq('org_id', orgId) as List);
+      final rows = await checksF;
+      if (rows != null) {
         for (final b in books) {
           b.checks = [for (final r in rows) if (r['book_id'] == b.id) r];
         }
-      } catch (_) {}
-      // Serials cleared in the Skipped Receipts report count as accounted for here too.
-      try {
-        final clr = List<Map<String, dynamic>>.from(await _db.from('skipped_receipt_clearances')
-            .select('user_id, serial_number, comment, cleared_by, cleared_at').eq('org_id', orgId) as List);
+      }
+      final clr = await clrF;
+      if (clr != null) {
         final names = {for (final u in team) '${u['id']}': '${u['name'] ?? ''}'};
         for (final b in books) {
           final m = <int, Map<String, dynamic>>{};
@@ -254,9 +280,9 @@ class _State extends ConsumerState<ErpReceiptBooksScreen> {
           }
           b.skipClears = m;
         }
-      } catch (_) {/* table missing = none */}
-      final released = await loadSlipReleases(orgId);
-      if (!mounted) return;
+      }
+      final released = await releasedF;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _released = released;
         _flowOn = on;
@@ -264,12 +290,16 @@ class _State extends ConsumerState<ErpReceiptBooksScreen> {
         _isAdmin = isAdmin;
         _books = books;
         _team = team;
-        _outside = outside;
-        _loading = false;
+        _outside = [];
+        _loading = false; // books are on screen now
       });
       ref.invalidate(receiptSlipPendingProvider); // keep the menu counter in step
+      try {
+        final outside = await outsideF;
+        if (mounted && seq == _loadSeq) setState(() => _outside = outside);
+      } catch (_) {/* the card simply stays hidden */}
     } catch (e) {
-      if (mounted) setState(() { _error = friendlyError('Could not load receipt books', e); _loading = false; });
+      if (mounted && seq == _loadSeq) setState(() { _error = friendlyError('Could not load receipt books', e); _loading = false; });
     }
   }
 
