@@ -22,6 +22,43 @@ import '../services/carton_labels.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../../core/utils/friendly_error.dart';
 
+/// MASTER import/export column order for products. The import template, both CSV
+/// exports and the Excel export all use these, so any file exported from here
+/// goes straight back through Import. (Pack barcode and branch allocation are
+/// not in the file: set them on the product, and tick branches in the import dialog.)
+const List<String> kProductCsvColumns = [
+  'name', 'sku', 'barcode', 'uom', 'product_type', 'main_group', 'group',
+  'sub_group', 'class', 'movement_category', 'movement_category_locked',
+  'selling_price', 'cost_price', 'purchase_discount', 'low_stock_limit',
+  'is_consignment', 'is_service', 'is_free_text', 'batch_tracking',
+  'warranty_months', 'units_per_carton', 'pack_name', 'image_url',
+  'opening_qty',
+];
+
+/// One product as a file row, in [kProductCsvColumns] order. Numbers stay
+/// numbers; yes/no flags are written as yes/no. opening_qty is always blank so
+/// re-importing an export can never post opening stock.
+List<Object?> productCsvCells(Map<String, dynamic> p) {
+  num? n(dynamic v) => v is num ? v : num.tryParse('${v ?? ''}');
+  String yn(dynamic v) => v == true ? 'yes' : 'no';
+  return [
+    p['name'] ?? '', p['sku'] ?? '', p['barcode'] ?? '',
+    p['uoms']?['abbreviation'] ?? p['uoms']?['name'] ?? '',
+    p['product_type'] ?? '',
+    p['product_main_group'] ?? '', p['product_group'] ?? '',
+    p['product_sub_group'] ?? '', p['product_class'] ?? '',
+    p['product_movement_category'] ?? '',
+    yn(p['movement_category_locked']),
+    n(p['selling_price']) ?? 0, n(p['cost_price']) ?? 0,
+    n(p['purchase_discount']) ?? 0, n(p['low_stock_limit']) ?? 0,
+    yn(p['is_consignment']), yn(p['is_service']), yn(p['is_free_text']),
+    '${p['batch_tracking'] ?? 'none'}',
+    n(p['warranty_months']) ?? '', n(p['units_per_carton']) ?? '',
+    p['pack_name'] ?? '', p['image_url'] ?? '',
+    '', // opening_qty intentionally blank
+  ];
+}
+
 class ErpProductsScreen extends ConsumerStatefulWidget {
   const ErpProductsScreen({super.key, this.focusId});
   final String? focusId;
@@ -272,7 +309,6 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         : _filtered;
     if (source.isEmpty) { _showSnack('Nothing to export'); return; }
     try {
-      double numOf(dynamic v) => (v as num?)?.toDouble() ?? 0;
       final excel = xls.Excel.createExcel();
       const sheetName = 'Products';
       final sheet = excel[sheetName];
@@ -282,30 +318,11 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       // the full-catalog export, so a selection export round-trips: export ->
       // edit prices -> save as CSV -> re-import in "Update existing" mode.
       // opening_qty is left blank so a re-import can never post opening stock.
-      sheet.appendRow([
-        xls.TextCellValue('name'), xls.TextCellValue('sku'), xls.TextCellValue('barcode'),
-        xls.TextCellValue('uom'), xls.TextCellValue('product_type'),
-        xls.TextCellValue('main_group'), xls.TextCellValue('group'), xls.TextCellValue('sub_group'),
-        xls.TextCellValue('class'), xls.TextCellValue('movement_category'),
-        xls.TextCellValue('selling_price'), xls.TextCellValue('cost_price'),
-        xls.TextCellValue('low_stock_limit'), xls.TextCellValue('opening_qty'),
-      ]);
+      sheet.appendRow([for (final c in kProductCsvColumns) xls.TextCellValue(c)]);
       for (final p in source) {
         sheet.appendRow([
-          xls.TextCellValue('${p['name'] ?? ''}'),
-          xls.TextCellValue('${p['sku'] ?? ''}'),
-          xls.TextCellValue('${p['barcode'] ?? ''}'),
-          xls.TextCellValue('${p['uoms']?['abbreviation'] ?? p['uoms']?['name'] ?? ''}'),
-          xls.TextCellValue('${p['product_type'] ?? ''}'),
-          xls.TextCellValue('${p['product_main_group'] ?? ''}'),
-          xls.TextCellValue('${p['product_group'] ?? ''}'),
-          xls.TextCellValue('${p['product_sub_group'] ?? ''}'),
-          xls.TextCellValue('${p['product_class'] ?? ''}'),
-          xls.TextCellValue('${p['product_movement_category'] ?? ''}'),
-          xls.DoubleCellValue(numOf(p['selling_price'])),
-          xls.DoubleCellValue(numOf(p['cost_price'])),
-          xls.DoubleCellValue(numOf(p['low_stock_limit'])),
-          xls.TextCellValue(''), // opening_qty intentionally blank
+          for (final c in productCsvCells(p))
+            c is num ? xls.DoubleCellValue(c.toDouble()) : xls.TextCellValue('${c ?? ''}'),
         ]);
       }
       excel.save(fileName:
@@ -330,22 +347,13 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       }
       return s;
     }
-    double numOf(dynamic v) => (v as num?)?.toDouble() ?? 0;
     // MASTER import format — identical header/order to the import template and
     // the full-catalog export, so this file round-trips straight back through
     // "Import CSV -> Update existing". opening_qty left blank on purpose.
     final sb = StringBuffer();
-    sb.writeln('name,sku,barcode,uom,product_type,main_group,group,sub_group,class,movement_category,selling_price,cost_price,low_stock_limit,opening_qty');
+    sb.writeln(kProductCsvColumns.join(','));
     for (final p in source) {
-      sb.writeln([
-        p['name'] ?? '', p['sku'] ?? '', p['barcode'] ?? '',
-        p['uoms']?['abbreviation'] ?? p['uoms']?['name'] ?? '',
-        p['product_type'] ?? '',
-        p['product_main_group'] ?? '', p['product_group'] ?? '', p['product_sub_group'] ?? '',
-        p['product_class'] ?? '', p['product_movement_category'] ?? '',
-        numOf(p['selling_price']), numOf(p['cost_price']), numOf(p['low_stock_limit']),
-        '', // opening_qty intentionally blank
-      ].map(esc).join(','));
+      sb.writeln(productCsvCells(p).map(esc).join(','));
     }
     final content = '\u{FEFF}' + sb.toString(); // BOM so Excel reads UTF-8
     final blob = html.Blob([content], 'text/csv;charset=utf-8');
@@ -750,17 +758,9 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       return s;
     }
     final buf = StringBuffer();
-    buf.writeln('name,sku,barcode,uom,product_type,main_group,group,sub_group,class,movement_category,selling_price,cost_price,low_stock_limit,opening_qty');
+    buf.writeln(kProductCsvColumns.join(','));
     for (final p in _products) {
-      final uomAbbr = (p['uoms']?['abbreviation'] as String?) ?? (p['uoms']?['name'] as String?) ?? '';
-      final cells = [
-        p['name'], p['sku'], p['barcode'], uomAbbr, p['product_type'],
-        p['product_main_group'], p['product_group'], p['product_sub_group'],
-        p['product_class'], p['product_movement_category'],
-        p['selling_price'], p['cost_price'], p['low_stock_limit'],
-        '', // opening_qty intentionally blank
-      ];
-      buf.writeln(cells.map(esc).join(','));
+      buf.writeln(productCsvCells(p).map(esc).join(','));
     }
     final blob = html.Blob([buf.toString()], 'text/csv;charset=utf-8');
     final url = html.Url.createObjectUrlFromBlob(blob);
@@ -1094,6 +1094,8 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         text: src?['cost_price']?.toString() ?? '0');
     final lowStockCtrl = TextEditingController(
         text: src?['low_stock_limit']?.toString() ?? '0');
+    final purchaseDiscCtrl = TextEditingController(
+        text: src?['purchase_discount']?.toString() ?? '0');
     String? uomId = src?['base_uom_id'] as String?;
     String? productType = src?['product_type'] as String?;
     String? mainGroup = src?['product_main_group'] as String?;
@@ -1431,9 +1433,9 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                 ]),
                 const SizedBox(height: 12),
                 Row(children: [
-                  Expanded(child: TextField(controller: lowStockCtrl, decoration: const InputDecoration(labelText: 'Low Stock Limit', helperText: 'Flag in Low Stock Report when on-hand is at or below this'), keyboardType: const TextInputType.numberWithOptions(decimal: true))),
+                  Expanded(child: TextField(controller: purchaseDiscCtrl, decoration: const InputDecoration(labelText: 'Purchase Discount %', suffixText: '%', helperText: 'Usual discount from the supplier, 0–100'), keyboardType: const TextInputType.numberWithOptions(decimal: true))),
                   const SizedBox(width: 12),
-                  const Expanded(child: SizedBox()),
+                  Expanded(child: TextField(controller: lowStockCtrl, decoration: const InputDecoration(labelText: 'Low Stock Limit', helperText: 'Flag in Low Stock Report when on-hand is at or below this'), keyboardType: const TextInputType.numberWithOptions(decimal: true))),
                 ]),
                 ]),
                 sectionCard(Icons.tune, 'Item Type', [
@@ -1595,6 +1597,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                       'selling_price': double.tryParse(sellPriceCtrl.text.trim()) ?? 0,
                       'cost_price': double.tryParse(costPriceCtrl.text.trim()) ?? 0,
                       'low_stock_limit': double.tryParse(lowStockCtrl.text.trim()) ?? 0,
+                      'purchase_discount': double.tryParse(purchaseDiscCtrl.text.trim()) ?? 0,
                       'base_uom_id': uomId,
                       'product_type': productType,
                       'product_main_group': mainGroup,
@@ -1641,6 +1644,12 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                 if (!isConsignment && !isService && _costVal <= 0) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
                       const SnackBar(content: Text('Cost price is required (must be greater than 0)')));
+                  return;
+                }
+                final pdVal = double.tryParse(purchaseDiscCtrl.text.trim()) ?? 0;
+                if (pdVal < 0 || pdVal > 100) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(content: Text('Purchase discount must be between 0 and 100 (%)')));
                   return;
                 }
                 final orgId = ref.read(currentUserProvider)?.orgId;
@@ -1704,6 +1713,16 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                         .from('products')
                         .update(data)
                         .eq('id', pid);
+                  }
+                  // Purchase discount, saved on its own so a database without the
+                  // column (update not run yet) still saves everything else.
+                  if (pdVal != ((product?['purchase_discount'] as num?)?.toDouble() ?? 0) || product == null && pdVal != 0) {
+                    try {
+                      await Supabase.instance.client.from('products')
+                          .update({'purchase_discount': pdVal}).eq('id', pid);
+                    } catch (e) {
+                      _showSnack(friendlyError('Product saved, but the purchase discount was not', e));
+                    }
                   }
                   // Pack name, saved on its own so a database without the column
                   // (update not run yet) still saves everything else.
@@ -2686,9 +2705,9 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
   String? _fatalError;
 
   void _downloadTemplate() {
-    const csv = 'name,sku,barcode,uom,product_type,main_group,group,sub_group,class,movement_category,selling_price,cost_price,low_stock_limit,opening_qty\n'
-        'Example Product A,SKU001,8901234567890,pcs,Stock Item,Lighting,Downlights,LED,A,Fast,210,150,10,25\n'
-        'Example Product B,SKU002,,box,Stock Item,Electricals,,,,Slow,1000,800,0,0\n';
+    final csv = '${kProductCsvColumns.join(',')}\n'
+        'Example Product A,SKU001,8901234567890,pcs,Stock Item,Lighting,Downlights,LED,A,Fast,no,210,150,5,10,no,no,no,none,,12,Ctn,,25\n'
+        'Example Product B,SKU002,,box,Stock Item,Electricals,,,,Slow,no,1000,800,0,0,no,no,no,none,,,,,0\n';
     final blob = html.Blob([csv], 'text/csv;charset=utf-8');
     final url = html.Url.createObjectUrlFromBlob(blob);
     html.AnchorElement(href: url)..setAttribute('download', 'products_template.csv')..click();
@@ -2759,6 +2778,10 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
     final iMov = idx('movement_category'); final iSell = idx('selling_price'); final iCost = idx('cost_price');
     final iLow = idx('low_stock_limit');
     final iQty = idx('opening_qty');
+    final iLock = idx('movement_category_locked'); final iPd = idx('purchase_discount');
+    final iCons = idx('is_consignment'); final iServ = idx('is_service'); final iFree = idx('is_free_text');
+    final iTrack = idx('batch_tracking'); final iWar = idx('warranty_months');
+    final iCtn = idx('units_per_carton'); final iPack = idx('pack_name'); final iImg = idx('image_url');
 
     final uomByAbbr = {for (final u in widget.uoms) (u['abbreviation'] as String? ?? '').toLowerCase(): u['id'] as String};
     final uomByName = {for (final u in widget.uoms) (u['name'] as String? ?? '').toLowerCase(): u['id'] as String};
@@ -2816,6 +2839,23 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
       final cost = costStr.isEmpty ? null : numOf(costStr);
       final low  = lowStr.isEmpty  ? null : numOf(lowStr);
       final openQty = iQty >= 0 ? (numOf(get(iQty)) ?? 0) : 0;
+      // yes/no style flags: blank = leave as is (update) / default (create).
+      bool? flag(int i) {
+        if (i < 0) return null;
+        final t = get(i).toLowerCase();
+        if (const ['yes', 'y', 'true', '1'].contains(t)) return true;
+        if (const ['no', 'n', 'false', '0'].contains(t)) return false;
+        return null;
+      }
+      final pdStr = iPd >= 0 ? get(iPd).trim() : '';
+      final pd = pdStr.isEmpty ? null : numOf(pdStr);
+      if (pd != null && (pd < 0 || pd > 100)) { errors.add('Row ${r + 1}: purchase_discount must be between 0 and 100 (a percentage)'); continue; }
+      final trackRaw = iTrack >= 0 ? get(iTrack).toLowerCase() : '';
+      if (trackRaw.isNotEmpty && !const ['none', 'batch', 'serial'].contains(trackRaw)) { errors.add('Row ${r + 1}: batch_tracking must be none, batch or serial'); continue; }
+      final warStr = iWar >= 0 ? get(iWar).trim() : '';
+      final ctnStr = iCtn >= 0 ? get(iCtn).trim() : '';
+      final warN = warStr.isEmpty ? null : numOf(warStr)?.round();
+      final ctnN = ctnStr.isEmpty ? null : numOf(ctnStr)?.round();
       valid.add({
         'name': name,
         'sku': sku.isEmpty ? null : sku,
@@ -2835,6 +2875,16 @@ class _CsvImportDialogState extends State<_CsvImportDialog> {
         'selling_price': sell,
         'cost_price': cost,
         'low_stock_limit': low,
+        'purchase_discount': pd,
+        'movement_category_locked': flag(iLock),
+        'is_consignment': flag(iCons),
+        'is_service': flag(iServ),
+        'is_free_text': flag(iFree),
+        'batch_tracking': trackRaw.isEmpty ? null : trackRaw,
+        'warranty_months': warN,
+        'units_per_carton': (ctnN != null && ctnN > 0) ? ctnN : null,
+        'pack_name': iPack >= 0 && get(iPack).isNotEmpty ? get(iPack) : null,
+        'image_url': iImg >= 0 && get(iImg).isNotEmpty ? get(iImg) : null,
         '_opening_qty': openQty,   // transient: stripped before products insert, used for opening stock
         '_match_id': matchId,      // transient: in update mode, the product id this row updates
       });
