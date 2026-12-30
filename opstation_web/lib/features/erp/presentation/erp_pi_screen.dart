@@ -266,11 +266,37 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
       // Prefill unit cost from each product's cost_price (still editable before save/lock)
       final pids = <String>{ for (final it in grnItems) it['product_id'] as String };
       final Map<String, double> costMap = {};
+      final Map<String, double> discMap = {};
       if (pids.isNotEmpty) {
-        final prods = await Supabase.instance.client.from('products').select('id,cost_price').inFilter('id', pids.toList());
-        for (final p in (prods as List)) { costMap[p['id'] as String] = (p['cost_price'] as num?)?.toDouble() ?? 0; }
+        // org.pi_auto_purchase_discount: when ON, lines start with the product's
+        // Purchase Discount %. Off (or any failure) = 0%, exactly as before.
+        var autoDisc = false;
+        try {
+          final cfg = await Supabase.instance.client.from('app_config').select('value')
+              .eq('org_id', orgId).eq('key', 'org.pi_auto_purchase_discount').limit(1).maybeSingle();
+          autoDisc = cfg?['value'] == 'true';
+        } catch (_) {}
+        List prods;
+        if (autoDisc) {
+          try {
+            prods = await Supabase.instance.client.from('products').select('id,cost_price,purchase_discount').inFilter('id', pids.toList());
+          } catch (_) { // column missing (SQL 557 not run) -> no discount
+            autoDisc = false;
+            prods = await Supabase.instance.client.from('products').select('id,cost_price').inFilter('id', pids.toList());
+          }
+        } else {
+          prods = await Supabase.instance.client.from('products').select('id,cost_price').inFilter('id', pids.toList());
+        }
+        for (final p in prods) {
+          costMap[p['id'] as String] = (p['cost_price'] as num?)?.toDouble() ?? 0;
+          if (autoDisc) {
+            final d = (p['purchase_discount'] as num?)?.toDouble() ?? 0;
+            if (d > 0 && d <= 100) discMap[p['id'] as String] = d;
+          }
+        }
       }
       double seedSubtotal = 0;
+      double seedDiscount = 0;
       final piiRows = <Map<String, dynamic>>[];
       var seq = 0;
       for (final item in grnItems) {
@@ -278,12 +304,14 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
         final qty = (item['qty_received'] as num?)?.toDouble() ?? 0;
         if (qty <= 0) continue; // don't carry zero-received GRN lines into the invoice
         final cost = costMap[pid] ?? 0;
-        final lt = qty * cost; // no discount at creation
-        seedSubtotal += lt;
+        final disc = discMap[pid] ?? 0; // 0 unless auto purchase discount is ON
+        final lt = qty * cost * (1 - disc / 100);
+        seedSubtotal += qty * cost; // gross, like _recalcTotals
+        seedDiscount += qty * cost * (disc / 100);
         piiRows.add({
           'id': 'pii_${DateTime.now().microsecondsSinceEpoch}_${seq++}',
           'invoice_id': piId, 'product_id': pid, 'uom_id': item['uom_id'],
-          'qty_received': item['qty_received'], 'unit_cost': cost, 'discount': 0, 'line_total': lt,
+          'qty_received': item['qty_received'], 'unit_cost': cost, 'discount': disc, 'line_total': lt,
         });
       }
       // Batched: one insert for all invoice lines instead of one per line.
@@ -292,7 +320,7 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
       }
       if (seedSubtotal > 0) {
         await Supabase.instance.client.from('purchase_invoices').update({
-          'subtotal': seedSubtotal, 'discount_total': 0, 'grand_total': seedSubtotal,
+          'subtotal': seedSubtotal, 'discount_total': seedDiscount, 'grand_total': seedSubtotal - seedDiscount,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', piId);
       }

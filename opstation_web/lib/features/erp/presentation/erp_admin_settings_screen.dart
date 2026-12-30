@@ -406,6 +406,14 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.pi_auto_purchase_discount',
+    'Auto-apply product Purchase Discount on Purchase Invoices',
+    'When ON, a new Purchase Invoice created from a GRN fills each line\'s '
+        'discount % from the Purchase Discount in the product profile (you can '
+        'still edit it before saving). When OFF, lines start at 0% discount, as '
+        'before. Existing invoices are not changed.',
+  ),
+  _AdminToggle(
     'org.pi_updates_cost_price',
     'Update product Cost Price from Purchase Invoices',
     'When ON, saving a Purchase Invoice updates each line item\'s product Cost '
@@ -1335,6 +1343,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.po_show_stock_consumption',
     'org.po_fg_stock',
     'org.pi_updates_cost_price',
+    'org.pi_auto_purchase_discount',
     'org.pri_price_editable',
     'org.doc_review_flow_pi',
     'org.doc_review_flow_pri',
