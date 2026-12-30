@@ -115,53 +115,97 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     try {
       final client = Supabase.instance.client;
 
-      // Load customers — paginate past PostgREST's 1000-row default cap
-      final List<Map<String, dynamic>> rows = [];
-      const pageSize = 1000;
-      var offset = 0;
-      while (true) {
-        final page = await client
-            .from('customers')
-            .select()
-            .eq('org_id', orgId)
-            .order('shop_name')
-            .range(offset, offset + pageSize - 1);
-        rows.addAll(List<Map<String, dynamic>>.from(page));
-        if (page.length < pageSize) break;
-        offset += pageSize;
+      Future<T> safe<T>(Future<T> Function() f, T fallback) async {
+        try { return await f(); } catch (_) { return fallback; }
       }
 
-      // Load categories from app_config
-      final catRow = await client
-          .from('app_config')
-          .select('value')
-          .eq('key', 'org.categories')
-          .eq('org_id', orgId)
-          .maybeSingle();
+      // Everything that is not the customer list itself goes out at the same time as the
+      // customers, and the slower extras (shared locations, pending reviews, routes) are
+      // filled in after the list is already on screen.
+      final cfgF = client.from('app_config').select('key, value, branch_id').eq('org_id', orgId).inFilter('key', [
+        'org.categories', 'org.groups', 'org.customer_targets_enabled', 'org.customer_supervise_flow',
+        'org.customer_deactivate_access', 'org.customer_deactivate_users',
+      ]);
+      final sharedF = safe<Map<String, String>>(() async {
+        final out = <String, String>{};
+        final sl = await client.rpc('customer_location_shared', params: {'p_org_id': orgId});
+        for (final x in sl as List) { out['${x['customer_id']}'] = '${x['others'] ?? ''}'; }
+        return out;
+      }, {});
+      final reviewF = safe<Set<String>>(() async {
+        final rr = await client.from('customer_edit_reviews').select('customer_id')
+            .eq('org_id', orgId).eq('status', 'pending').limit(5000);
+        return {for (final x in rr as List) '${x['customer_id']}'};
+      }, {});
+      final me = ref.read(currentUserProvider)?.role;
+      final incF = safe<Set<String>>(() async {
+        if (!(me == WebUserRole.admin || me == WebUserRole.masterAdmin || me == WebUserRole.superAdmin)) return {};
+        final ir = await client.from('customer_incentive_log').select('customer_id')
+            .eq('org_id', orgId).filter('supervised_at', 'is', null).limit(5000);
+        return {for (final x in ir as List) '${x['customer_id']}'};
+      }, {});
+      // Which customers are on a route? route_stops has no org_id, so scope by
+      // this org's routes. Used by the "Route" filter (assigned/unassigned).
+      final routesF = safe<(List<Map<String, dynamic>>, Set<String>, Map<String, Set<String>>)>(() async {
+        final routes = <Map<String, dynamic>>[];
+        final assigned = <String>{};
+        final byCust = <String, Set<String>>{};
+        final routeRows = await client.from('sales_routes').select('id, name').eq('org_id', orgId).order('name');
+        routes.addAll(List<Map<String, dynamic>>.from(routeRows as List));
+        final routeIds = [for (final r in routes) r['id'] as String];
+        final stops = await Future.wait([
+          for (var k = 0; k < routeIds.length; k += 150)
+            client.from('route_stops').select('customer_id, route_id')
+                .inFilter('route_id', routeIds.sublist(k, (k + 150).clamp(0, routeIds.length))),
+        ]);
+        for (final chunk in stops) {
+          for (final st in chunk as List) {
+            final cid = st['customer_id'] as String?;
+            if (cid == null) continue;
+            assigned.add(cid);
+            (byCust[cid] ??= <String>{}).add('${st['route_id']}');
+          }
+        }
+        return (routes, assigned, byCust);
+      }, (<Map<String, dynamic>>[], <String>{}, <String, Set<String>>{}));
 
-      List<String> cats = [];
-      if (catRow != null && catRow['value'] != null) {
+      // Load customers — pages of 1000 fetched side by side (4 at once), more one
+      // after another only if the list is longer than that.
+      Future<List<Map<String, dynamic>>> custPage(int i) async =>
+          List<Map<String, dynamic>>.from(await client
+              .from('customers')
+              .select()
+              .eq('org_id', orgId)
+              .order('shop_name')
+              .order('id')
+              .range(i * 1000, i * 1000 + 999));
+      const firstPages = 4;
+      final pages = await Future.wait([for (var i = 0; i < firstPages; i++) custPage(i)]);
+      final List<Map<String, dynamic>> rows = [for (final pg in pages) ...pg];
+      var lastLen = pages.last.length;
+      var nextPage = firstPages;
+      while (lastLen == 1000) {
+        final pg = await custPage(nextPage++);
+        rows.addAll(pg);
+        lastLen = pg.length;
+      }
+
+      final cfgRows = await cfgF as List;
+      final cfgM = <String, String>{};
+      for (final r in cfgRows) {
+        if (r['branch_id'] != null) continue;
+        cfgM['${r['key']}'] = '${r['value'] ?? ''}';
+      }
+      List<String> decodeList(String? v) {
+        if (v == null || v.isEmpty) return [];
         try {
-          final decoded = jsonDecode(catRow['value'] as String);
-          if (decoded is List) cats = List<String>.from(decoded);
+          final d = jsonDecode(v);
+          if (d is List) return List<String>.from(d);
         } catch (_) {}
+        return [];
       }
-
-      // Load groups from app_config
-      final grpRow = await client
-          .from('app_config')
-          .select('value')
-          .eq('key', 'org.groups')
-          .eq('org_id', orgId)
-          .maybeSingle();
-
-      List<String> grps = [];
-      if (grpRow != null && grpRow['value'] != null) {
-        try {
-          final decoded = jsonDecode(grpRow['value'] as String);
-          if (decoded is List) grps = List<String>.from(decoded);
-        } catch (_) {}
-      }
+      var cats = decodeList(cfgM['org.categories']);
+      var grps = decodeList(cfgM['org.groups']);
 
       // Two-way sync: any category/group already sitting on a customer (e.g.
       // set via a SQL import or the mobile app) is merged into the org master
@@ -176,83 +220,19 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       cats = mergedCats;
       grps = mergedGrps;
 
-      final tgtRow = await client
-          .from('app_config')
-          .select('value')
-          .eq('key', 'org.customer_targets_enabled')
-          .eq('org_id', orgId)
-          .maybeSingle();
-      final targetsOn = (tgtRow?['value'] as String?) == 'true';
+      final targetsOn = cfgM['org.customer_targets_enabled'] == 'true';
+      final superviseOn = cfgM['org.customer_supervise_flow'] == 'true';
+      final deactOn = cfgM['org.customer_deactivate_access'] == 'true';
+      final deactUsers = (cfgM['org.customer_deactivate_users'] ?? '')
+          .split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
 
-      bool superviseOn = false;
-      try {
-        final supRow = await client.from('app_config').select('value')
-            .eq('key', 'org.customer_supervise_flow').eq('org_id', orgId).maybeSingle();
-        superviseOn = (supRow?['value'] as String?) == 'true';
-      } catch (_) {}
-
-      bool deactOn = false;
-      var deactUsers = <String>{};
-      try {
-        final dr = await client.from('app_config').select('key, value').eq('org_id', orgId)
-            .inFilter('key', ['org.customer_deactivate_access', 'org.customer_deactivate_users']);
-        for (final x in dr as List) {
-          if (x['key'] == 'org.customer_deactivate_access') deactOn = '${x['value']}' == 'true';
-          if (x['key'] == 'org.customer_deactivate_users') {
-            deactUsers = '${x['value'] ?? ''}'.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
-          }
-        }
-      } catch (_) {}
-
+      // Defaults until the slower extras arrive.
       final sharedLoc = <String, String>{};
-      try {
-        final sl = await client.rpc('customer_location_shared', params: {'p_org_id': orgId});
-        for (final x in sl as List) { sharedLoc['${x['customer_id']}'] = '${x['others'] ?? ''}'; }
-      } catch (_) {}
-
       final reviewIds = <String>{};
-      try {
-        final rr = await client.from('customer_edit_reviews').select('customer_id')
-            .eq('org_id', orgId).eq('status', 'pending').limit(5000);
-        for (final x in rr as List) { reviewIds.add('${x['customer_id']}'); }
-      } catch (_) {}
-
       final incIds = <String>{};
-      final me = ref.read(currentUserProvider)?.role;
-      if (me == WebUserRole.admin || me == WebUserRole.masterAdmin || me == WebUserRole.superAdmin) {
-        try {
-          final ir = await client.from('customer_incentive_log').select('customer_id')
-              .eq('org_id', orgId).filter('supervised_at', 'is', null).limit(5000);
-          for (final x in ir as List) { incIds.add('${x['customer_id']}'); }
-        } catch (_) {}
-      }
-
-      // Which customers are on a route? route_stops has no org_id, so scope by
-      // this org's routes. Used by the "Route" filter (assigned/unassigned).
       final Set<String> assignedIds = {};
       final routes = <Map<String, dynamic>>[];
       final byCustomer = <String, Set<String>>{};
-      try {
-        final routeRows = await client
-            .from('sales_routes')
-            .select('id, name')
-            .eq('org_id', orgId)
-            .order('name');
-        routes.addAll(List<Map<String, dynamic>>.from(routeRows as List));
-        final routeIds = [for (final r in routes) r['id'] as String];
-        for (var k = 0; k < routeIds.length; k += 150) {
-          final stopRows = await client
-              .from('route_stops')
-              .select('customer_id, route_id')
-              .inFilter('route_id', routeIds.sublist(k, (k + 150).clamp(0, routeIds.length)));
-          for (final s in stopRows) {
-            final cid = s['customer_id'] as String?;
-            if (cid == null) continue;
-            assignedIds.add(cid);
-            (byCustomer[cid] ??= <String>{}).add('${s['route_id']}');
-          }
-        }
-      } catch (_) {/* filter just falls back to showing all */}
 
       setState(() {
         _customers = List<Map<String, dynamic>>.from(rows);
@@ -269,10 +249,24 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
         _assignedCustomerIds = assignedIds;
         _routes = routes;
         _routesByCustomer..clear()..addAll(byCustomer);
-        if (_fRoute != null && !routes.any((r) => r['id'] == _fRoute)) _fRoute = null;
         _loading = false;
       });
-    } catch (_) { setState(() => _loading = false); }
+      // Slower extras fill in now (icons, route filter data).
+      final shared2 = await sharedF;
+      final review2 = await reviewF;
+      final inc2 = await incF;
+      final rt = await routesF;
+      if (!mounted) return;
+      setState(() {
+        _sharedLoc = shared2;
+        _reviewPendingIds = review2;
+        _incPendingIds = inc2;
+        _assignedCustomerIds = rt.$2;
+        _routes = rt.$1;
+        _routesByCustomer..clear()..addAll(rt.$3);
+        if (_fRoute != null && !rt.$1.any((r) => r['id'] == _fRoute)) _fRoute = null;
+      });
+    } catch (_) { if (mounted) setState(() => _loading = false); }
   }
 
   void _filter() {

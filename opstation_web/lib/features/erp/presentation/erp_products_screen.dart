@@ -225,15 +225,39 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         return {'ids': posIds, 'byBranch': posByBranch};
       }
 
+      // The products arrive in pages fetched side by side (6 x 1000 rows at once, more
+      // one after another only if the list is longer than that).
+      Future<List<Map<String, dynamic>>> productPage(int i) async =>
+          List<Map<String, dynamic>>.from(await client
+              .from('products')
+              .select('*, uoms(name, abbreviation)')
+              .eq('org_id', orgId)
+              .order('name')
+              .order('id')
+              .range(i * 1000, i * 1000 + 999));
+      Future<List<Map<String, dynamic>>> productsFut() async {
+        const first = 6;
+        final pages = await Future.wait([for (var i = 0; i < first; i++) productPage(i)]);
+        final rows = [for (final pg in pages) ...pg];
+        var last = pages.last.length;
+        var next = first;
+        while (last == 1000) {
+          final pg = await productPage(next++);
+          rows.addAll(pg);
+          last = pg.length;
+        }
+        return rows;
+      }
+
+      // The POS-catalog membership is only needed for the little POS icon and the POS
+      // filter, so it loads in the background and fills in after the list is on screen.
+      final posLoad = posFut();
+
       // Fire every independent query at once instead of one-after-another —
       // this is the load-time win. The three config flags are collapsed into a
       // single app_config read.
       final res = await Future.wait<dynamic>([
-        client
-            .from('products')
-            .select('*, uoms(name, abbreviation)')
-            .eq('org_id', orgId)
-            .order('name'),
+        productsFut(),
         client
             .from('product_taxonomies')
             .select()
@@ -260,7 +284,6 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
             .from('branch_hidden_main_groups')
             .select('branch_id, main_group')
             .eq('org_id', orgId),
-        posFut(),
       ]);
       final products = res[0] as List;
       final taxonomies = res[1] as List;
@@ -268,9 +291,6 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
       final branches = res[3] as List;
       final cfgRows = res[4] as List;
       final hiddenRows = res[5] as List;
-      final pos = res[6] as Map;
-      final posIds = pos['ids'] as Set<String>;
-      final posByBranch = pos['byBranch'] as Map<String, Set<String>>;
 
       final cfg = <String, String>{
         for (final r in cfgRows)
@@ -297,14 +317,12 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         _branches = List<Map<String, dynamic>>.from(branches)
             .where((b) => b['is_virtual'] != true)
             .toList();
-        _posProductIds = posIds;
-        _posByBranch = posByBranch;
         _products = List<Map<String, dynamic>>.from(products);
         _buildCascadeMaps();
         _hideGroupsEnabled = hideGroupsOn;
         _hiddenByBranch = hiddenByBranch;
         _filtered = _filterList(List<Map<String, dynamic>>.from(products),
-            _searchCtrl.text.toLowerCase(), _posFilter, posIds);
+            _searchCtrl.text.toLowerCase(), _posFilter, _posProductIds);
         _taxonomies = grouped;
         _uoms = List<Map<String, dynamic>>.from(uoms);
         _consignmentEnabled = consignmentOn;
@@ -312,6 +330,16 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
         _productSuperviseEnabled = superviseOn;
         _loading = false;
       });
+      try {
+        final pos = await posLoad;
+        if (!mounted) return;
+        final posIds = pos['ids'] as Set<String>;
+        setState(() {
+          _posProductIds = posIds;
+          _posByBranch = pos['byBranch'] as Map<String, Set<String>>;
+          _filtered = _filterList(_products, _searchCtrl.text.toLowerCase(), _posFilter, posIds);
+        });
+      } catch (_) {/* icons just stay off */}
     } catch (_) {
       setState(() => _loading = false);
     }
