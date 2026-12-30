@@ -733,8 +733,10 @@ final customerSupervisePendingProvider = FutureProvider<int>((ref) async {
   if (user == null || user.orgId == null) return 0;
   final client = Supabase.instance.client;
   try {
+    // Org-level rows only (branch_id null): the Customers screen reads the same row, so the badge
+    // and the screen always agree on whether supervision is switched on.
     final cfgRows = await client.from('app_config').select('key, value')
-        .eq('org_id', user.orgId!)
+        .eq('org_id', user.orgId!).isFilter('branch_id', null)
         .inFilter('key', ['org.customer_supervise_flow', 'org.customer_edit_supervisor_users']);
     final cfg = {for (final r in cfgRows as List) '${r['key']}': '${r['value'] ?? ''}'};
     final isAdmin = user.role == WebUserRole.admin || user.role == WebUserRole.masterAdmin;
