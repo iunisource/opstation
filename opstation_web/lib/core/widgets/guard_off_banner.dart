@@ -16,6 +16,7 @@ class GuardOffBanner extends ConsumerStatefulWidget {
 class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
   String? _scope; // null = guard is on (nothing to show)
   String? _loadedFor;
+  String? _err;
 
   @override
   void initState() {
@@ -49,13 +50,22 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
         scope = l.isEmpty ? '' : (l.length <= 3 ? l.join(', ') : '${l.length} main groups');
       }
       if (mounted) setState(() => _scope = scope);
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) setState(() => _err = '$e');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     _maybeReload(ref.watch(currentUserProvider));
     final scope = _scope;
+    if (scope == null && _err != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text('Could not check the stock-guard setting: $_err',
+            style: const TextStyle(fontSize: 11, color: Colors.grey)),
+      );
+    }
     if (scope == null) return const SizedBox.shrink();
     final none = scope.isEmpty;
     return Padding(
