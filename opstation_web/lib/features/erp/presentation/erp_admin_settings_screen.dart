@@ -699,6 +699,16 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.damage_supervisors', 'Extra users allowed to supervise Damage Stock Vouchers'),
   ),
   _AdminToggle(
+    'org.do_allow_no_stock',
+    'Allow Delivery Orders without stock',
+    'When ON, a Delivery Order can be saved even if the branch does not have enough stock '
+        '(stock goes negative). Choose below which main groups this applies to — all of them, '
+        'or only the ones you tick; everything else stays blocked. Sales Orders are never '
+        'stock-checked. A reminder shows on the admin home screen while this is ON, so it is not '
+        'left on by mistake. If the Serious Zone "Block negative stock" switch is ON, the database '
+        'will still refuse negative stock.',
+  ),
+  _AdminToggle(
     'org.do_supervise_flow',
     'Supervision for Delivery Orders',
     'When ON, a "Supervise" action appears on each Delivery Order as an extra '
@@ -1307,6 +1317,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.go_paperless',
     'org.collections_approval',
     'org.delivery_flow_enabled',
+    'org.do_allow_no_stock',
     'org.foc_enabled',
     'org.customer_targets_enabled',
     'org.npl_enabled',
@@ -2451,6 +2462,14 @@ class _ErpAdminSettingsScreenState
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
               child: _RouteGuideItems(orgId: ref.read(currentUserProvider)?.orgId ?? ''),
+            ),
+          ],
+          // Delivery Orders without stock: which main groups it covers.
+          if (on && t.key == 'org.do_allow_no_stock') ...[
+            const Divider(height: 1, color: AppTheme.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              child: _DoNoStockGroupsPanel(orgId: ref.read(currentUserProvider)?.orgId ?? ''),
             ),
           ],
           // Auditor customer groups: picked right here, under the toggle.
@@ -5020,5 +5039,118 @@ class _LiveMapPanelState extends State<_LiveMapPanel> {
               ]),
             ]),
     );
+  }
+}
+
+
+/// Which main groups may go out on a Delivery Order without stock
+/// ('org.do_no_stock_groups': 'all', or a JSON list of main-group names).
+class _DoNoStockGroupsPanel extends StatefulWidget {
+  final String orgId;
+  const _DoNoStockGroupsPanel({required this.orgId});
+  @override
+  State<_DoNoStockGroupsPanel> createState() => _DoNoStockGroupsPanelState();
+}
+
+class _DoNoStockGroupsPanelState extends State<_DoNoStockGroupsPanel> {
+  static const _key = 'org.do_no_stock_groups';
+  List<String> _groups = [];
+  bool _all = true;
+  Set<String> _picked = {};
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.orgId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    final c = Supabase.instance.client;
+    try {
+      final tax = await c.from('product_taxonomies').select('name')
+          .eq('org_id', widget.orgId).eq('taxonomy_type', 'main_group').order('name');
+      final cfg = await c.from('app_config').select('value')
+          .eq('org_id', widget.orgId).eq('key', _key).isFilter('branch_id', null).maybeSingle();
+      final raw = '${cfg?['value'] ?? 'all'}'.trim();
+      var all = true;
+      var picked = <String>{};
+      if (raw.startsWith('[')) {
+        try {
+          picked = (jsonDecode(raw) as List).map((e) => '$e').toSet();
+          all = false;
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _groups = [for (final r in tax as List) '${r['name']}'];
+        _all = all;
+        _picked = picked;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final value = _all ? 'all' : jsonEncode(_picked.toList()..sort());
+    try {
+      await Supabase.instance.client.from('app_config').upsert(
+          {'key': _key, 'value': value, 'org_id': widget.orgId}, onConflict: 'key,org_id,branch_id');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('That did not save: $e')));
+        _load();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator());
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Applies to which main groups?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        ChoiceChip(
+          label: const Text('All main groups'),
+          selected: _all,
+          onSelected: (_) { setState(() => _all = true); _save(); },
+        ),
+        ChoiceChip(
+          label: const Text('Only selected'),
+          selected: !_all,
+          onSelected: (_) { setState(() => _all = false); _save(); },
+        ),
+      ]),
+      if (!_all) ...[
+        const SizedBox(height: 10),
+        if (_groups.isEmpty)
+          const Text('No main groups found.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))
+        else
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final g in _groups)
+              FilterChip(
+                label: Text(g, style: const TextStyle(fontSize: 12)),
+                selected: _picked.contains(g),
+                onSelected: (v) {
+                  setState(() => v ? _picked.add(g) : _picked.remove(g));
+                  _save();
+                },
+              ),
+          ]),
+        if (_picked.isEmpty && _groups.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Nothing ticked yet — every group is still blocked.',
+                style: TextStyle(fontSize: 12, color: AppTheme.danger)),
+          ),
+      ],
+    ]);
   }
 }

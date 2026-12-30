@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/widgets/saving_overlay.dart';
@@ -3304,9 +3305,40 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       if (so['is_foc'] == true) focDemand[pid] = (focDemand[pid] ?? 0) + q;
       pname[pid] = '${so['products']?['name'] ?? ''}';
     }
+    // Admin setting: Delivery Orders may go out without stock, for all main groups or
+    // only the ticked ones. Anything we cannot read stays blocked.
+    var doNoStockAll = false;
+    var doNoStockGroups = <String>{};
+    var doNoStockOn = false;
+    if (demand.entries.any((e) => e.value > stockOf(e.key))) {
+      try {
+        final cfg = await Supabase.instance.client.from('app_config').select('key, value')
+            .eq('org_id', orgId!).isFilter('branch_id', null)
+            .inFilter('key', ['org.do_allow_no_stock', 'org.do_no_stock_groups']);
+        final m = {for (final r in cfg as List) '${r['key']}': '${r['value'] ?? ''}'.trim()};
+        doNoStockOn = m['org.do_allow_no_stock'] == 'true';
+        final raw = m['org.do_no_stock_groups'] ?? 'all';
+        if (raw.startsWith('[')) {
+          doNoStockGroups = (jsonDecode(raw) as List).map((e) => '$e').toSet();
+        } else {
+          doNoStockAll = true;
+        }
+      } catch (_) { doNoStockOn = false; }
+    }
+    final groupOf = <String, String>{};
+    if (doNoStockOn && !doNoStockAll && doNoStockGroups.isNotEmpty) {
+      try {
+        final gp = await Supabase.instance.client.from('products')
+            .select('id, product_main_group').inFilter('id', demand.keys.toList());
+        for (final r in gp as List) { groupOf['${r['id']}'] = '${r['product_main_group'] ?? ''}'; }
+      } catch (_) { doNoStockOn = false; }
+    }
+    bool noStockOk(String pid) =>
+        doNoStockOn && (doNoStockAll || doNoStockGroups.contains(groupOf[pid]));
     for (final e in demand.entries) {
       final available = stockOf(e.key);
       if (e.value > available) {
+        if (noStockOk(e.key)) continue;
         final foc = focDemand[e.key] ?? 0;
         _showSnack('${pname[e.key]}: insufficient stock (${_n4(available)} available, ${_n4(e.value)} needed'
             '${foc > 0 ? ' incl. ${_n4(foc)} free' : ''})');

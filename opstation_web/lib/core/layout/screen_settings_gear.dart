@@ -44,7 +44,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
     'org.foc_enabled', 'org.schemes_enabled', ..._salesPrint,
   ], ['footer.org.footer_note_so', 'footer.org.voucher_footer_note']),
   '/erp/delivery-orders': _ScreenSettings('Delivery Order', [
-    'org.credit_limit_alert', 'org.aging_alert', 'org.delivery_flow_enabled',
+    'org.credit_limit_alert', 'org.aging_alert', 'org.delivery_flow_enabled', 'org.do_allow_no_stock',
     'org.do_supervise_flow', 'org.batch_tracking', ..._salesPrint,
   ], ['footer.org.footer_note_do', 'footer.org.voucher_footer_note', 'serious.block_negative_stock']),
   '/erp/sales-invoices': _ScreenSettings('Sales Invoice', [
