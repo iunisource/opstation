@@ -1157,6 +1157,84 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     return isAdmin || r['created_by'] == user?.id;
   }
 
+  // ── Optional customer on a saved list ─────────────────────────────────────
+  List<Map<String, dynamic>>? _custCache;
+
+  /// Customers for the optional "Customer" field (read once, page by page).
+  Future<List<Map<String, dynamic>>> _customerList() async {
+    final have = _custCache;
+    if (have != null) return have;
+    final orgId = _orgId;
+    final out = <Map<String, dynamic>>[];
+    if (orgId == null) return out;
+    try {
+      final db = Supabase.instance.client;
+      for (var from = 0;; from += 1000) {
+        final page = await db
+            .from('customers')
+            .select('id, shop_name')
+            .eq('org_id', orgId)
+            .order('shop_name')
+            .range(from, from + 999);
+        for (final c in page as List) {
+          final n = (c['shop_name'] as String?)?.trim() ?? '';
+          if (n.isNotEmpty) out.add({'id': c['id'], 'name': n});
+        }
+        if ((page as List).length < 1000) break;
+      }
+    } catch (_) {}
+    _custCache = out;
+    return out;
+  }
+
+  /// The settings entries for the typed customer: its id when the text is exactly
+  /// one of the customers' names, otherwise just the typed name.
+  Map<String, dynamic> _customerSettings(
+    String typed,
+    List<Map<String, dynamic>> customers,
+  ) {
+    final t = typed.trim();
+    if (t.isEmpty) return {};
+    String? id;
+    for (final c in customers) {
+      if ('${c['name']}'.toLowerCase() == t.toLowerCase()) {
+        id = '${c['id']}';
+        break;
+      }
+    }
+    return {'customer_name': t, if (id != null) 'customer_id': id};
+  }
+
+  /// "3 days ago" style age of a saved list.
+  static String _ageText(DateTime d) {
+    final now = DateTime.now();
+    final days = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(d.year, d.month, d.day))
+        .inDays;
+    if (days <= 0) return 'today';
+    if (days == 1) return 'yesterday';
+    if (days < 30) return '$days days ago';
+    if (days < 365) {
+      final m = days ~/ 30;
+      return '$m month${m == 1 ? '' : 's'} ago';
+    }
+    final y = days ~/ 365;
+    return '$y year${y == 1 ? '' : 's'} ago';
+  }
+
+  /// Age band used for the headings in the Saved list.
+  static String _ageBand(DateTime d) {
+    final now = DateTime.now();
+    final days = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(d.year, d.month, d.day))
+        .inDays;
+    if (days <= 0) return 'Today';
+    if (days == 1) return 'Yesterday';
+    if (days < 7) return 'Last 7 days';
+    if (days < 30) return 'Last 30 days';
+    return 'Older';
+  }
+
   Map<String, dynamic> _currentSettings() => {
         'source': _source,
         'source_label': _sourceLabel,
@@ -1210,6 +1288,11 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     if (lines.isEmpty || !mounted) return;
     final nameCtrl = TextEditingController(text: '${ed['name'] ?? ''}');
     final notesCtrl = TextEditingController(text: '${ed['notes'] ?? ''}');
+    final customers = await _customerList();
+    final custCtrl = TextEditingController(
+      text: '${(ed['settings'] as Map?)?['customer_name'] ?? ''}',
+    );
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1243,6 +1326,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 10),
+              _CustomerField(controller: custCtrl, customers: customers),
               const SizedBox(height: 10),
               TextField(
                 controller: notesCtrl,
@@ -1282,7 +1367,10 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         'title': _title,
         'name': name,
         'notes': notesCtrl.text.trim().isEmpty ? null : notesCtrl.text.trim(),
-        'settings': _currentSettings(),
+        'settings': {
+          ..._currentSettings(),
+          ..._customerSettings(custCtrl.text, customers),
+        },
         'lines': _linesJson(lines),
         'item_count': lines.length,
         'edited_count': lines.where((l) => l.edited).length,
@@ -1383,6 +1471,11 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
     final notesCtrl = TextEditingController(
       text: (_editing?['notes'] as String?) ?? '',
     );
+    final customers = await _customerList();
+    final custCtrl = TextEditingController(
+      text: '${(_editing?['settings'] as Map?)?['customer_name'] ?? ''}',
+    );
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1416,6 +1509,8 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 10),
+              _CustomerField(controller: custCtrl, customers: customers),
               const SizedBox(height: 10),
               TextField(
                 controller: notesCtrl,
@@ -1459,7 +1554,10 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
         'title': _title,
         'name': name,
         'notes': notesCtrl.text.trim().isEmpty ? null : notesCtrl.text.trim(),
-        'settings': _currentSettings(),
+        'settings': {
+          ..._currentSettings(),
+          ..._customerSettings(custCtrl.text, customers),
+        },
         'lines': _linesJson(lines),
         'item_count': lines.length,
         'edited_count': lines.where((l) => l.edited).length,
@@ -1789,13 +1887,33 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) {
+          DateTime activity(Map<String, dynamic> r) {
+            final c = DateTime.tryParse('${r['created_at']}')?.toLocal() ??
+                DateTime.fromMillisecondsSinceEpoch(0);
+            final u = DateTime.tryParse('${r['updated_at'] ?? ''}')?.toLocal();
+            return (u != null && u.isAfter(c)) ? u : c;
+          }
+
           final shown = list.where((r) {
             final t = q.text.trim().toLowerCase();
+            final cust = '${(r['settings'] as Map?)?['customer_name'] ?? ''}';
             return t.isEmpty ||
-                '${r['name']} ${r['notes'] ?? ''} ${r['title']} ${r['created_by_name'] ?? ''}'
+                '${r['name']} ${r['notes'] ?? ''} ${r['title']} ${r['created_by_name'] ?? ''} $cust'
                     .toLowerCase()
                     .contains(t);
-          }).toList();
+          }).toList()
+            ..sort((a, b) => activity(b).compareTo(activity(a)));
+          // Newest first, with a heading for each age band.
+          final entries = <Object>[];
+          String? lastBand;
+          for (final r in shown) {
+            final band = _ageBand(activity(r));
+            if (band != lastBand) {
+              entries.add(band);
+              lastBand = band;
+            }
+            entries.add(r);
+          }
           return AlertDialog(
             title: const Text(
               'Saved price lists & cost sheets',
@@ -1835,11 +1953,34 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                   ),
                                 )
                               : ListView.separated(
-                                  itemCount: shown.length,
-                                  separatorBuilder: (_, __) =>
-                                      const Divider(height: 1),
+                                  itemCount: entries.length,
+                                  separatorBuilder: (_, i) =>
+                                      (entries[i] is String ||
+                                              entries[i + 1] is String)
+                                          ? const SizedBox.shrink()
+                                          : const Divider(height: 1),
                                   itemBuilder: (_, i) {
-                                    final r = shown[i];
+                                    final e = entries[i];
+                                    if (e is String) {
+                                      return Padding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          6,
+                                          i == 0 ? 2 : 14,
+                                          6,
+                                          4,
+                                        ),
+                                        child: Text(
+                                          e.toUpperCase(),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.6,
+                                            color: AppTheme.textSecondary,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    final r = e as Map<String, dynamic>;
                                     final st = Map<String, dynamic>.from(
                                       r['settings'] as Map? ?? {},
                                     );
@@ -1879,10 +2020,11 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
                                         ),
                                       ),
                                       subtitle: Text(
+                                        '${'${st['customer_name'] ?? ''}'.isEmpty ? '' : 'Customer: ${st['customer_name']}\n'}'
                                         '${r['title']} · ${r['item_count'] ?? 0} items'
                                         '${(r['edited_count'] ?? 0) > 0 ? ' · ${r['edited_count']} edited' : ''}'
                                         ' · ${st['source_label'] ?? st['source'] ?? ''} ${st['margin'] ?? ''}%'
-                                        '\n${r['created_by_name'] ?? '—'} · ${when == null ? '' : DateFormat(orgTime('d MMM y, h:mm a')).format(when)}'
+                                        '\n${r['created_by_name'] ?? '—'} · ${when == null ? '' : '${DateFormat(orgTime('d MMM y, h:mm a')).format(when)} (${_ageText(activity(r))})'}'
                                         '${r['updated_at'] != null ? ' · updated${r['updated_by_name'] != null ? ' by ${r['updated_by_name']}' : ''} ${DateFormat('d MMM y').format(DateTime.parse('${r['updated_at']}').toLocal())}' : ''}'
                                         '${(r['notes'] as String?)?.isNotEmpty == true ? '\n${r['notes']}' : ''}',
                                         style: const TextStyle(
@@ -3155,3 +3297,61 @@ const _hs = TextStyle(
   fontWeight: FontWeight.w700,
   color: AppTheme.textSecondary,
 );
+
+/// Optional "Customer" field for the Save dialogs: type to search the customers,
+/// or leave it empty. Free text is allowed (kept as a name only).
+class _CustomerField extends StatelessWidget {
+  final TextEditingController controller;
+  final List<Map<String, dynamic>> customers;
+  const _CustomerField({required this.controller, required this.customers});
+
+  @override
+  Widget build(BuildContext context) {
+    final node = FocusNode();
+    return RawAutocomplete<Map<String, dynamic>>(
+      textEditingController: controller,
+      focusNode: node,
+      displayStringForOption: (o) => '${o['name']}',
+      optionsBuilder: (v) {
+        final t = v.text.trim().toLowerCase();
+        if (t.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
+        return customers
+            .where((c) => '${c['name']}'.toLowerCase().contains(t))
+            .take(8);
+      },
+      fieldViewBuilder: (ctx, ctrl, fn, onSubmit) => TextField(
+        controller: ctrl,
+        focusNode: fn,
+        decoration: const InputDecoration(
+          labelText: 'Customer (optional)',
+          hintText: 'Type to search customers',
+          prefixIcon: Icon(Icons.storefront_outlined, size: 18),
+          isDense: true,
+          border: OutlineInputBorder(),
+        ),
+      ),
+      optionsViewBuilder: (ctx, onSelected, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420, maxHeight: 240),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [
+                for (final o in options)
+                  ListTile(
+                    dense: true,
+                    title: Text('${o['name']}'),
+                    onTap: () => onSelected(o),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
