@@ -1116,9 +1116,11 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
     final packName0 = '${src?['pack_name'] ?? ''}'.trim();
     String? packName = packName0.isEmpty ? null : packName0;
     final packNameOptions = <String>[];
+    // Master pack units are managed in Product Classifications -> Master Pack Unit.
+    // Until any are added there, the usual ones are offered.
+    final packUnitNames = [for (final t in (_taxonomies['pack_unit'] ?? const <Map<String, dynamic>>[])) '${t['name'] ?? ''}'.trim()];
     for (final n in [
-      'Ctn', 'Bundle', 'Box', 'Dozen', 'Packet',
-      for (final u in _uoms) '${u['name'] ?? ''}'.trim(),
+      if (packUnitNames.where((x) => x.isNotEmpty).isEmpty) ...['Ctn', 'Bundle', 'Box', 'Dozen', 'Packet'] else ...packUnitNames,
       if (packName0.isNotEmpty) packName0,
     ]) {
       if (n.isNotEmpty && !packNameOptions.any((x) => x.toLowerCase() == n.toLowerCase())) packNameOptions.add(n);
@@ -1532,8 +1534,8 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
                       Expanded(child: DropdownButtonFormField<String?>(
                         value: packName,
                         isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Pack name', isDense: true,
-                          helperText: 'What the salesperson app calls one pack'),
+                        decoration: const InputDecoration(labelText: 'Master pack unit', isDense: true,
+                          helperText: 'What one pack is called (Ctn, Box...). Add more in Product Classifications'),
                         items: [
                           const DropdownMenuItem<String?>(value: null, child: Text('Not set')),
                           for (final n in packNameOptions)

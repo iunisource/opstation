@@ -13,6 +13,7 @@ const _taxonomyTypes = {
   'sub_group': 'Sub Group',
   'class': 'Class',
   'movement_category': 'Movement Category',
+  'pack_unit': 'Master Pack Unit',
 };
 
 class ErpProductClassificationsScreen extends ConsumerStatefulWidget {
