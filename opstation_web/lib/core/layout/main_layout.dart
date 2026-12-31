@@ -1065,6 +1065,19 @@ final transferPendingCountProvider = FutureProvider<int>((ref) async {
 // is still out past its return-due date. Drives the "Out for Processing"
 // pendency badge. Scoped to the sending (home) branch for branch users; org-wide
 // for admins.
+/// Samples that should have come back by now (Sales → Sample Report badge; SQL 562).
+final sampleOverdueCountProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null) return 0;
+  try {
+    final res = await Supabase.instance.client.rpc('sample_overdue_count', params: {'p_org': user.orgId});
+    return (res as num?)?.toInt() ?? 0;
+  } catch (_) {
+    return 0;
+  }
+});
+
 final processorOverdueCountProvider = FutureProvider<int>((ref) async {
   await ref.watch(badgeGateProvider.future);
   final user = await ref.watch(authControllerProvider.future);
@@ -1582,6 +1595,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final damagePending = gate('/manufacturing/damage-stock-voucher', ref.watch(damagePendingProvider).valueOrNull ?? 0);
   final stockCountPending = gate('/erp/stock-counts', ref.watch(stockCountPendingProvider).valueOrNull ?? 0);
   final transferPending = gate('/erp/stock-transfers', ref.watch(transferPendingCountProvider).valueOrNull ?? 0);
+  final sampleOverdue = gate('/erp/sample-report', ref.watch(sampleOverdueCountProvider).valueOrNull ?? 0);
   final processorOverduePending = gate('/erp/processor-tracker', ref.watch(processorOverdueCountProvider).valueOrNull ?? 0);
   final integrityCount = gate('/erp/inventory-integrity', ref.watch(inventoryIntegrityCountProvider).valueOrNull ?? 0);
   final attReviewPending = gate('/hr/attendance-review', ref.watch(attendanceReviewPendingCountProvider).valueOrNull ?? 0);
@@ -1675,6 +1689,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/erp/fulfillment')) _menuItem(context, 'Fulfillment',          Icons.local_shipping_outlined,    '/erp/fulfillment',           location, badge: shopNewOrders),
       if (show('/erp/delivery-orders')) _menuItem(context, 'Delivery Orders',       Icons.local_shipping_outlined,    '/erp/delivery-orders',       location, badge: doRemarkPending + doSupervisePending),
       if (show('/erp/sales-invoices')) _menuItem(context, 'Sales Invoices',        Icons.receipt_outlined,           '/erp/sales-invoices',        location, badge: siReviewPending + siSupervisePending + siRemarkPending),
+      if (show('/erp/sample-issuance')) _menuItem(context, 'Sample Issuance',      Icons.outbox_outlined,            '/erp/sample-issuance',       location),
       if (show('/erp/schemes')) _menuItem(context, 'Schemes & Offers',      Icons.local_offer_outlined,       '/erp/schemes',               location),
       if (show('/erp/npl') && (ref.watch(nplEnabledProvider).valueOrNull ?? false)) _menuItem(context, 'New Product Launch',  Icons.rocket_launch_outlined,     '/erp/npl',                   location),
     ];
@@ -1693,6 +1708,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
       if (show('/erp/dealer-incentive-report')) _menuItem(context, 'Dealer Incentive Report',  Icons.emoji_events_outlined,      '/erp/dealer-incentive-report',    location),
       if (show('/erp/post-incentives')) _menuItem(context, 'Post Incentives',  Icons.price_check_outlined,      '/erp/post-incentives',    location),
       if (show('/erp/sales-return-report')) _menuItem(context, 'Sales Return Report',  Icons.summarize_outlined,         '/erp/sales-return-report',    location),
+      if (show('/erp/sample-report')) _menuItem(context, 'Sample Report',  Icons.inventory_2_outlined,         '/erp/sample-report',    location, badge: sampleOverdue),
       if (show('/erp/dispatch-summary')) _menuItem(context, 'Dispatch Summary',     Icons.local_shipping_outlined,    '/erp/dispatch-summary',       location),
       if (show('/erp/schemes-report')) _menuItem(context, 'Scheme Performance',   Icons.local_offer_outlined,       '/erp/schemes-report',         location),
       if (show('/erp/scheme-vouchers-report')) _menuItem(context, 'Scheme Vouchers Report',   Icons.fact_check_outlined,       '/erp/scheme-vouchers-report',         location),
@@ -1708,7 +1724,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
           _CollapsibleMenuGroup(label: 'Ledgers & Reports', icon: Icons.insights_outlined, location: location, items: salesLedgersReports, paths: const [
             '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sales-report', '/erp/sale-vs-recovery',
             '/erp/incentive-schemes', '/erp/dealer-incentive-report', '/erp/post-incentives', '/erp/sales-return-report', '/erp/dispatch-summary',
-            '/erp/schemes-report', '/erp/scheme-vouchers-report', '/erp/balance-alert-overrides',
+            '/erp/schemes-report', '/erp/scheme-vouchers-report', '/erp/balance-alert-overrides', '/erp/sample-report',
           ]),
       ],
     ];
@@ -1877,8 +1893,8 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
         _navMenu(context, 'Sales', Icons.receipt_long_outlined, location,
           ['/customers', '/erp/quotation', '/erp/sales', '/erp/pdf-import', '/erp/field-orders', '/erp/retailer-orders', '/erp/fulfillment', '/erp/delivery-orders', '/erp/sales-invoices', '/erp/schemes', '/erp/npl',
            '/erp/field-returns', '/erp/sales-returns', '/erp/sales-return-invoices', '/erp/sales-report', '/erp/sales-return-report', '/erp/dealer-incentive-report', '/erp/post-incentives', '/erp/incentive-schemes', '/erp/dispatch-summary', '/erp/schemes-report', '/erp/scheme-vouchers-report', '/erp/balance-alert-overrides',
-           '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sale-vs-recovery'],
-          _trimDividers(salesItems), badge: fieldOrdersPending + fieldReturnsPending + retailerOrdersPending + shopNewOrders + siReviewPending + customerSupervisePending + doRemarkPending + doSupervisePending + siSupervisePending + sriSupervisePending + siRemarkPending),
+           '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sale-vs-recovery', '/erp/sample-issuance', '/erp/sample-report'],
+          _trimDividers(salesItems), badge: sampleOverdue + fieldOrdersPending + fieldReturnsPending + retailerOrdersPending + shopNewOrders + siReviewPending + customerSupervisePending + doRemarkPending + doSupervisePending + siSupervisePending + sriSupervisePending + siRemarkPending),
       if (_hasItems(posItems))
         _navMenu(context, 'POS', Icons.storefront_outlined, location,
           ['/erp/pos', '/erp/pos-catalog', '/erp/pos-config', '/erp/pos-customer-history', '/erp/pos-held-bills', '/erp/pos-expense-management', '/erp/promoters', '/erp/promoter-ledger'], _trimDividers(posItems)),

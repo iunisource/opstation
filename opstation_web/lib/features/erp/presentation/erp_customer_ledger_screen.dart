@@ -19,6 +19,7 @@ import '../../../core/widgets/adaptive_table.dart';
 import '../../../core/widgets/adaptive_master_detail.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
+import '../../../core/permissions/access_control.dart';
 import '../widgets/price_check_dialog.dart';
 import '../widgets/ledger_voucher_print_button.dart';
 import '../../../core/widgets/ledger_font_control.dart';
@@ -51,6 +52,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
 
   List<Map<String, dynamic>> _entries = [];
   List<Map<String, dynamic>> _pendingCheques = [];
+  List<Map<String, dynamic>> _samples = []; // samples issued to this customer (SQL 562) — memo only
   List<String> _errors = [];
   bool _loading = false;
 
@@ -150,12 +152,13 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
   void _selectCustomer(Map<String, dynamic> c) {
     _restored = true;
     setState(() {
-      _selectedCustomer = c; _entries = []; _pendingCheques = []; _showDropdown = false; _highlightIndex = -1;
+      _selectedCustomer = c; _entries = []; _pendingCheques = []; _samples = []; _showDropdown = false; _highlightIndex = -1;
       _searchCtrl.text = '${c['shop_name']}${c['code'] != null ? ' (${c['code']})' : ''}';
     });
     _persist();
     _loadLedger(c['id'] as String);
     _loadPendingCheques(c['id'] as String);
+    _loadSamples(c['id'] as String);
   }
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
@@ -267,6 +270,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
       loadOne: (id) async {
         await _loadLedger(id);
         await _loadPendingCheques(id);
+        await _loadSamples(id);
       },
       afterwards: () {
         if (keep != null && mounted) _selectCustomer(keep);
@@ -279,6 +283,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
     if (id == null) return;
     await _loadLedger(id);
     _loadPendingCheques(id);
+    _loadSamples(id);
   }
 
   Future<void> _loadLedger(String customerId) async {
@@ -683,6 +688,110 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
     }
   }
 
+  // Samples given to this customer (memo only: no effect on the balance). Only for people who
+  // can open the Sample Report.
+  bool get _canSeeSamples {
+    final r = ref.read(currentUserProvider)?.role;
+    if (r == WebUserRole.admin || r == WebUserRole.masterAdmin || r == WebUserRole.superAdmin) return true;
+    final access = ref.read(accessSyncProvider);
+    final branchId = ref.read(selectedBranchProvider)?['id'] as String?;
+    return access != null && access.canAccessRouteAt('/erp/sample-report', branchId);
+  }
+
+  Future<void> _loadSamples(String customerId) async {
+    final orgId = _orgId;
+    if (orgId == null || !_canSeeSamples) {
+      if (mounted) setState(() => _samples = []);
+      return;
+    }
+    try {
+      final res = await Supabase.instance.client.rpc('sample_issues_list', params: {
+        'p_org': orgId, 'p_from': null, 'p_to': null, 'p_customer': customerId, 'p_only_open': false,
+      });
+      final list = List<Map<String, dynamic>>.from((res as List).map((e) => Map<String, dynamic>.from(e as Map)));
+      if (mounted) setState(() => _samples = list);
+    } catch (_) {
+      // Before SQL 562 is run there is nothing to show; stay quiet.
+      if (mounted) setState(() => _samples = []);
+    }
+  }
+
+  Widget _buildSamplesCard() {
+    String q(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+    final out = _samples.where((s) => s['status'] == 'issued' || s['status'] == 'partly_returned').length;
+    final overdue = _samples.where((s) => s['overdue'] == true).length;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0F9FF),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.5)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+          child: Row(children: [
+            const Icon(Icons.inventory_2_outlined, size: 16, color: Color(0xFF0284C7)),
+            const SizedBox(width: 8),
+            const Text('Samples Issued', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            const SizedBox(width: 10),
+            const Expanded(
+                child: Text('Memo only — not included in the balance or aging',
+                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
+            Text('$out out${overdue > 0 ? ' · $overdue overdue' : ''}',
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, fontSize: 12, color: overdue > 0 ? AppTheme.danger : const Color(0xFF0284C7))),
+          ]),
+        ),
+        const Divider(height: 1),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 190),
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            itemCount: _samples.length,
+            separatorBuilder: (_, __) => const Divider(height: 1, color: AppTheme.border),
+            itemBuilder: (_, i) {
+              final s = _samples[i];
+              final dt = DateTime.tryParse('${s['issue_date']}');
+              final items = [for (final it in (s['items'] as List? ?? const [])) it as Map];
+              final lines = items
+                  .map((it) => '${it['name']} × ${q(it['quantity'] as num)}'
+                      '${(it['returned_qty'] as num) > 0 ? ' (back ${q(it['returned_qty'] as num)})' : ''}')
+                  .join(', ');
+              final status = switch ('${s['status']}') {
+                'returned' => 'Returned',
+                'converted' => 'Converted to ${s['so_number'] ?? 'SO'}',
+                'partly_returned' => 'Partly returned',
+                _ => 'Out',
+              };
+              return InkWell(
+                onTap: () => context.go('/erp/sample-report'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  child: Row(children: [
+                    SizedBox(width: 110, child: Text('${s['voucher_number']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                    SizedBox(
+                        width: 90,
+                        child: Text(dt == null ? '-' : DateFormat('d MMM yy').format(dt),
+                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary))),
+                    Expanded(child: Text('$lines — ${s['remark']}', style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis)),
+                    const SizedBox(width: 8),
+                    Text(s['overdue'] == true ? '$status · overdue ${s['days_overdue']}d' : status,
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: s['overdue'] == true ? AppTheme.danger : AppTheme.textSecondary)),
+                  ]),
+                ),
+              );
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+
   Widget _buildPdcCard() {
     final total =
         _pendingCheques.fold<double>(0, (s, c) => s + (c['amount'] as double));
@@ -956,7 +1065,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
           tooltip: 'Clear customer',
           icon: const Icon(Icons.close, size: 16),
           onPressed: () {
-            setState(() { _selectedCustomer = null; _entries = []; _pendingCheques = []; _searchCtrl.clear(); _showDropdown = false; });
+            setState(() { _selectedCustomer = null; _entries = []; _pendingCheques = []; _samples = []; _searchCtrl.clear(); _showDropdown = false; });
             try { html.window.localStorage.remove('ledger_customer_id'); } catch (_) {}
           },
         ),
@@ -1219,6 +1328,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
             const SizedBox(height: 12),
           ],
           if (!_loading && _selectedCustomer != null && _pendingCheques.isNotEmpty) _buildPdcCard(),
+          if (!_loading && _selectedCustomer != null && _samples.isNotEmpty) _buildSamplesCard(),
           if (_loading) _grow(const Center(child: CircularProgressIndicator()))
           else if (_selectedCustomer == null) _grow(Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.person_search_outlined, size: 52, color: AppTheme.textSecondary.withOpacity(0.3)),

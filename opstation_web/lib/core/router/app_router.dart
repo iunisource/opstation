@@ -111,6 +111,8 @@ import '../../features/erp/presentation/erp_stock_counts_screen.dart' deferred a
 import '../../features/erp/presentation/erp_item_lookup_screen.dart' deferred as _s993;
 import '../../features/erp/presentation/erp_balance_alert_overrides_screen.dart' deferred as _s994;
 import '../../features/hr/presentation/hr_closing_reports_screen.dart' deferred as _s995;
+import '../../features/erp/presentation/erp_sample_issuance_screen.dart' deferred as _s996;
+import '../../features/erp/presentation/erp_sample_report_screen.dart' deferred as _s997;
 import '../../features/erp/presentation/erp_field_orders_screen.dart' deferred as _s094;
 import '../../features/erp/presentation/erp_retailer_orders_screen.dart' deferred as _s095;
 import '../../features/erp/presentation/erp_npl_screen.dart' deferred as _sNpl;
@@ -626,6 +628,8 @@ final webRouterProvider = Provider<GoRouter>((ref) {
             seedBranchId: state.uri.queryParameters['seedBranch']))),
           GoRoute(path: '/erp/pdf-import', builder: (_, __) => _deferred('_s991', _s991.loadLibrary, () => _s991.ErpPdfImportScreen())),
           GoRoute(path: '/erp/balance-alert-overrides', builder: (_, __) => _deferred('_s994', _s994.loadLibrary, () => _s994.ErpBalanceAlertOverridesScreen())),
+          GoRoute(path: '/erp/sample-issuance', builder: (_, __) => _deferred('_s996', _s996.loadLibrary, () => _s996.ErpSampleIssuanceScreen())),
+          GoRoute(path: '/erp/sample-report', builder: (_, __) => _deferred('_s997', _s997.loadLibrary, () => _s997.ErpSampleReportScreen())),
           GoRoute(path: '/erp/item-lookup', builder: (_, __) => _deferred('_s993', _s993.loadLibrary, () => _s993.ErpItemLookupScreen())),
           GoRoute(path: '/erp/stock-counts', builder: (_, __) => _deferred('_s992', _s992.loadLibrary, () => _s992.ErpStockCountsScreen())),
           GoRoute(path: '/erp/sales',     builder: (_, state) => _deferred('_s093', _s093.loadLibrary, () => _s093.ErpSalesScreen(focusId: state.uri.queryParameters['focus']))),
@@ -997,6 +1001,8 @@ final Map<String, Future<void> Function()> _allScreens = {
   '_s133': _s133.loadLibrary,
   '_s994': _s994.loadLibrary,
   '_s995': _s995.loadLibrary,
+  '_s996': _s996.loadLibrary,
+  '_s997': _s997.loadLibrary,
   '_s134': _s134.loadLibrary,
   '_s135': _s135.loadLibrary,
   '_s136': _s136.loadLibrary,

@@ -101,6 +101,8 @@ const List<PermModule> kPermissionRegistry = [
     PermItem('si', 'Sales Invoices', PermKind.doc, '/erp/sales-invoices'),
     PermItem('sales_return', 'Sales Return Notes', PermKind.doc, '/erp/sales-returns'),
     PermItem('sales_return_invoice', 'Sales Return Invoices', PermKind.doc, '/erp/sales-return-invoices'),
+    PermItem('sample_issuance', 'Sample Issuance', PermKind.doc, '/erp/sample-issuance'),
+    PermItem('sample_report', 'Sample Report', PermKind.report, '/erp/sample-report'),
     PermItem('sales_report', 'Sales Report', PermKind.report, '/erp/sales-report'),
     PermItem('sale_vs_recovery', 'Sale vs Recovery', PermKind.report, '/erp/sale-vs-recovery'),
     // Same key as before (moved from Reports & Ledgers) so existing grants carry over.
