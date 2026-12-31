@@ -4549,10 +4549,19 @@ class _DockPanel extends StatefulWidget {
 
 class _DockPanelState extends State<_DockPanel> {
   final _ctrl = TextEditingController();
+  final _focus = FocusNode();
   String _q = '';
 
   @override
-  void dispose() { _ctrl.dispose(); super.dispose(); }
+  void initState() {
+    super.initState();
+    // Typing right after opening a module goes straight into the search box.
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _focus.requestFocus(); });
+    Future.delayed(const Duration(milliseconds: 120), () { if (mounted && !_focus.hasFocus) _focus.requestFocus(); });
+  }
+
+  @override
+  void dispose() { _ctrl.dispose(); _focus.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
@@ -4573,6 +4582,7 @@ class _DockPanelState extends State<_DockPanel> {
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: TextField(
           controller: _ctrl,
+          focusNode: _focus,
           autofocus: true,
           onChanged: (v) => setState(() => _q = v),
           style: const TextStyle(color: Colors.white, fontSize: 13),
