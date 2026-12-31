@@ -204,19 +204,19 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
     String fmtDate(String d) { final dt = DateTime.tryParse(d); return dt != null ? DateFormat('dd/MM/yyyy').format(dt) : d; }
 
     final headers = registerMode
-        ? ['#', 'DO No', 'Date', 'Party', 'Product', 'SKU', 'Qty', 'Branch']
+        ? ['#', 'DO No', 'Date', 'Party', 'Product', 'Qty', 'Received by']
         : productMode
-            ? ['#', 'Product', 'SKU', 'UOM', 'Qty', 'FOC', 'Customers']
-            : ['#', 'Customer', 'Code', 'DOs', 'Products', 'Qty', 'FOC'];
+            ? ['#', 'Product', 'SKU', 'UOM', 'Qty', 'FOC', 'Customers', 'Received by']
+            : ['#', 'Customer', 'Code', 'DOs', 'Products', 'Qty', 'FOC', 'Received by'];
     final data = <List<String>>[];
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
       if (registerMode) {
-        data.add(['${i + 1}', '${r['voucher_number']}', fmtDate('${r['date']}'), '${r['party']}', '${r['product']}${r['foc'] == true ? ' (FOC)' : ''}', '${r['sku']}', _qtyFmt.format(r['qty']), '${r['branch']}']);
+        data.add(['${i + 1}', '${r['voucher_number']}', fmtDate('${r['date']}'), '${r['party']}', '${r['product']}${r['foc'] == true ? ' (FOC)' : ''}', _qtyFmt.format(r['qty']), '']);
       } else if (productMode) {
-        data.add(['${i + 1}', '${r['name']}', '${r['sku']}', '${r['uom']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '${r['custs']}']);
+        data.add(['${i + 1}', '${r['name']}', '${r['sku']}', '${r['uom']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '${r['custs']}', '']);
       } else {
-        data.add(['${i + 1}', '${r['name']}', '${r['code']}', '${r['dos']}', '${r['prods']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc'])]);
+        data.add(['${i + 1}', '${r['name']}', '${r['code']}', '${r['dos']}', '${r['prods']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '']);
       }
     }
     final totalQty = rows.fold<double>(0, (s, r) => s + (r['qty'] as double));
@@ -224,10 +224,10 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
         ? rows.fold<double>(0, (s, r) => s + ((r['foc'] == true) ? (r['qty'] as double) : 0))
         : rows.fold<double>(0, (s, r) => s + (r['foc'] as double));
     final totalRow = registerMode
-        ? ['', 'Total', '', '', '', '', _qtyFmt.format(totalQty), '']
+        ? ['', 'Total', '', '', '', _qtyFmt.format(totalQty), '']
         : productMode
-            ? ['', 'Total', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), '']
-            : ['', 'Total', '', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc)];
+            ? ['', 'Total', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), '', '']
+            : ['', 'Total', '', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), ''];
 
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
@@ -245,11 +245,14 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
           cellStyle: const pw.TextStyle(fontSize: 9),
           headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
           cellAlignments: registerMode
-              ? {0: pw.Alignment.centerLeft, 6: pw.Alignment.centerRight}
+              ? {0: pw.Alignment.centerLeft, 5: pw.Alignment.centerRight}
               : productMode
                   ? {0: pw.Alignment.centerLeft, 4: pw.Alignment.centerRight, 5: pw.Alignment.centerRight, 6: pw.Alignment.centerRight}
                   : {0: pw.Alignment.centerLeft, 3: pw.Alignment.centerRight, 4: pw.Alignment.centerRight, 5: pw.Alignment.centerRight, 6: pw.Alignment.centerRight},
           rowDecoration: const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5))),
+          // Blank "Received by" column at the end, wide enough to sign in.
+          columnWidths: {headers.length - 1: const pw.FlexColumnWidth(2.2)},
+          cellHeight: 22,
         ),
         pw.SizedBox(height: 8),
         pw.Text('Total dispatched: ${_qtyFmt.format(totalQty)} (incl. FOC ${_qtyFmt.format(totalFoc)})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
