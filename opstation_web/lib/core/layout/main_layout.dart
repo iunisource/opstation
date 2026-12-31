@@ -1331,7 +1331,7 @@ final userMenuPickProvider = FutureProvider<String>((ref) async {
     final r = await Supabase.instance.client.from('user_menu_prefs').select('menu_template').eq('user_id', uid).limit(1);
     if ((r as List).isEmpty) return 'default';
     final v = '${r.first['menu_template']}';
-    return const ['classic', 'rail', 'launchpad'].contains(v) ? v : 'default';
+    return const ['classic', 'rail', 'launchpad', 'pinned', 'drawer', 'dock', 'tabs'].contains(v) ? v : 'default';
   } catch (_) {
     return 'default'; // table not created yet → organization default
   }
@@ -1353,7 +1353,7 @@ final menuTemplateProvider = FutureProvider<String>((ref) async {
       if (row['key'] == 'org.menu_template') tpl = '${row['value']}'.trim();
     }
     if (on != 'true') return 'classic';
-    return tpl == 'launchpad' ? 'launchpad' : 'rail';
+    return const ['classic', 'rail', 'launchpad', 'pinned', 'drawer', 'dock', 'tabs'].contains(tpl) && tpl != 'classic' ? tpl! : 'rail';
   } catch (_) {
     return 'classic';
   }
@@ -1494,6 +1494,65 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           const FirstLoginTour(),
           const StationMaster(),
           const SupportButtons(),
+        ]),
+      );
+    }
+    if (layout == NavLayout.side && tpl == 'pinned') {
+      return Scaffold(
+        body: Stack(children: [
+          Row(children: [
+            _RailNav(user: user, pinned: true),
+            _PinnedPanel(user: user),
+            Expanded(child: Column(children: [
+              _RailTopBar(user: user),
+              const OfflineBanner(), const TrialBanner(),
+              Expanded(child: _withScreenGear(widget.child)),
+            ])),
+          ]),
+          ..._globalOverlays(),
+        ]),
+      );
+    }
+    if (layout == NavLayout.side && tpl == 'drawer') {
+      return Scaffold(
+        body: Stack(children: [
+          Column(children: [
+            _SimpleTopBar(user: user, leading: _DrawerButton()),
+            const OfflineBanner(), const TrialBanner(),
+            Expanded(child: _withScreenGear(widget.child)),
+          ]),
+          _DrawerOverlay(user: user),
+          ..._globalOverlays(),
+        ]),
+      );
+    }
+    if (layout == NavLayout.side && tpl == 'dock') {
+      return Scaffold(
+        body: Stack(children: [
+          Column(children: [
+            _SimpleTopBar(user: user, leading: const BrandLogo(size: 30)),
+            const OfflineBanner(), const TrialBanner(),
+            Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 76), child: _withScreenGear(widget.child))),
+          ]),
+          _DockBar(user: user),
+          ..._globalOverlays(),
+        ]),
+      );
+    }
+    if (layout == NavLayout.side && tpl == 'tabs') {
+      return Scaffold(
+        body: Stack(children: [
+          Row(children: [
+            _RailNav(user: user),
+            Expanded(child: Column(children: [
+              _RailTopBar(user: user),
+              const _ScreenTabsBar(),
+              const OfflineBanner(), const TrialBanner(),
+              Expanded(child: _withScreenGear(widget.child)),
+            ])),
+          ]),
+          _RailFlyout(user: user),
+          ..._globalOverlays(),
         ]),
       );
     }
@@ -3549,13 +3608,15 @@ String _railShort(String l) => const {
 
 class _RailNav extends ConsumerWidget {
   final WebUser? user;
-  const _RailNav({this.user});
+  final bool pinned;
+  const _RailNav({this.user, this.pinned = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final location = GoRouterState.of(context).matchedLocation;
     final entries = _railEntries(_buildNavItems(context, ref, user, location));
     final open = ref.watch(railOpenProvider);
+    final selected = pinned ? (open ?? _pinnedDefault(entries, location)) : open;
     return Container(
       width: _kRailWidth,
       decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(right: BorderSide(color: Colors.white12))),
@@ -3579,16 +3640,16 @@ class _RailNav extends ConsumerWidget {
                 _RailItem(
                   entry: e,
                   active: e.paths.any((p) => location == p || location.startsWith('$p/')),
-                  open: open == e.label,
+                  open: selected == e.label,
                   onTap: () {
                     final n = ref.read(railOpenProvider.notifier);
                     if (e.path != null) { n.state = null; GoRouter.of(context).go(e.path!); return; }
-                    n.state = n.state == e.label ? null : e.label;
+                    n.state = pinned ? e.label : (n.state == e.label ? null : e.label);
                   },
                   onHover: () {
                     // While a panel is open, hovering another module switches to it.
                     final n = ref.read(railOpenProvider.notifier);
-                    if (n.state != null && e.path == null && n.state != e.label) n.state = e.label;
+                    if (!pinned && n.state != null && e.path == null && n.state != e.label) n.state = e.label;
                   },
                 ),
             ],
@@ -3768,6 +3829,10 @@ Future<void> _pickMenuStyle(BuildContext context, WidgetRef ref) async {
           ('classic', 'Classic: top bar or wide sidebar'),
           ('rail', 'Icon rail: slim icons with a side panel'),
           ('launchpad', 'Launchpad: Apps button with a grid of modules'),
+          ('pinned', 'Pinned panel: icon rail with an always-open screen list'),
+          ('drawer', 'Slide-over drawer: menu button opens over the page'),
+          ('dock', 'Bottom dock: module icons along the bottom'),
+          ('tabs', 'Screen tabs: icon rail plus tabs for open screens'),
         ])
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, o.$1),
@@ -3781,7 +3846,7 @@ Future<void> _pickMenuStyle(BuildContext context, WidgetRef ref) async {
         const Padding(
           padding: EdgeInsets.fromLTRB(24, 8, 24, 12),
           child: Text('Your choice is saved on your account and follows you to any computer. '
-              'The top bar / sidebar button still switches the layout. Rail and Launchpad apply to the sidebar layout.',
+              'The top bar / sidebar button still switches the layout. These styles apply to the sidebar layout.',
               style: TextStyle(fontSize: 11.5, color: Colors.black54)),
         ),
       ],
@@ -4043,6 +4108,419 @@ class _LaunchTile extends StatelessWidget {
               ),
             ),
         ]),
+      ),
+    );
+  }
+}
+
+
+// ─── More templates: pinned panel, slide-over drawer, bottom dock, screen tabs ───
+
+List<Widget> _globalOverlays() => const [
+      GlobalJobAlert(), GlobalTransferAlert(), GlobalPoRejectAlert(), GlobalSosAlert(), UserRemindersEngine(),
+      GlobalBadgeSync(), FloatingAlertsHost(), FirstLoginTour(), StationMaster(), SupportButtons(),
+    ];
+
+bool _entryActive(_RailEntry e, String location) => e.paths.any((p) => location == p || location.startsWith('$p/'));
+
+String? _pinnedDefault(List<_RailEntry> entries, String location) {
+  for (final e in entries) { if (e.items.isNotEmpty && _entryActive(e, location)) return e.label; }
+  for (final e in entries) { if (e.items.isNotEmpty) return e.label; }
+  return null;
+}
+
+/// Pinned panel: the screens of the chosen module, always open beside the rail.
+class _PinnedPanel extends ConsumerStatefulWidget {
+  final WebUser? user;
+  const _PinnedPanel({this.user});
+  @override
+  ConsumerState<_PinnedPanel> createState() => _PinnedPanelState();
+}
+
+class _PinnedPanelState extends ConsumerState<_PinnedPanel> {
+  String? _lastLoc;
+  @override
+  Widget build(BuildContext context) {
+    final location = GoRouterState.of(context).matchedLocation;
+    if (_lastLoc != null && _lastLoc != location) {
+      // After opening a screen, follow the module you are in.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(railOpenProvider.notifier).state = null;
+      });
+    }
+    _lastLoc = location;
+    final entries = _railEntries(_buildNavItems(context, ref, widget.user, location));
+    final label = ref.watch(railOpenProvider) ?? _pinnedDefault(entries, location);
+    final e = entries.where((x) => x.label == label).firstOrNull;
+    if (e == null) return const SizedBox.shrink();
+    return Container(
+      width: 232,
+      decoration: const BoxDecoration(color: AppTheme.sidebarPanel, border: Border(right: BorderSide(color: Colors.white12))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
+          child: Row(children: [
+            Icon(e.icon, size: 18, color: Colors.white70),
+            const SizedBox(width: 10),
+            Expanded(child: Text(e.label, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700))),
+          ]),
+        ),
+        const Divider(height: 1, color: Colors.white12),
+        Expanded(
+          child: Material(
+            color: Colors.transparent,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: e.items),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Slim top bar for the drawer and dock styles: a leading widget, where you are, then the usual tools.
+class _SimpleTopBar extends ConsumerWidget {
+  final WebUser? user;
+  final Widget leading;
+  const _SimpleTopBar({this.user, required this.leading});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final modules = ref.watch(orgModulesProvider).valueOrNull ?? {};
+    final show = _showFn(ref, user);
+    final location = GoRouterState.of(context).matchedLocation;
+    final entries = _railEntries(_buildNavItems(context, ref, user, location));
+    final here = entries.where((e) => _entryActive(e, location)).toList();
+    return Container(
+      height: 52,
+      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: Colors.white12))),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        leading,
+        const SizedBox(width: 12),
+        if (here.isNotEmpty) ...[
+          Icon(here.first.icon, size: 17, color: AppTheme.sidebarText),
+          const SizedBox(width: 6),
+          Flexible(child: Text(here.first.label, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14))),
+        ],
+        const Spacer(),
+        if ((user?.orgName ?? '').isNotEmpty) const _OrgSwitcher(),
+        _searchButton(context, user, show),
+        _navLayoutToggle(ref, NavLayout.side),
+        const SizedBox(width: 4),
+        _branchSelector(ref, modules),
+        Container(width: 1, height: 26, color: Colors.white12),
+        const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 48)),
+      ]),
+    );
+  }
+}
+
+class _DrawerButton extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Tooltip(
+      message: 'Menu',
+      child: InkWell(
+        onTap: () {
+          ref.read(launchGroupProvider.notifier).state = null;
+          ref.read(launchOpenProvider.notifier).state = !ref.read(launchOpenProvider);
+        },
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(color: Colors.white.withOpacity(0.10), borderRadius: BorderRadius.circular(10)),
+          child: const Icon(Icons.menu_rounded, size: 20, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+/// Slide-over drawer: the whole menu opens over the page; modules expand in place.
+class _DrawerOverlay extends ConsumerStatefulWidget {
+  final WebUser? user;
+  const _DrawerOverlay({this.user});
+  @override
+  ConsumerState<_DrawerOverlay> createState() => _DrawerOverlayState();
+}
+
+class _DrawerOverlayState extends ConsumerState<_DrawerOverlay> {
+  String? _lastLoc;
+  @override
+  Widget build(BuildContext context) {
+    final open = ref.watch(launchOpenProvider);
+    final expanded = ref.watch(launchGroupProvider);
+    final location = GoRouterState.of(context).matchedLocation;
+    void close() {
+      ref.read(launchOpenProvider.notifier).state = false;
+      ref.read(launchGroupProvider.notifier).state = null;
+    }
+    if (_lastLoc != null && _lastLoc != location && open) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) close(); });
+    }
+    _lastLoc = location;
+    if (!open) return const SizedBox.shrink();
+    final entries = _railEntries(_buildNavItems(context, ref, widget.user, location));
+    return Positioned.fill(
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        child: Focus(
+          autofocus: true,
+          child: Stack(children: [
+            Positioned.fill(
+              child: GestureDetector(onTap: close, behavior: HitTestBehavior.opaque,
+                  child: Container(color: Colors.black.withOpacity(0.5))),
+            ),
+            Positioned(
+              left: 0, top: 0, bottom: 0, width: 288,
+              child: Material(
+                color: AppTheme.sidebarPanel, elevation: 18,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                    child: Row(children: [
+                      const BrandLogo(size: 28),
+                      const SizedBox(width: 10),
+                      const Expanded(child: Text('Menu', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700))),
+                      IconButton(onPressed: close, icon: const Icon(Icons.close, color: Colors.white54, size: 20)),
+                    ]),
+                  ),
+                  const Divider(height: 1, color: Colors.white12),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      children: [
+                        for (final e in entries) ...[
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () {
+                              if (e.path != null) { close(); GoRouter.of(context).go(e.path!); return; }
+                              ref.read(launchGroupProvider.notifier).state = expanded == e.label ? null : e.label;
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _entryActive(e, location) ? Colors.white.withOpacity(0.10) : null,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(children: [
+                                Icon(e.icon, size: 19, color: _entryActive(e, location) ? Colors.white : AppTheme.sidebarText),
+                                const SizedBox(width: 12),
+                                Expanded(child: Text(e.label, style: TextStyle(
+                                    color: _entryActive(e, location) ? Colors.white : AppTheme.sidebarText,
+                                    fontSize: 13.5, fontWeight: FontWeight.w600))),
+                                if (e.badge > 0)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(color: AppTheme.danger, borderRadius: BorderRadius.circular(10)),
+                                    child: Text(e.badge > 99 ? '99+' : '${e.badge}',
+                                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+                                  ),
+                                if (e.path == null)
+                                  Icon(expanded == e.label ? Icons.expand_less : Icons.expand_more, size: 18, color: Colors.white38),
+                              ]),
+                            ),
+                          ),
+                          if (expanded == e.label)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 10, bottom: 6),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: e.items),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom dock: module icons in a floating bar; a module opens its screens just above it.
+class _DockBar extends ConsumerStatefulWidget {
+  final WebUser? user;
+  const _DockBar({this.user});
+  @override
+  ConsumerState<_DockBar> createState() => _DockBarState();
+}
+
+class _DockBarState extends ConsumerState<_DockBar> {
+  String? _lastLoc;
+  @override
+  Widget build(BuildContext context) {
+    final location = GoRouterState.of(context).matchedLocation;
+    final open = ref.watch(railOpenProvider);
+    void close() => ref.read(railOpenProvider.notifier).state = null;
+    if (_lastLoc != null && _lastLoc != location && open != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) close(); });
+    }
+    _lastLoc = location;
+    final entries = _railEntries(_buildNavItems(context, ref, widget.user, location));
+    final sel = entries.where((e) => e.label == open).firstOrNull;
+    final size = MediaQuery.of(context).size;
+    return Positioned.fill(
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        child: Focus(
+          autofocus: sel != null,
+          child: Stack(children: [
+            if (sel != null)
+              Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: close, child: const SizedBox.expand())),
+            if (sel != null && sel.items.isNotEmpty)
+              Positioned(
+                left: 0, right: 0, bottom: 78,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: 300, maxHeight: size.height * 0.62),
+                    child: Material(
+                      color: AppTheme.sidebarPanel, elevation: 16, borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                          child: Row(children: [
+                            Icon(sel.icon, size: 17, color: Colors.white70),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(sel.label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
+                            InkWell(onTap: close, child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: Colors.white54))),
+                          ]),
+                        ),
+                        const Divider(height: 1, color: Colors.white12),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: sel.items),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              left: 0, right: 0, bottom: 10,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: size.width - 24),
+                  child: Material(
+                    color: AppTheme.sidebar, elevation: 12, borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white12)),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          for (final e in entries)
+                            SizedBox(
+                              width: 74,
+                              child: _RailItem(
+                                entry: e,
+                                active: _entryActive(e, location),
+                                open: open == e.label,
+                                onHover: () {},
+                                onTap: () {
+                                  final n = ref.read(railOpenProvider.notifier);
+                                  if (e.path != null) { n.state = null; GoRouter.of(context).go(e.path!); return; }
+                                  n.state = n.state == e.label ? null : e.label;
+                                },
+                              ),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Open screens, browser-style: every screen you visit gets a tab you can jump back to.
+final openTabsProvider = StateProvider<List<String>>((ref) => const []);
+
+String _tabTitle(String loc) {
+  final path = loc.split('?').first;
+  final segs = path.split('/').where((x) => x.isNotEmpty).toList();
+  if (segs.isEmpty) return 'Home';
+  var seg = segs.last;
+  final looksId = RegExp(r'^(?:[0-9a-fA-F-]{16,}|\d+)$');
+  if (looksId.hasMatch(seg) && segs.length > 1) seg = segs[segs.length - 2];
+  return seg.split(RegExp(r'[-_]')).where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
+}
+
+class _ScreenTabsBar extends ConsumerStatefulWidget {
+  const _ScreenTabsBar();
+  @override
+  ConsumerState<_ScreenTabsBar> createState() => _ScreenTabsBarState();
+}
+
+class _ScreenTabsBarState extends ConsumerState<_ScreenTabsBar> {
+  @override
+  Widget build(BuildContext context) {
+    final cur = GoRouterState.of(context).uri.toString();
+    final tabs = ref.watch(openTabsProvider);
+    if (!tabs.contains(cur)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final n = ref.read(openTabsProvider.notifier);
+        if (n.state.contains(cur)) return;
+        final next = [...n.state, cur];
+        n.state = next.length > 8 ? next.sublist(next.length - 8) : next;
+      });
+    }
+    final shown = tabs.contains(cur) ? tabs : [...tabs, cur];
+    return Container(
+      height: 38,
+      color: const Color(0xFFE2E8F0),
+      padding: const EdgeInsets.only(left: 8, top: 5),
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final t in shown)
+            Padding(
+              padding: const EdgeInsets.only(right: 3),
+              child: InkWell(
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                onTap: () => GoRouter.of(context).go(t),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 200),
+                  padding: const EdgeInsets.only(left: 12, right: 4),
+                  decoration: BoxDecoration(
+                    color: t == cur ? Colors.white : Colors.transparent,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(child: Text(_tabTitle(t), overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, fontWeight: t == cur ? FontWeight.w700 : FontWeight.w500,
+                            color: t == cur ? const Color(0xFF0F172A) : const Color(0xFF475569)))),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        final n = ref.read(openTabsProvider.notifier);
+                        final list = [...shown]..remove(t);
+                        n.state = list;
+                        if (t == cur) GoRouter.of(context).go(list.isEmpty ? '/dashboard' : list.last);
+                      },
+                      child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.close, size: 14, color: Color(0xFF64748B))),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

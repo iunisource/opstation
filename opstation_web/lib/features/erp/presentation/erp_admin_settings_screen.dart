@@ -853,6 +853,10 @@ const List<_AdminToggle> _toggles = [
     choice: _ChoiceField('org.menu_template', 'Template', [
       ('rail', 'Icon rail: slim icons, screens open in a side panel'),
       ('launchpad', 'Launchpad: an Apps button opens a grid of modules'),
+      ('pinned', 'Pinned panel: icon rail with an always-open screen list'),
+      ('drawer', 'Slide-over drawer: a menu button opens over the page'),
+      ('dock', 'Bottom dock: module icons along the bottom'),
+      ('tabs', 'Screen tabs: icon rail plus tabs for open screens'),
     ], 'rail'),
   ),
 
