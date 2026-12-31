@@ -182,6 +182,17 @@ class _ErpCollectionReportScreenState extends ConsumerState<ErpCollectionReportS
         'date': 'Date',
       }[v] ?? v;
 
+  // Equal amounts (e.g. nothing booked yet) rank by the other collected figure, then name,
+  // so the biggest collector is always on top.
+  int _tie(int c, _Group a, _Group b) {
+    if (c != 0) return c;
+    final f = b.field.compareTo(a.field);
+    if (f != 0) return f;
+    final k = b.booked.compareTo(a.booked);
+    if (k != 0) return k;
+    return a.label.toLowerCase().compareTo(b.label.toLowerCase());
+  }
+
   List<_Group> _groups(List<_Row> rows) {
     final m = <String, _Group>{};
     final dfl = DateFormat('EEE, d MMM yyyy');
@@ -216,9 +227,9 @@ class _ErpCollectionReportScreenState extends ConsumerState<ErpCollectionReportS
     int cmp(_Group a, _Group b) {
       switch (_sort) {
         case 'name': return a.label.toLowerCase().compareTo(b.label.toLowerCase());
-        case 'field': return b.field.compareTo(a.field);
-        case 'gap': return b.gap.abs().compareTo(a.gap.abs());
-        default: return b.booked.compareTo(a.booked);
+        case 'field': return _tie(b.field.compareTo(a.field), a, b);
+        case 'gap': return _tie(b.gap.abs().compareTo(a.gap.abs()), a, b);
+        default: return _tie(b.booked.compareTo(a.booked), a, b);
       }
     }
     if (_view == 'date') {
