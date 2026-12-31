@@ -1318,7 +1318,7 @@ Widget _navLayoutToggle(WidgetRef ref, NavLayout current) {
   return IconButton(
     tooltip: goingSide ? 'Switch to sidebar menu' : 'Switch to top bar menu',
     icon: Icon(goingSide ? Icons.view_sidebar_outlined : Icons.view_day_outlined,
-        color: Colors.white70, size: 20),
+        color: AppTheme.menuDim, size: 20),
     onPressed: () => _setNavLayout(ref, goingSide ? NavLayout.side : NavLayout.top),
   );
 }
@@ -1359,6 +1359,25 @@ final menuTemplateProvider = FutureProvider<String>((ref) async {
     return 'classic';
   }
 });
+
+/// A person's own menu colours (hex without #), or nulls for the standard navy. Table user_theme_prefs.
+final menuColorsProvider = FutureProvider<Map<String, String?>>((ref) async {
+  ref.watch(currentUserProvider)?.id; // reload when a different person signs in
+  final uid = Supabase.instance.client.auth.currentUser?.id;
+  if (uid == null) return const {};
+  try {
+    final r = await Supabase.instance.client.from('user_theme_prefs').select('menu_bg,menu_text,menu_icon').eq('user_id', uid).limit(1);
+    if ((r as List).isEmpty) return const {};
+    return {'bg': r.first['menu_bg'] as String?, 'text': r.first['menu_text'] as String?, 'icon': r.first['menu_icon'] as String?};
+  } catch (_) {
+    return const {}; // table not created yet → standard colours
+  }
+});
+
+Color? _hexColor(String? h) {
+  if (h == null || !RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(h)) return null;
+  return Color(int.parse('FF$h', radix: 16));
+}
 
 /// Launchpad: is the Apps screen open, and which module is drilled into (label) if any.
 final launchOpenProvider = StateProvider<bool>((ref) => false);
@@ -1412,7 +1431,11 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     // Times everywhere follow the org's clock format, so read it first.
     final timeFmt = ref.watch(orgTimeFormatProvider);
     final menuTpl = ref.watch(menuTemplateProvider); // so the menu doesn't flash classic → rail on load
-    if (auth.isLoading || (timeFmt.isLoading && !timeFmt.hasValue) || (menuTpl.isLoading && !menuTpl.hasValue)) {
+    final menuCols = ref.watch(menuColorsProvider);
+    final mc = menuCols.valueOrNull ?? const <String, String?>{};
+    AppTheme.applyMenuColors(bg: _hexColor(mc['bg']), text: _hexColor(mc['text']), icon: _hexColor(mc['icon']));
+    if (auth.isLoading || (timeFmt.isLoading && !timeFmt.hasValue) || (menuTpl.isLoading && !menuTpl.hasValue)
+        || (menuCols.isLoading && !menuCols.hasValue)) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final user = auth.valueOrNull;
@@ -1453,14 +1476,14 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
         appBar: AppBar(
           backgroundColor: AppTheme.sidebar,
           elevation: 0,
-          iconTheme: const IconThemeData(color: Colors.white),
+          iconTheme: IconThemeData(color: AppTheme.menuInk),
           titleSpacing: 0,
           title: InkWell(
             onTap: () => GoRouter.of(context).go('/dashboard'),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               const BrandLogo(size: 26),
               const SizedBox(width: 8),
-              const Text('Opstation', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+              Text('Opstation', style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w700, fontSize: 15)),
             ]),
           ),
           actions: [
@@ -1630,14 +1653,14 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
           padding: EdgeInsets.fromLTRB(16, 12, 12, 10),
           child: Align(alignment: Alignment.centerLeft, child: _OrgSwitcher()),
         ),
-      const Divider(height: 1, color: Colors.white12),
+      Divider(height: 1, color: AppTheme.menuLine),
       Expanded(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: navItems),
         ),
       ),
-      const Divider(height: 1, color: Colors.white12),
+      Divider(height: 1, color: AppTheme.menuLine),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
         child: Align(alignment: Alignment.centerLeft, child: _branchSelector(ref, modules)),
@@ -2259,7 +2282,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
 Widget _searchButton(BuildContext context, WebUser? user, bool Function(String) show) {
   return         IconButton(
           tooltip: 'Search products, customers, suppliers, vouchers, entries',
-          icon: const Icon(Icons.search, color: Colors.white70, size: 20),
+          icon: Icon(Icons.search, color: AppTheme.menuIconDim, size: 20),
           onPressed: () {
             final oid = user?.orgId;
             if (oid != null) showGlobalSearch(context, orgId: oid, can: show);
@@ -2307,9 +2330,9 @@ Widget _branchSelector(WidgetRef ref, Set<String> modules) {
             margin: const EdgeInsets.only(right: 8),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.08),
+              color: AppTheme.menuInk.withOpacity(0.08),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.white24),
+              border: Border.all(color: AppTheme.menuLine),
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
@@ -2318,15 +2341,15 @@ Widget _branchSelector(WidgetRef ref, Set<String> modules) {
                 // what the stale value was.
                 value: stillValid ? selectedId : null,
                 dropdownColor: AppTheme.sidebarPanel,
-                icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white54, size: 14),
+                icon: Icon(Icons.keyboard_arrow_down, color: AppTheme.menuIconFaint, size: 14),
                 isDense: true,
                 items: [
                   ...branches.map((b) => DropdownMenuItem<String>(
                     value: b['id'] as String,
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.store_outlined, color: Colors.white70, size: 13),
+                      Icon(Icons.store_outlined, color: AppTheme.menuIconDim, size: 13),
                       const SizedBox(width: 6),
-                      Text(b['name'] as String, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      Text(b['name'] as String, style: TextStyle(color: AppTheme.menuInk, fontSize: 12)),
                     ]),
                   )),
                   // Admins only: jump straight to adding a branch.
@@ -2387,12 +2410,13 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
           elevation: 8,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8),
-            side: const BorderSide(color: Colors.white12),
+            side: BorderSide(color: AppTheme.menuLine),
           ),
           onSelected: (v) {
             if (v == 'logout') ref.read(authControllerProvider.notifier).signOut();
             if (v == 'tour') ref.read(tourReplayProvider.notifier).state++;
             if (v == 'menu_style') _pickMenuStyle(context, ref);
+            if (v == 'menu_colors') _pickMenuColors(context, ref);
             if (v == 'change_password' && user != null) showSelfPasswordChangeDialog(context, user);
             if (v == 'my_pin' && user != null) showMyPinDialog(context, user);
             if (v == 'sos_trigger') _sosTrigger(context, ref);
@@ -2403,8 +2427,8 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
             PopupMenuItem(
               enabled: false,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(user?.name ?? '', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                Text(user?.role.name ?? '', style: const TextStyle(color: AppTheme.sidebarText, fontSize: 11)),
+                Text(user?.name ?? '', style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w600, fontSize: 13)),
+                Text(user?.role.name ?? '', style: TextStyle(color: AppTheme.sidebarText, fontSize: 11)),
               ]),
             ),
             const PopupMenuDivider(),
@@ -2414,46 +2438,46 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
               child: const NotificationsMenuTile(),
             ),
             const PopupMenuDivider(),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'change_password',
               child: Row(children: [
-                Icon(Icons.lock_reset, size: 15, color: AppTheme.sidebarText),
+                Icon(Icons.lock_reset, size: 15, color: AppTheme.menuIcon),
                 SizedBox(width: 8),
-                Text('Change password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                Text('Change password', style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
               ]),
             ),
             if (canHavePin(user))
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'my_pin',
                 child: Row(children: [
-                  Icon(Icons.pin_outlined, size: 15, color: AppTheme.sidebarText),
+                  Icon(Icons.pin_outlined, size: 15, color: AppTheme.menuIcon),
                   SizedBox(width: 8),
-                  Text('My PIN', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  Text('My PIN', style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
                 ]),
               ),
             ..._sosMenuItems(ref, user),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'menu_style',
               child: Row(children: [
-                Icon(Icons.dashboard_customize_outlined, size: 15, color: AppTheme.sidebarText),
+                Icon(Icons.dashboard_customize_outlined, size: 15, color: AppTheme.menuIcon),
                 SizedBox(width: 8),
-                Text('Menu style', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                Text('Menu style', style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
               ]),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'tour',
               child: Row(children: [
-                Icon(Icons.tour_outlined, size: 15, color: AppTheme.sidebarText),
+                Icon(Icons.tour_outlined, size: 15, color: AppTheme.menuIcon),
                 SizedBox(width: 8),
-                Text('Replay welcome tour', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                Text('Replay welcome tour', style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
               ]),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'logout',
               child: Row(children: [
-                Icon(Icons.logout, size: 15, color: AppTheme.sidebarText),
+                Icon(Icons.logout, size: 15, color: AppTheme.menuIcon),
                 SizedBox(width: 8),
-                Text('Sign out', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                Text('Sign out', style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
               ]),
             ),
             if (webVersionLabel.isNotEmpty) ...[
@@ -2461,7 +2485,7 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
               PopupMenuItem(
                 enabled: false,
                 height: 28,
-                child: Text(webVersionLabel, style: const TextStyle(color: AppTheme.sidebarText, fontSize: 10.5)),
+                child: Text(webVersionLabel, style: TextStyle(color: AppTheme.sidebarText, fontSize: 10.5)),
               ),
             ],
           ],
@@ -2479,10 +2503,10 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
               const SizedBox(width: 8),
               Text(
                 user?.name.split(' ').first ?? '',
-                style: const TextStyle(color: Colors.white70, fontSize: 13),
+                style: TextStyle(color: AppTheme.menuDim, fontSize: 13),
               ),
               const SizedBox(width: 4),
-              const Icon(Icons.keyboard_arrow_down, color: Colors.white54, size: 14),
+              Icon(Icons.keyboard_arrow_down, color: AppTheme.menuIconFaint, size: 14),
             ]),
           ),
         );
@@ -2526,10 +2550,10 @@ List<PopupMenuEntry<String>> _sosMenuItems(WidgetRef ref, WebUser? user) {
     items.add(PopupMenuItem(
       value: 'sos_toggle',
       child: Row(children: [
-        Icon(enabled ? Icons.toggle_on : Icons.toggle_off, size: 17, color: AppTheme.sidebarText),
+        Icon(enabled ? Icons.toggle_on : Icons.toggle_off, size: 17, color: AppTheme.menuIcon),
         const SizedBox(width: 8),
         Text(enabled ? 'Disable SOS kill switch' : 'Enable SOS kill switch',
-            style: const TextStyle(color: Colors.white70, fontSize: 13)),
+            style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
       ]),
     ));
   }
@@ -2636,20 +2660,20 @@ class _OrgSwitcher extends ConsumerWidget {
     final multi = mems.length > 1;
 
     Widget label(bool showArrows) => Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.apartment_rounded, size: 15, color: Colors.white54),
+          Icon(Icons.apartment_rounded, size: 15, color: AppTheme.menuIconFaint),
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 200),
             child: Text(orgName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                style: TextStyle(
+                    color: AppTheme.menuInk, fontWeight: FontWeight.w600, fontSize: 13)),
           ),
           if (showArrows)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(left: 4),
-              child: Icon(Icons.unfold_more_rounded, size: 16, color: Colors.white70),
+              child: Icon(Icons.unfold_more_rounded, size: 16, color: AppTheme.menuIconDim),
             ),
         ]);
 
@@ -2735,7 +2759,7 @@ class _OrgSwitcher extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          border: Border.all(color: Colors.white24),
+          border: Border.all(color: AppTheme.menuLine),
           borderRadius: BorderRadius.circular(6),
         ),
         child: label(true),
@@ -2867,9 +2891,9 @@ class _TopNav extends ConsumerWidget {
 
     return Container(
       height: 52,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppTheme.sidebar,
-        border: Border(bottom: BorderSide(color: Colors.white12)),
+        border: Border(bottom: BorderSide(color: AppTheme.menuLine)),
       ),
       child: Row(children: [
         // ── Logo ────────────────────────────────────────────────────────────
@@ -2885,26 +2909,26 @@ class _TopNav extends ConsumerWidget {
                 child: Row(children: [
                   const BrandLogo(size: 28),
                   const SizedBox(width: 8),
-                  const Text('Opstation', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                  Text('Opstation', style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w700, fontSize: 14)),
                 ]),
               ),
             ),
           ),
         ),
         if ((user?.orgName ?? '').isNotEmpty) ...[
-          Container(width: 1, height: 28, color: Colors.white12),
+          Container(width: 1, height: 28, color: AppTheme.menuLine),
           const SizedBox(width: 10),
           const _OrgSwitcher(),
           const SizedBox(width: 6),
         ],
-        Container(width: 1, height: 28, color: Colors.white12),
+        Container(width: 1, height: 28, color: AppTheme.menuLine),
         const SizedBox(width: 4),
         Expanded(child: _NavStrip(children: navItems)),
         _searchButton(context, user, show),
         _navLayoutToggle(ref, NavLayout.top),
         const SizedBox(width: 4),
         _branchSelector(ref, modules),
-        Container(width: 1, height: 28, color: Colors.white12),
+        Container(width: 1, height: 28, color: AppTheme.menuLine),
         const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 52)),
       ]),
     );
@@ -2973,7 +2997,7 @@ class _NavStripState extends State<_NavStrip> {
         child: IconButton(
           tooltip: leftSide ? 'More menus' : 'More menus',
           visualDensity: VisualDensity.compact,
-          icon: Icon(icon, color: Colors.white, size: 20),
+          icon: Icon(icon, color: AppTheme.menuInk, size: 20),
           onPressed: onTap,
         ),
       );
@@ -3029,9 +3053,9 @@ class _SideNav extends ConsumerWidget {
 
     return Container(
       width: 232,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppTheme.sidebar,
-        border: Border(right: BorderSide(color: Colors.white12)),
+        border: Border(right: BorderSide(color: AppTheme.menuLine)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
@@ -3046,8 +3070,8 @@ class _SideNav extends ConsumerWidget {
                   child: Row(children: [
                     const BrandLogo(size: 28),
                     const SizedBox(width: 8),
-                    const Flexible(child: Text('Opstation', maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14))),
+                    Flexible(child: Text('Opstation', maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w700, fontSize: 14))),
                   ]),
                 ),
               ),
@@ -3059,22 +3083,22 @@ class _SideNav extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
             child: Row(children: [
-              const Icon(Icons.apartment_rounded, size: 14, color: Colors.white54),
+              Icon(Icons.apartment_rounded, size: 14, color: AppTheme.menuIconFaint),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(user?.orgName ?? '', maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12)),
+                    style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w600, fontSize: 12)),
               ),
             ]),
           ),
-        const Divider(height: 1, color: Colors.white12),
+        Divider(height: 1, color: AppTheme.menuLine),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: navItems),
           ),
         ),
-        const Divider(height: 1, color: Colors.white12),
+        Divider(height: 1, color: AppTheme.menuLine),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
           child: Row(children: [
@@ -3110,7 +3134,7 @@ class _NavBtn extends StatelessWidget {
   return InkWell(
     onTap: () => GoRouter.of(context).go(path),
     borderRadius: BorderRadius.circular(6),
-    hoverColor: Colors.white10,
+    hoverColor: AppTheme.menuHover,
     child: Container(
       margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -3118,10 +3142,10 @@ class _NavBtn extends StatelessWidget {
           ? BoxDecoration(color: AppTheme.primary.withOpacity(0.3), borderRadius: BorderRadius.circular(6))
           : null,
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: isActive ? Colors.white : AppTheme.sidebarText),
+        Icon(icon, size: 14, color: isActive ? AppTheme.menuInk : AppTheme.menuIcon),
         const SizedBox(width: 5),
         Text(label, style: TextStyle(
-          color: isActive ? Colors.white : AppTheme.sidebarText,
+          color: isActive ? AppTheme.menuInk : AppTheme.sidebarText,
           fontSize: 13,
           fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
         )),
@@ -3217,10 +3241,10 @@ class _DrawerNavMenuState extends State<_DrawerNavMenu> {
               ? BoxDecoration(color: AppTheme.primary.withOpacity(0.18), borderRadius: BorderRadius.circular(6))
               : null,
           child: Row(children: [
-            Icon(widget.icon, size: 16, color: isActive ? Colors.white : AppTheme.sidebarText),
+            Icon(widget.icon, size: 16, color: isActive ? AppTheme.menuInk : AppTheme.menuIcon),
             const SizedBox(width: 10),
             Expanded(child: Text(widget.label, style: TextStyle(
-              color: isActive ? Colors.white : AppTheme.sidebarText,
+              color: isActive ? AppTheme.menuInk : AppTheme.sidebarText,
               fontSize: 14, fontWeight: FontWeight.w600))),
             if (widget.badge > 0) ...[
               Container(
@@ -3230,7 +3254,7 @@ class _DrawerNavMenuState extends State<_DrawerNavMenu> {
               ),
               const SizedBox(width: 6),
             ],
-            Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: AppTheme.sidebarText),
+            Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: AppTheme.menuIcon),
           ]),
         ),
       ),
@@ -3297,12 +3321,12 @@ class _HoverNavMenuState extends ConsumerState<_HoverNavMenu> {
     return MenuAnchor(
       controller: _controller,
       style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(AppTheme.sidebarPanel),
+        backgroundColor: WidgetStatePropertyAll(AppTheme.sidebarPanel),
         elevation: const WidgetStatePropertyAll(12),
         shadowColor: WidgetStatePropertyAll(Colors.black54),
         shape: WidgetStatePropertyAll(RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: Colors.white12),
+          side: BorderSide(color: AppTheme.menuLine),
         )),
         padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 6)),
       ),
@@ -3325,7 +3349,7 @@ class _HoverNavMenuState extends ConsumerState<_HoverNavMenu> {
           child: InkWell(
             onTap: () => controller.isOpen ? controller.close() : controller.open(),
             borderRadius: BorderRadius.circular(6),
-            hoverColor: Colors.white10,
+            hoverColor: AppTheme.menuHover,
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -3333,10 +3357,10 @@ class _HoverNavMenuState extends ConsumerState<_HoverNavMenu> {
                   ? BoxDecoration(color: AppTheme.primary.withOpacity(0.3), borderRadius: BorderRadius.circular(6))
                   : null,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(widget.icon, size: 14, color: isActive ? Colors.white : AppTheme.sidebarText),
+                Icon(widget.icon, size: 14, color: isActive ? AppTheme.menuInk : AppTheme.menuIcon),
                 const SizedBox(width: 5),
                 Text(widget.label, style: TextStyle(
-                  color: isActive ? Colors.white : AppTheme.sidebarText,
+                  color: isActive ? AppTheme.menuInk : AppTheme.sidebarText,
                   fontSize: 13,
                   fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                 )),
@@ -3349,8 +3373,8 @@ class _HoverNavMenuState extends ConsumerState<_HoverNavMenu> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(widget.badge > 99 ? '99+' : '${widget.badge}',
-                        style: const TextStyle(
-                            color: Colors.white,
+                        style: TextStyle(
+                            color: AppTheme.menuInk,
                             fontSize: 9,
                             fontWeight: FontWeight.w700)),
                   ),
@@ -3359,7 +3383,7 @@ class _HoverNavMenuState extends ConsumerState<_HoverNavMenu> {
                 Icon(
                   controller.isOpen ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
                   size: 13,
-                  color: isActive ? Colors.white70 : AppTheme.sidebarText,
+                  color: isActive ? AppTheme.menuDim : AppTheme.sidebarText,
                 ),
               ]),
             ),
@@ -3378,7 +3402,7 @@ void _openInNewTab(BuildContext context, String path, Offset pos) {
   showMenu(
     context: context,
     position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx + 1, pos.dy + 1),
-    color: Colors.white,
+    color: AppTheme.menuInk,
     items: [
       PopupMenuItem(
         onTap: () => html.window.open(url, '_blank'),
@@ -3396,13 +3420,13 @@ void _openInNewTab(BuildContext context, String path, Offset pos) {
 Widget _menuAction(BuildContext context, String label, IconData icon, VoidCallback onPressed) {
   return MenuItemButton(
     style: ButtonStyle(
-      foregroundColor: const WidgetStatePropertyAll(Colors.white70),
+      foregroundColor: WidgetStatePropertyAll(AppTheme.menuDim),
       padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
       minimumSize: const WidgetStatePropertyAll(Size(220, 38)),
       backgroundColor: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.hovered) ? Colors.white.withOpacity(0.08) : Colors.transparent),
+          s.contains(WidgetState.hovered) ? AppTheme.menuInk.withOpacity(0.08) : Colors.transparent),
     ),
-    leadingIcon: Icon(icon, size: 15, color: Colors.white54),
+    leadingIcon: Icon(icon, size: 15, color: AppTheme.menuIconFaint),
     onPressed: onPressed,
     child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w400)),
   );
@@ -3428,15 +3452,15 @@ class _MenuItemW extends StatelessWidget {
       style: ButtonStyle(
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (isActive) return AppTheme.primary.withOpacity(0.2);
-          if (states.contains(WidgetState.hovered)) return Colors.white.withOpacity(0.08);
-          if (emphasize) return Colors.white.withOpacity(0.06); // persistent highlight
+          if (states.contains(WidgetState.hovered)) return AppTheme.menuInk.withOpacity(0.08);
+          if (emphasize) return AppTheme.menuInk.withOpacity(0.06); // persistent highlight
           return Colors.transparent;
         }),
-        foregroundColor: WidgetStatePropertyAll(strong ? Colors.white : Colors.white70),
+        foregroundColor: WidgetStatePropertyAll(strong ? Colors.white : AppTheme.menuDim),
         padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
         minimumSize: const WidgetStatePropertyAll(Size(220, 38)),
       ),
-      leadingIcon: Icon(icon, size: 15, color: strong ? Colors.white : Colors.white54),
+      leadingIcon: Icon(icon, size: 15, color: strong ? AppTheme.menuInk : AppTheme.menuIconFaint),
       trailingIcon: badge > 0
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -3445,8 +3469,8 @@ class _MenuItemW extends StatelessWidget {
                 borderRadius: BorderRadius.circular(9),
               ),
               child: Text(badge > 99 ? '99+' : '$badge',
-                  style: const TextStyle(
-                      color: Colors.white,
+                  style: TextStyle(
+                      color: AppTheme.menuInk,
                       fontSize: 10,
                       fontWeight: FontWeight.w700)),
             )
@@ -3488,22 +3512,22 @@ Widget _subMenu(
     style: ButtonStyle(
       backgroundColor: WidgetStateProperty.resolveWith((states) {
         if (isActive) return AppTheme.primary.withOpacity(0.2);
-        if (states.contains(WidgetState.hovered)) return Colors.white.withOpacity(0.08);
+        if (states.contains(WidgetState.hovered)) return AppTheme.menuInk.withOpacity(0.08);
         return Colors.transparent;
       }),
-      foregroundColor: WidgetStatePropertyAll(isActive ? Colors.white : Colors.white70),
+      foregroundColor: WidgetStatePropertyAll(isActive ? Colors.white : AppTheme.menuDim),
       padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
       minimumSize: const WidgetStatePropertyAll(Size(220, 38)),
     ),
     menuStyle: MenuStyle(
-      backgroundColor: const WidgetStatePropertyAll(AppTheme.sidebarPanel),
+      backgroundColor: WidgetStatePropertyAll(AppTheme.sidebarPanel),
       elevation: const WidgetStatePropertyAll(12),
       shape: WidgetStatePropertyAll(RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: Colors.white12),
+        side: BorderSide(color: AppTheme.menuLine),
       )),
     ),
-    leadingIcon: Icon(icon, size: 15, color: isActive ? Colors.white : Colors.white54),
+    leadingIcon: Icon(icon, size: 15, color: isActive ? AppTheme.menuInk : AppTheme.menuIconFaint),
     menuChildren: items,
     child: Text(label, style: TextStyle(fontSize: 13, fontWeight: isActive ? FontWeight.w600 : FontWeight.w400)),
   );
@@ -3534,15 +3558,15 @@ class _CollapsibleMenuGroupState extends State<_CollapsibleMenuGroup> {
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             if (active && !_open) return AppTheme.primary.withOpacity(0.2);
-            if (states.contains(WidgetState.hovered)) return Colors.white.withOpacity(0.08);
+            if (states.contains(WidgetState.hovered)) return AppTheme.menuInk.withOpacity(0.08);
             return Colors.transparent;
           }),
-          foregroundColor: WidgetStatePropertyAll(active ? Colors.white : Colors.white70),
+          foregroundColor: WidgetStatePropertyAll(active ? Colors.white : AppTheme.menuDim),
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
           minimumSize: const WidgetStatePropertyAll(Size(220, 38)),
         ),
-        leadingIcon: Icon(widget.icon, size: 15, color: active ? Colors.white : Colors.white54),
-        trailingIcon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: Colors.white54),
+        leadingIcon: Icon(widget.icon, size: 15, color: active ? AppTheme.menuInk : AppTheme.menuIconFaint),
+        trailingIcon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: AppTheme.menuIconFaint),
         onPressed: () => setState(() => _open = !_open),
         child: Text(widget.label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : FontWeight.w400)),
       ),
@@ -3569,11 +3593,11 @@ List<Widget> _trimDividers(List<Widget> items) {
   return out;
 }
 
-Widget _menuDivider() => const Divider(height: 1, color: Colors.white12, indent: 12, endIndent: 12);
+Widget _menuDivider() => Divider(height: 1, color: AppTheme.menuLine, indent: 12, endIndent: 12);
 
 Widget _menuLabel(String text) => Padding(
   padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-  child: Text(text.toUpperCase(), style: const TextStyle(
+  child: Text(text.toUpperCase(), style: TextStyle(
     color: AppTheme.sidebarText,
     fontSize: 10,
     fontWeight: FontWeight.w600,
@@ -3649,7 +3673,7 @@ class _RailNav extends ConsumerWidget {
     final selected = pinned ? (open ?? _pinnedDefault(entries, location)) : open;
     return Container(
       width: _kRailWidth,
-      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(right: BorderSide(color: Colors.white12))),
+      decoration: BoxDecoration(color: AppTheme.sidebar, border: Border(right: BorderSide(color: AppTheme.menuLine))),
       child: Column(children: [
         const SizedBox(height: 10),
         Tooltip(
@@ -3661,7 +3685,7 @@ class _RailNav extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 8),
-        Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 14), color: Colors.white12),
+        Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 14), color: AppTheme.menuLine),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
@@ -3706,16 +3730,16 @@ class _RailItem extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),
-          hoverColor: Colors.white10,
+          hoverColor: AppTheme.menuHover,
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
             decoration: BoxDecoration(
-              color: active ? AppTheme.primary : (open ? Colors.white.withOpacity(0.12) : null),
+              color: active ? AppTheme.primary : (open ? AppTheme.menuInk.withOpacity(0.12) : null),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Stack(clipBehavior: Clip.none, children: [
               Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(entry.icon, size: 22, color: hi ? Colors.white : AppTheme.sidebarText),
+                Icon(entry.icon, size: 22, color: active ? Colors.white : (open ? AppTheme.menuInk : AppTheme.menuIcon)),
                 const SizedBox(height: 3),
                 SizedBox(
                   width: double.infinity,
@@ -3723,7 +3747,7 @@ class _RailItem extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Text(_railShort(entry.label), maxLines: 1,
                         style: TextStyle(fontSize: 10.5, fontWeight: hi ? FontWeight.w700 : FontWeight.w500,
-                            color: hi ? Colors.white : AppTheme.sidebarText)),
+                            color: active ? Colors.white : (open ? AppTheme.menuInk : AppTheme.sidebarText))),
                   ),
                 ),
               ]),
@@ -3758,7 +3782,7 @@ class _RailTopBar extends ConsumerWidget {
     final show = _showFn(ref, user);
     return Container(
       height: 48,
-      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: Colors.white12))),
+      decoration: BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: AppTheme.menuLine))),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(children: [
         if ((user?.orgName ?? '').isNotEmpty) const _OrgSwitcher(),
@@ -3767,7 +3791,7 @@ class _RailTopBar extends ConsumerWidget {
         _navLayoutToggle(ref, NavLayout.side),
         const SizedBox(width: 4),
         _branchSelector(ref, modules),
-        Container(width: 1, height: 26, color: Colors.white12),
+        Container(width: 1, height: 26, color: AppTheme.menuLine),
         const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 48)),
       ]),
     );
@@ -3820,14 +3844,14 @@ class _RailFlyoutState extends ConsumerState<_RailFlyout> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
                     child: Row(children: [
-                      Icon(e.icon, size: 18, color: Colors.white70),
+                      Icon(e.icon, size: 18, color: AppTheme.menuIconDim),
                       const SizedBox(width: 10),
-                      Expanded(child: Text(e.label, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700))),
+                      Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 15, fontWeight: FontWeight.w700))),
                       InkWell(onTap: close, borderRadius: BorderRadius.circular(6),
-                          child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 18, color: Colors.white54))),
+                          child: Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 18, color: AppTheme.menuIconFaint))),
                     ]),
                   ),
-                  const Divider(height: 1, color: Colors.white12),
+                  Divider(height: 1, color: AppTheme.menuLine),
                   Expanded(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -3918,7 +3942,7 @@ class _LaunchTopBar extends ConsumerWidget {
     final open = ref.watch(launchOpenProvider);
     return Container(
       height: 52,
-      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: Colors.white12))),
+      decoration: BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: AppTheme.menuLine))),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(children: [
         InkWell(
@@ -3927,22 +3951,22 @@ class _LaunchTopBar extends ConsumerWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: open ? AppTheme.primary : Colors.white.withOpacity(0.10),
+              color: open ? AppTheme.primary : AppTheme.menuInk.withOpacity(0.10),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.apps_rounded, size: 19, color: Colors.white),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.apps_rounded, size: 19, color: AppTheme.menuInk),
               SizedBox(width: 7),
-              Text('Apps', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5)),
+              Text('Apps', style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w700, fontSize: 13.5)),
             ]),
           ),
         ),
         const SizedBox(width: 12),
         if (here.isNotEmpty) ...[
-          Icon(here.first.icon, size: 17, color: AppTheme.sidebarText),
+          Icon(here.first.icon, size: 17, color: AppTheme.menuIcon),
           const SizedBox(width: 6),
           Flexible(child: Text(here.first.label, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14))),
+              style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w600, fontSize: 14))),
         ],
         const Spacer(),
         if ((user?.orgName ?? '').isNotEmpty) const _OrgSwitcher(),
@@ -3950,7 +3974,7 @@ class _LaunchTopBar extends ConsumerWidget {
         _navLayoutToggle(ref, NavLayout.side),
         const SizedBox(width: 4),
         _branchSelector(ref, modules),
-        Container(width: 1, height: 26, color: Colors.white12),
+        Container(width: 1, height: 26, color: AppTheme.menuLine),
         const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 48)),
       ]),
     );
@@ -4038,12 +4062,12 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
         child: TextField(
           autofocus: true,
           onChanged: (v) => setState(() => _q = v),
-          style: const TextStyle(color: Colors.white, fontSize: 14),
+          style: TextStyle(color: AppTheme.menuInk, fontSize: 14),
           decoration: InputDecoration(
             hintText: 'Find a module',
-            hintStyle: const TextStyle(color: Colors.white38),
-            prefixIcon: const Icon(Icons.search, color: Colors.white54, size: 20),
-            isDense: true, filled: true, fillColor: Colors.white.withOpacity(0.07),
+            hintStyle: TextStyle(color: AppTheme.menuFaint),
+            prefixIcon: Icon(Icons.search, color: AppTheme.menuIconFaint, size: 20),
+            isDense: true, filled: true, fillColor: AppTheme.menuInk.withOpacity(0.07),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
           ),
         ),
@@ -4052,7 +4076,7 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 6, 20, 22),
           child: shown.isEmpty
-              ? const Padding(padding: EdgeInsets.all(30), child: Text('No module matches', style: TextStyle(color: Colors.white54)))
+              ? Padding(padding: EdgeInsets.all(30), child: Text('No module matches', style: TextStyle(color: AppTheme.menuFaint)))
               : Wrap(spacing: 12, runSpacing: 12, children: [
                   for (final e in shown)
                     _LaunchTile(
@@ -4077,15 +4101,15 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
           IconButton(
             tooltip: 'Back to all modules',
             onPressed: () => ref.read(launchGroupProvider.notifier).state = null,
-            icon: const Icon(Icons.arrow_back, color: Colors.white70, size: 20),
+            icon: Icon(Icons.arrow_back, color: AppTheme.menuIconDim, size: 20),
           ),
-          Icon(g.icon, size: 19, color: Colors.white70),
+          Icon(g.icon, size: 19, color: AppTheme.menuIconDim),
           const SizedBox(width: 10),
-          Expanded(child: Text(g.label, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700))),
-          IconButton(onPressed: close, icon: const Icon(Icons.close, color: Colors.white54, size: 20)),
+          Expanded(child: Text(g.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 16, fontWeight: FontWeight.w700))),
+          IconButton(onPressed: close, icon: Icon(Icons.close, color: AppTheme.menuIconFaint, size: 20)),
         ]),
       ),
-      const Divider(height: 1, color: Colors.white12),
+      Divider(height: 1, color: AppTheme.menuLine),
       Flexible(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
@@ -4107,14 +4131,14 @@ class _LaunchTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
-      hoverColor: Colors.white10,
+      hoverColor: AppTheme.menuHover,
       child: Container(
         width: 140, height: 104,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(active ? 0.12 : 0.05),
+          color: AppTheme.menuInk.withOpacity(active ? 0.12 : 0.05),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: active ? AppTheme.primary : Colors.white12, width: active ? 1.6 : 1),
+          border: Border.all(color: active ? AppTheme.primary : AppTheme.menuLine, width: active ? 1.6 : 1),
         ),
         child: Stack(clipBehavior: Clip.none, children: [
           Column(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -4125,7 +4149,7 @@ class _LaunchTile extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(entry.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                style: TextStyle(color: AppTheme.menuInk, fontSize: 12.5, fontWeight: FontWeight.w600)),
           ]),
           if (entry.badge > 0)
             Positioned(
@@ -4185,17 +4209,17 @@ class _PinnedPanelState extends ConsumerState<_PinnedPanel> {
     if (e == null) return const SizedBox.shrink();
     return Container(
       width: 232,
-      decoration: const BoxDecoration(color: AppTheme.sidebarPanel, border: Border(right: BorderSide(color: Colors.white12))),
+      decoration: BoxDecoration(color: AppTheme.sidebarPanel, border: Border(right: BorderSide(color: AppTheme.menuLine))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
           child: Row(children: [
-            Icon(e.icon, size: 18, color: Colors.white70),
+            Icon(e.icon, size: 18, color: AppTheme.menuIconDim),
             const SizedBox(width: 10),
-            Expanded(child: Text(e.label, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700))),
+            Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 15, fontWeight: FontWeight.w700))),
           ]),
         ),
-        const Divider(height: 1, color: Colors.white12),
+        Divider(height: 1, color: AppTheme.menuLine),
         Expanded(
           child: Material(
             color: Colors.transparent,
@@ -4225,16 +4249,16 @@ class _SimpleTopBar extends ConsumerWidget {
     final here = entries.where((e) => _entryActive(e, location)).toList();
     return Container(
       height: 52,
-      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: Colors.white12))),
+      decoration: BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: AppTheme.menuLine))),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(children: [
         leading,
         const SizedBox(width: 12),
         if (here.isNotEmpty) ...[
-          Icon(here.first.icon, size: 17, color: AppTheme.sidebarText),
+          Icon(here.first.icon, size: 17, color: AppTheme.menuIcon),
           const SizedBox(width: 6),
           Flexible(child: Text(here.first.label, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14))),
+              style: TextStyle(color: AppTheme.menuInk, fontWeight: FontWeight.w600, fontSize: 14))),
         ],
         const Spacer(),
         if ((user?.orgName ?? '').isNotEmpty) const _OrgSwitcher(),
@@ -4242,7 +4266,7 @@ class _SimpleTopBar extends ConsumerWidget {
         _navLayoutToggle(ref, NavLayout.side),
         const SizedBox(width: 4),
         _branchSelector(ref, modules),
-        Container(width: 1, height: 26, color: Colors.white12),
+        Container(width: 1, height: 26, color: AppTheme.menuLine),
         const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 48)),
       ]),
     );
@@ -4262,8 +4286,8 @@ class _DrawerButton extends ConsumerWidget {
         borderRadius: BorderRadius.circular(10),
         child: Container(
           padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(color: Colors.white.withOpacity(0.10), borderRadius: BorderRadius.circular(10)),
-          child: const Icon(Icons.menu_rounded, size: 20, color: Colors.white),
+          decoration: BoxDecoration(color: AppTheme.menuInk.withOpacity(0.10), borderRadius: BorderRadius.circular(10)),
+          child: Icon(Icons.menu_rounded, size: 20, color: AppTheme.menuInk),
         ),
       ),
     );
@@ -4315,11 +4339,11 @@ class _DrawerOverlayState extends ConsumerState<_DrawerOverlay> {
                     child: Row(children: [
                       const BrandLogo(size: 28),
                       const SizedBox(width: 10),
-                      const Expanded(child: Text('Menu', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700))),
-                      IconButton(onPressed: close, icon: const Icon(Icons.close, color: Colors.white54, size: 20)),
+                      Expanded(child: Text('Menu', style: TextStyle(color: AppTheme.menuInk, fontSize: 16, fontWeight: FontWeight.w700))),
+                      IconButton(onPressed: close, icon: Icon(Icons.close, color: AppTheme.menuIconFaint, size: 20)),
                     ]),
                   ),
-                  const Divider(height: 1, color: Colors.white12),
+                  Divider(height: 1, color: AppTheme.menuLine),
                   Expanded(
                     child: ListView(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -4334,14 +4358,14 @@ class _DrawerOverlayState extends ConsumerState<_DrawerOverlay> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                               decoration: BoxDecoration(
-                                color: _entryActive(e, location) ? Colors.white.withOpacity(0.10) : null,
+                                color: _entryActive(e, location) ? AppTheme.menuInk.withOpacity(0.10) : null,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Row(children: [
-                                Icon(e.icon, size: 19, color: _entryActive(e, location) ? Colors.white : AppTheme.sidebarText),
+                                Icon(e.icon, size: 19, color: _entryActive(e, location) ? AppTheme.menuInk : AppTheme.menuIcon),
                                 const SizedBox(width: 12),
                                 Expanded(child: Text(e.label, style: TextStyle(
-                                    color: _entryActive(e, location) ? Colors.white : AppTheme.sidebarText,
+                                    color: _entryActive(e, location) ? AppTheme.menuInk : AppTheme.sidebarText,
                                     fontSize: 13.5, fontWeight: FontWeight.w600))),
                                 if (e.badge > 0)
                                   Container(
@@ -4351,7 +4375,7 @@ class _DrawerOverlayState extends ConsumerState<_DrawerOverlay> {
                                         style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
                                   ),
                                 if (e.path == null)
-                                  Icon(expanded == e.label ? Icons.expand_less : Icons.expand_more, size: 18, color: Colors.white38),
+                                  Icon(expanded == e.label ? Icons.expand_less : Icons.expand_more, size: 18, color: AppTheme.menuIconFaint),
                               ]),
                             ),
                           ),
@@ -4471,7 +4495,7 @@ class _DockBarState extends ConsumerState<_DockBar> {
                   child: Material(
                     color: AppTheme.sidebar, elevation: 12, borderRadius: BorderRadius.circular(18),
                     child: Container(
-                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white12)),
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: AppTheme.menuLine)),
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                       child: _dockRow(entries, location, open, entries.length * 74.0 + 16 <= size.width - 24),
                     ),
@@ -4600,10 +4624,10 @@ class _DockPanelState extends State<_DockPanel> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
         child: Row(children: [
-          Icon(e.icon, size: 17, color: Colors.white70),
+          Icon(e.icon, size: 17, color: AppTheme.menuIconDim),
           const SizedBox(width: 8),
-          Expanded(child: Text(e.label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
-          InkWell(onTap: widget.onClose, child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: Colors.white54))),
+          Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 14, fontWeight: FontWeight.w700))),
+          InkWell(onTap: widget.onClose, child: Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: AppTheme.menuIconFaint))),
         ]),
       ),
       Padding(
@@ -4613,31 +4637,168 @@ class _DockPanelState extends State<_DockPanel> {
           focusNode: _focus,
           autofocus: true,
           onChanged: (v) => setState(() => _q = v),
-          style: const TextStyle(color: Colors.white, fontSize: 13),
+          style: TextStyle(color: AppTheme.menuInk, fontSize: 13),
           decoration: InputDecoration(
             hintText: 'Find a screen in ${e.label}',
-            hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
-            prefixIcon: const Icon(Icons.search, size: 17, color: Colors.white54),
+            hintStyle: TextStyle(color: AppTheme.menuFaint, fontSize: 13),
+            prefixIcon: Icon(Icons.search, size: 17, color: AppTheme.menuIconFaint),
             suffixIcon: searching
                 ? IconButton(
-                    icon: const Icon(Icons.close, size: 15, color: Colors.white54),
+                    icon: Icon(Icons.close, size: 15, color: AppTheme.menuIconFaint),
                     onPressed: () { _ctrl.clear(); setState(() => _q = ''); })
                 : null,
-            isDense: true, filled: true, fillColor: Colors.white.withOpacity(0.07),
+            isDense: true, filled: true, fillColor: AppTheme.menuInk.withOpacity(0.07),
             contentPadding: const EdgeInsets.symmetric(vertical: 9),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide.none),
           ),
         ),
       ),
-      const Divider(height: 1, color: Colors.white12),
+      Divider(height: 1, color: AppTheme.menuLine),
       Flexible(
         child: list.isEmpty
-            ? const Padding(padding: EdgeInsets.all(20), child: Text('No screen matches', style: TextStyle(color: Colors.white54, fontSize: 13)))
+            ? Padding(padding: EdgeInsets.all(20), child: Text('No screen matches', style: TextStyle(color: AppTheme.menuFaint, fontSize: 13)))
             : SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: list),
               ),
       ),
     ]);
+  }
+}
+
+
+// ─── Menu colours (per person) ───────────────────────────────────────────────
+
+double _contrast(Color a, Color b) {
+  final l1 = a.computeLuminance(), l2 = b.computeLuminance();
+  final hi = l1 > l2 ? l1 : l2, lo = l1 > l2 ? l2 : l1;
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+Future<void> _pickMenuColors(BuildContext context, WidgetRef ref) async {
+  final cur = ref.read(menuColorsProvider).valueOrNull ?? const <String, String?>{};
+  String? bg = cur['bg'], tx = cur['text'], ic = cur['icon'];
+  const bgs = ['111B33', '0B0F1A', '1F2937', '1E3A5F', '0F3A3F', '14301F', '2E1A47', '3A1220', 'E5E7EB', 'FFFFFF'];
+  const txs = ['FFFFFF', 'E2E8F0', 'FDE68A', 'A7F3D0', 'BAE6FD', 'FBCFE8', '0F172A', '334155'];
+  const ics = ['94A3B8', 'FFFFFF', '60A5FA', '34D399', 'FBBF24', 'F472B6', 'A78BFA', '475569'];
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      Widget row(String title, List<String> opts, String? value, void Function(String?) set) {
+        final hexCtrl = TextEditingController(text: value ?? '');
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              for (final h in opts)
+                InkWell(
+                  onTap: () => setS(() => set(h)),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    width: 28, height: 28,
+                    decoration: BoxDecoration(
+                      color: _hexColor(h), shape: BoxShape.circle,
+                      border: Border.all(color: value?.toUpperCase() == h ? AppTheme.primary : Colors.black26, width: value?.toUpperCase() == h ? 3 : 1),
+                    ),
+                  ),
+                ),
+              SizedBox(
+                width: 96,
+                child: TextField(
+                  controller: hexCtrl,
+                  maxLength: 6,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: const InputDecoration(isDense: true, counterText: '', prefixText: '#', hintText: 'custom',
+                      border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
+                  onChanged: (v) {
+                    if (RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(v)) setS(() => set(v.toUpperCase()));
+                  },
+                ),
+              ),
+              if (value != null)
+                TextButton(onPressed: () => setS(() => set(null)), child: const Text('Standard', style: TextStyle(fontSize: 12))),
+            ]),
+          ]),
+        );
+      }
+
+      final pbg = _hexColor(bg) ?? const Color(0xFF111B33);
+      final ptx = _hexColor(tx) ?? Colors.white;
+      final pdim = tx == null ? Colors.white70 : ptx.withOpacity(0.74);
+      final pic = _hexColor(ic) ?? (tx == null ? const Color(0xFF94A3B8) : ptx.withOpacity(0.68));
+      final poor = _contrast(pbg, ptx) < 3;
+      return AlertDialog(
+        title: const Text('Menu colours'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: pbg, borderRadius: BorderRadius.circular(10)),
+                child: Column(children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(color: AppTheme.primary.withOpacity(0.25), borderRadius: BorderRadius.circular(8)),
+                    child: Row(children: [
+                      Icon(Icons.shopping_cart_outlined, size: 17, color: ptx),
+                      const SizedBox(width: 10),
+                      Text('Sales (current)', style: TextStyle(color: ptx, fontWeight: FontWeight.w700, fontSize: 13)),
+                    ]),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: Row(children: [
+                      Icon(Icons.inventory_2_outlined, size: 17, color: pic),
+                      const SizedBox(width: 10),
+                      Text('Inventory', style: TextStyle(color: pdim, fontSize: 13)),
+                    ]),
+                  ),
+                ]),
+              ),
+              if (poor)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text('These colours may be hard to read together.', style: TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+                ),
+              const SizedBox(height: 14),
+              row('Menu background', bgs, bg, (v) => bg = v),
+              row('Menu text', txs, tx, (v) => tx = v),
+              row('Menu icons', ics, ic, (v) => ic = v),
+              const Text('Only the menu changes; the rest of Opstation stays the same. '
+                  'Saved on your account, so it follows you to any computer.',
+                  style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('Cancel')),
+          TextButton(onPressed: () => setS(() { bg = null; tx = null; ic = null; }), child: const Text('Reset all')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      );
+    }),
+  );
+  if (saved != true) return;
+  try {
+    final c = Supabase.instance.client;
+    final uid = c.auth.currentUser?.id;
+    if (uid == null) return;
+    if (bg == null && tx == null && ic == null) {
+      await c.from('user_theme_prefs').delete().eq('user_id', uid);
+    } else {
+      await c.from('user_theme_prefs').upsert({
+        'user_id': uid, 'menu_bg': bg, 'menu_text': tx, 'menu_icon': ic,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    ref.invalidate(menuColorsProvider);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not save your menu colours. Ask your admin to run the menu-colours SQL (566).')));
+    }
   }
 }

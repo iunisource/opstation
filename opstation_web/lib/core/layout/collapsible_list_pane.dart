@@ -98,12 +98,12 @@ class _CollapsibleListPaneState extends State<CollapsibleListPane> {
               children: [
                 // Top grip dots
                 Container(width: 3, height: 3, decoration: BoxDecoration(
-                  color: _hovered ? AppTheme.primary : AppTheme.sidebarText,
+                  color: _hovered ? AppTheme.primary : const Color(0xFF94A3B8),
                   borderRadius: BorderRadius.circular(1.5),
                 )),
                 const SizedBox(height: 3),
                 Container(width: 3, height: 3, decoration: BoxDecoration(
-                  color: _hovered ? AppTheme.primary : AppTheme.sidebarText,
+                  color: _hovered ? AppTheme.primary : const Color(0xFF94A3B8),
                   borderRadius: BorderRadius.circular(1.5),
                 )),
                 const SizedBox(height: 8),
@@ -116,12 +116,12 @@ class _CollapsibleListPaneState extends State<CollapsibleListPane> {
                 const SizedBox(height: 8),
                 // Bottom grip dots
                 Container(width: 3, height: 3, decoration: BoxDecoration(
-                  color: _hovered ? AppTheme.primary : AppTheme.sidebarText,
+                  color: _hovered ? AppTheme.primary : const Color(0xFF94A3B8),
                   borderRadius: BorderRadius.circular(1.5),
                 )),
                 const SizedBox(height: 3),
                 Container(width: 3, height: 3, decoration: BoxDecoration(
-                  color: _hovered ? AppTheme.primary : AppTheme.sidebarText,
+                  color: _hovered ? AppTheme.primary : const Color(0xFF94A3B8),
                   borderRadius: BorderRadius.circular(1.5),
                 )),
               ],

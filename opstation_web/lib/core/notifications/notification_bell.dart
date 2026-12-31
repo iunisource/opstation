@@ -348,7 +348,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
         IconButton(
           tooltip: 'Notifications',
           icon: Icon(_overlay != null ? Icons.notifications : Icons.notifications_none,
-              color: Colors.white70, size: 20),
+              color: AppTheme.menuIconDim, size: 20),
           onPressed: _toggleOverlay,
         ),
         if (_unread > 0)

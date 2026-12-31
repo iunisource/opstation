@@ -3,9 +3,27 @@ import 'package:flutter/material.dart';
 class AppTheme {
   static const primary = Color(0xFF2F6FED);
   static const primaryDark = Color(0xFF1B45A0);
-  static const sidebar = Color(0xFF111B33);
-  static const sidebarPanel = Color(0xFF0B1220);
-  static const sidebarText = Color(0xFF94A3B8);
+  // ── Menu colours: the standard navy, or a person's own choice (Menu colours in the user menu) ──
+  static Color? _menuBg, _menuTx, _menuIc;
+  static void applyMenuColors({Color? bg, Color? text, Color? icon}) { _menuBg = bg; _menuTx = text; _menuIc = icon; }
+  static Color get sidebar => _menuBg ?? const Color(0xFF111B33);
+  static Color get sidebarPanel {
+    final b = _menuBg;
+    if (b == null) return const Color(0xFF0B1220);
+    final h = HSLColor.fromColor(b);
+    return h.withLightness(b.computeLuminance() > 0.5 ? (h.lightness - 0.06).clamp(0.0, 1.0) : h.lightness * 0.68).toColor();
+  }
+  static Color get sidebarText => _menuTx == null ? const Color(0xFF94A3B8) : _menuTx!.withOpacity(0.68);
+  /// Strong menu text/icons (titles, the active item).
+  static Color get menuInk => _menuTx ?? Colors.white;
+  static Color get menuDim => _menuTx == null ? Colors.white70 : _menuTx!.withOpacity(0.74);
+  static Color get menuFaint => _menuTx == null ? Colors.white54 : _menuTx!.withOpacity(0.56);
+  static Color get menuLine => (_menuTx ?? Colors.white).withOpacity(0.12);
+  static Color get menuHover => (_menuTx ?? Colors.white).withOpacity(0.10);
+  /// Inactive menu icons: the person's icon colour if they chose one, else the text tones.
+  static Color get menuIcon => _menuIc ?? sidebarText;
+  static Color get menuIconDim => _menuIc ?? menuDim;
+  static Color get menuIconFaint => _menuIc ?? menuFaint;
   static const sidebarActive = Color(0xFF2F6FED);
   static const background = Color(0xFFF8FAFC);
   static const card = Colors.white;

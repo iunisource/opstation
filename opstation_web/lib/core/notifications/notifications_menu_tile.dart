@@ -57,12 +57,12 @@ class _NotificationsMenuTileState extends ConsumerState<NotificationsMenuTile> {
   Widget build(BuildContext context) {
     final supported = PushService.isSupported;
     return Row(children: [
-      const Icon(Icons.notifications_active_outlined,
+      Icon(Icons.notifications_active_outlined,
           size: 15, color: AppTheme.sidebarText),
       const SizedBox(width: 8),
-      const Expanded(
+      Expanded(
         child: Text('Notifications',
-            style: TextStyle(color: Colors.white70, fontSize: 13)),
+            style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
       ),
       if (_busy)
         const SizedBox(
