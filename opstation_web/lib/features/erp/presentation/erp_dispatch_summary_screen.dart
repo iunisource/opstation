@@ -320,19 +320,34 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
           pw.Text('${e.value.length} item(s)  |  Qty ${_qtyFmt.format(tot)}', style: const pw.TextStyle(fontSize: 9)),
         ]),
       ));
-      out.add(pw.TableHelper.fromTextArray(
-        headers: ['#', 'Product', 'Qty', 'Received by'],
-        data: [
-          for (var i = 0; i < e.value.length; i++)
-            ['${i + 1}', '${e.value[i]['product']}${e.value[i]['foc'] == true ? ' (FOC)' : ''}', _qtyFmt.format(e.value[i]['qty']), ''],
-        ],
-        headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
-        cellStyle: const pw.TextStyle(fontSize: 9),
-        headerDecoration: const pw.BoxDecoration(),
-        cellAlignments: {0: pw.Alignment.centerLeft, 2: pw.Alignment.centerRight},
-        columnWidths: {0: const pw.FlexColumnWidth(0.5), 1: const pw.FlexColumnWidth(6), 2: const pw.FlexColumnWidth(1.2), 3: const pw.FlexColumnWidth(2.6)},
-        cellHeight: 22,
-      ));
+      // Items table on the left; one empty signing box on the right, as tall as the table.
+      // Long DOs are cut into chunks so a section can continue on the next page.
+      const chunk = 24;
+      for (var c = 0; c < e.value.length; c += chunk) {
+        final part = e.value.sublist(c, (c + chunk) > e.value.length ? e.value.length : c + chunk);
+        out.add(pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+          pw.Expanded(child: pw.TableHelper.fromTextArray(
+            headers: ['#', 'Product', 'Qty'],
+            data: [
+              for (var i = 0; i < part.length; i++)
+                ['${c + i + 1}', '${part[i]['product']}${part[i]['foc'] == true ? ' (FOC)' : ''}', _qtyFmt.format(part[i]['qty'])],
+            ],
+            headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+            cellStyle: const pw.TextStyle(fontSize: 9),
+            headerDecoration: const pw.BoxDecoration(),
+            cellAlignments: {0: pw.Alignment.centerLeft, 2: pw.Alignment.centerRight},
+            columnWidths: {0: const pw.FlexColumnWidth(0.5), 1: const pw.FlexColumnWidth(6), 2: const pw.FlexColumnWidth(1.2)},
+            cellHeight: 22,
+          )),
+          pw.Container(
+            width: 150, height: 22.0 * (part.length + 1),
+            alignment: pw.Alignment.topCenter,
+            padding: const pw.EdgeInsets.only(top: 6),
+            decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
+            child: pw.Text('Received by', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+          ),
+        ]));
+      }
     }
     return out;
   }
