@@ -845,11 +845,15 @@ const List<_AdminToggle> _toggles = [
 
   _AdminToggle(
     'org.menu_rail',
-    'Compact icon-rail menu',
-    'Menu style template. OFF: the classic menus (top bar, or the wide sidebar). ON: when a person uses the '
-        'vertical (sidebar) menu, it becomes a slim icon rail: one icon per module, and clicking an icon opens that '
-        'module\'s screens in a panel beside it. The top-bar / sidebar switch button stays, and so do all permissions '
-        'and counters. Others see the change the next time they open or reload Opstation.',
+    'Alternative menu template',
+    'The organization\'s default menu style. OFF: the classic menus. ON: the template picked below replaces the '
+        'vertical (sidebar) menu, and the top-bar / sidebar switch button still works. Each person can also choose '
+        'their own style from their user menu (top right → Menu style); that choice follows them to any computer and '
+        'beats this default. Permissions and counters are the same in every style.',
+    choice: _ChoiceField('org.menu_template', 'Template', [
+      ('rail', 'Icon rail: slim icons, screens open in a side panel'),
+      ('launchpad', 'Launchpad: an Apps button opens a grid of modules'),
+    ], 'rail'),
   ),
 
   _AdminToggle(
@@ -2117,6 +2121,7 @@ class _ErpAdminSettingsScreenState
     setState(() { _choiceValues[c.key] = value; _saving.add(c.key); });
     try {
       await _persist(c.key, value);
+      if (c.key == 'org.menu_template') ref.invalidate(menuTemplateProvider);
     } catch (e) {
       if (mounted) {
         setState(() => _choiceValues[c.key] = old);

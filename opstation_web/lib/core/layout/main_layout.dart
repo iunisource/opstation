@@ -1322,20 +1322,46 @@ Widget _navLayoutToggle(WidgetRef ref, NavLayout current) {
   );
 }
 
-/// Menu template chosen in Admin Settings → Menu & Appearance: 'rail' (slim icon rail
-/// for the vertical menu) or 'classic' (everything as before). Defaults to classic.
+/// A person's own menu style ('classic' | 'rail' | 'launchpad'), or 'default' = follow the
+/// organization. Stored per account (table user_menu_prefs) so it follows them everywhere.
+final userMenuPickProvider = FutureProvider<String>((ref) async {
+  final uid = Supabase.instance.client.auth.currentUser?.id;
+  if (uid == null) return 'default';
+  try {
+    final r = await Supabase.instance.client.from('user_menu_prefs').select('menu_template').eq('user_id', uid).limit(1);
+    if ((r as List).isEmpty) return 'default';
+    final v = '${r.first['menu_template']}';
+    return const ['classic', 'rail', 'launchpad'].contains(v) ? v : 'default';
+  } catch (_) {
+    return 'default'; // table not created yet → organization default
+  }
+});
+
+/// The menu style in effect: the person's own pick, else the organization default
+/// (Admin Settings → Alternative menu template), else classic.
 final menuTemplateProvider = FutureProvider<String>((ref) async {
+  final pick = await ref.watch(userMenuPickProvider.future);
+  if (pick != 'default') return pick;
   final org = ref.watch(currentUserProvider)?.orgId;
   if (org == null) return 'classic';
   try {
-    final r = await Supabase.instance.client.from('app_config').select('value')
-        .eq('org_id', org).eq('key', 'org.menu_rail').filter('branch_id', 'is', null).limit(1);
-    final on = (r as List).isNotEmpty && '${r.first['value']}'.trim() == 'true';
-    return on ? 'rail' : 'classic';
+    final r = await Supabase.instance.client.from('app_config').select('key, value')
+        .eq('org_id', org).or('key.eq.org.menu_rail,key.eq.org.menu_template').filter('branch_id', 'is', null);
+    String? on, tpl;
+    for (final row in (r as List)) {
+      if (row['key'] == 'org.menu_rail') on = '${row['value']}'.trim();
+      if (row['key'] == 'org.menu_template') tpl = '${row['value']}'.trim();
+    }
+    if (on != 'true') return 'classic';
+    return tpl == 'launchpad' ? 'launchpad' : 'rail';
   } catch (_) {
     return 'classic';
   }
 });
+
+/// Launchpad: is the Apps screen open, and which module is drilled into (label) if any.
+final launchOpenProvider = StateProvider<bool>((ref) => false);
+final launchGroupProvider = StateProvider<String?>((ref) => null);
 
 /// Which module's panel is open beside the icon rail (its label), or null.
 final railOpenProvider = StateProvider<String?>((ref) => null);
@@ -1451,7 +1477,26 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     }
 
     final layout = ref.watch(navLayoutProvider);
-    final railOn = ref.watch(menuTemplateProvider).valueOrNull == 'rail';
+    final tpl = ref.watch(menuTemplateProvider).valueOrNull;
+    final railOn = tpl == 'rail';
+    if (layout == NavLayout.side && tpl == 'launchpad') {
+      return Scaffold(
+        body: Stack(children: [
+          Column(children: [
+            _LaunchTopBar(user: user),
+            const OfflineBanner(), const TrialBanner(),
+            Expanded(child: _withScreenGear(widget.child)),
+          ]),
+          _LaunchOverlay(user: user),
+          const GlobalJobAlert(),
+          const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(),
+          const GlobalBadgeSync(), const FloatingAlertsHost(),
+          const FirstLoginTour(),
+          const StationMaster(),
+          const SupportButtons(),
+        ]),
+      );
+    }
     if (layout == NavLayout.side && railOn) {
       return Scaffold(
         body: Stack(children: [
@@ -2287,6 +2332,7 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
           onSelected: (v) {
             if (v == 'logout') ref.read(authControllerProvider.notifier).signOut();
             if (v == 'tour') ref.read(tourReplayProvider.notifier).state++;
+            if (v == 'menu_style') _pickMenuStyle(context, ref);
             if (v == 'change_password' && user != null) showSelfPasswordChangeDialog(context, user);
             if (v == 'my_pin' && user != null) showMyPinDialog(context, user);
             if (v == 'sos_trigger') _sosTrigger(context, ref);
@@ -2326,6 +2372,14 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
                 ]),
               ),
             ..._sosMenuItems(ref, user),
+            const PopupMenuItem(
+              value: 'menu_style',
+              child: Row(children: [
+                Icon(Icons.dashboard_customize_outlined, size: 15, color: AppTheme.sidebarText),
+                SizedBox(width: 8),
+                Text('Menu style', style: TextStyle(color: Colors.white70, fontSize: 13)),
+              ]),
+            ),
             const PopupMenuItem(
               value: 'tour',
               child: Row(children: [
@@ -3694,6 +3748,301 @@ class _RailFlyoutState extends ConsumerState<_RailFlyout> {
             ),
           ]),
         ),
+      ),
+    );
+  }
+}
+
+
+// ─── Menu style picker (per person) and the Launchpad template ───────────────
+
+Future<void> _pickMenuStyle(BuildContext context, WidgetRef ref) async {
+  final current = ref.read(userMenuPickProvider).valueOrNull ?? 'default';
+  final picked = await showDialog<String>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: const Text('Menu style'),
+      children: [
+        for (final o in const [
+          ('default', 'Use my organization\'s default'),
+          ('classic', 'Classic: top bar or wide sidebar'),
+          ('rail', 'Icon rail: slim icons with a side panel'),
+          ('launchpad', 'Launchpad: Apps button with a grid of modules'),
+        ])
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, o.$1),
+            child: Row(children: [
+              Icon(current == o.$1 ? Icons.radio_button_checked : Icons.radio_button_off, size: 18,
+                  color: current == o.$1 ? AppTheme.primary : Colors.black45),
+              const SizedBox(width: 10),
+              Expanded(child: Text(o.$2)),
+            ]),
+          ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 8, 24, 12),
+          child: Text('Your choice is saved on your account and follows you to any computer. '
+              'The top bar / sidebar button still switches the layout. Rail and Launchpad apply to the sidebar layout.',
+              style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+        ),
+      ],
+    ),
+  );
+  if (picked == null || picked == current) return;
+  try {
+    final c = Supabase.instance.client;
+    final uid = c.auth.currentUser?.id;
+    if (uid == null) return;
+    if (picked == 'default') {
+      await c.from('user_menu_prefs').delete().eq('user_id', uid);
+    } else {
+      await c.from('user_menu_prefs').upsert({
+        'user_id': uid, 'menu_template': picked, 'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    ref.invalidate(userMenuPickProvider);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not save your menu style. Ask your admin to run the menu-style SQL (563).')));
+    }
+  }
+}
+
+/// Slim bar for the Launchpad template: Apps button, where you are, then the usual tools.
+class _LaunchTopBar extends ConsumerWidget {
+  final WebUser? user;
+  const _LaunchTopBar({this.user});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final modules = ref.watch(orgModulesProvider).valueOrNull ?? {};
+    final show = _showFn(ref, user);
+    final location = GoRouterState.of(context).matchedLocation;
+    final entries = _railEntries(_buildNavItems(context, ref, user, location));
+    final here = entries.where((e) => e.paths.any((p) => location == p || location.startsWith('$p/'))).toList();
+    final open = ref.watch(launchOpenProvider);
+    return Container(
+      height: 52,
+      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: Colors.white12))),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        InkWell(
+          onTap: () { ref.read(launchGroupProvider.notifier).state = null; ref.read(launchOpenProvider.notifier).state = !open; },
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: open ? AppTheme.primary : Colors.white.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.apps_rounded, size: 19, color: Colors.white),
+              SizedBox(width: 7),
+              Text('Apps', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5)),
+            ]),
+          ),
+        ),
+        const SizedBox(width: 12),
+        if (here.isNotEmpty) ...[
+          Icon(here.first.icon, size: 17, color: AppTheme.sidebarText),
+          const SizedBox(width: 6),
+          Flexible(child: Text(here.first.label, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14))),
+        ],
+        const Spacer(),
+        if ((user?.orgName ?? '').isNotEmpty) const _OrgSwitcher(),
+        _searchButton(context, user, show),
+        _navLayoutToggle(ref, NavLayout.side),
+        const SizedBox(width: 4),
+        _branchSelector(ref, modules),
+        Container(width: 1, height: 26, color: Colors.white12),
+        const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 48)),
+      ]),
+    );
+  }
+}
+
+/// The Launchpad screen: a grid of module tiles; a tile opens that module's screens.
+class _LaunchOverlay extends ConsumerStatefulWidget {
+  final WebUser? user;
+  const _LaunchOverlay({this.user});
+  @override
+  ConsumerState<_LaunchOverlay> createState() => _LaunchOverlayState();
+}
+
+class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
+  String? _lastLoc;
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final open = ref.watch(launchOpenProvider);
+    final group = ref.watch(launchGroupProvider);
+    final location = GoRouterState.of(context).matchedLocation;
+    if (_lastLoc != null && _lastLoc != location && open) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(launchOpenProvider.notifier).state = false;
+        ref.read(launchGroupProvider.notifier).state = null;
+      });
+    }
+    _lastLoc = location;
+    if (!open) return const SizedBox.shrink();
+
+    void close() {
+      ref.read(launchOpenProvider.notifier).state = false;
+      ref.read(launchGroupProvider.notifier).state = null;
+      setState(() => _q = '');
+    }
+
+    final entries = _railEntries(_buildNavItems(context, ref, widget.user, location));
+    final g = group == null ? null : entries.where((e) => e.label == group).firstOrNull;
+    final shown = entries.where((e) => _q.isEmpty || e.label.toLowerCase().contains(_q.toLowerCase())).toList();
+    final narrow = MediaQuery.of(context).size.width < 900;
+
+    return Positioned.fill(
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): () { if (g != null) { ref.read(launchGroupProvider.notifier).state = null; } else { close(); } }},
+        child: Focus(
+          autofocus: g != null,
+          child: Stack(children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque, onTap: close,
+                child: Container(color: Colors.black.withOpacity(0.55)),
+              ),
+            ),
+            Positioned(
+              top: 56, left: 0, right: 0,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: 980, maxHeight: MediaQuery.of(context).size.height - 80),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 24),
+                    child: Material(
+                      color: AppTheme.sidebarPanel,
+                      elevation: 18,
+                      borderRadius: BorderRadius.circular(16),
+                      clipBehavior: Clip.antiAlias,
+                      child: g != null ? _group(g, close) : _grid(shown, location, close),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(List<_RailEntry> shown, String location, VoidCallback close) {
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+        child: TextField(
+          autofocus: true,
+          onChanged: (v) => setState(() => _q = v),
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: InputDecoration(
+            hintText: 'Find a module',
+            hintStyle: const TextStyle(color: Colors.white38),
+            prefixIcon: const Icon(Icons.search, color: Colors.white54, size: 20),
+            isDense: true, filled: true, fillColor: Colors.white.withOpacity(0.07),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+          ),
+        ),
+      ),
+      Flexible(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 22),
+          child: shown.isEmpty
+              ? const Padding(padding: EdgeInsets.all(30), child: Text('No module matches', style: TextStyle(color: Colors.white54)))
+              : Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final e in shown)
+                    _LaunchTile(
+                      entry: e,
+                      active: e.paths.any((p) => location == p || location.startsWith('$p/')),
+                      onTap: () {
+                        if (e.path != null) { close(); GoRouter.of(context).go(e.path!); return; }
+                        ref.read(launchGroupProvider.notifier).state = e.label;
+                      },
+                    ),
+                ]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _group(_RailEntry g, VoidCallback close) {
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 12, 14, 8),
+        child: Row(children: [
+          IconButton(
+            tooltip: 'Back to all modules',
+            onPressed: () => ref.read(launchGroupProvider.notifier).state = null,
+            icon: const Icon(Icons.arrow_back, color: Colors.white70, size: 20),
+          ),
+          Icon(g.icon, size: 19, color: Colors.white70),
+          const SizedBox(width: 10),
+          Expanded(child: Text(g.label, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700))),
+          IconButton(onPressed: close, icon: const Icon(Icons.close, color: Colors.white54, size: 20)),
+        ]),
+      ),
+      const Divider(height: 1, color: Colors.white12),
+      Flexible(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: g.items),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _LaunchTile extends StatelessWidget {
+  final _RailEntry entry;
+  final bool active;
+  final VoidCallback onTap;
+  const _LaunchTile({required this.entry, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      hoverColor: Colors.white10,
+      child: Container(
+        width: 140, height: 104,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(active ? 0.12 : 0.05),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: active ? AppTheme.primary : Colors.white12, width: active ? 1.6 : 1),
+        ),
+        child: Stack(clipBehavior: Clip.none, children: [
+          Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(color: AppTheme.primary.withOpacity(active ? 1 : 0.85), borderRadius: BorderRadius.circular(12)),
+              child: Icon(entry.icon, size: 22, color: Colors.white),
+            ),
+            const SizedBox(height: 8),
+            Text(entry.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          ]),
+          if (entry.badge > 0)
+            Positioned(
+              top: -2, right: -2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(color: AppTheme.danger, borderRadius: BorderRadius.circular(10)),
+                child: Text(entry.badge > 99 ? '99+' : '${entry.badge}',
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+              ),
+            ),
+        ]),
       ),
     );
   }
