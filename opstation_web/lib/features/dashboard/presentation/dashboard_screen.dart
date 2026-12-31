@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/auth_controller.dart';
 import '../../../core/widgets/guard_off_banner.dart';
+import '../../../core/widgets/home_clock.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/utils/driver_users.dart';
 import 'active_drivers_view.dart';
@@ -30,9 +31,15 @@ class DashboardScreen extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Dashboard', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
-            const SizedBox(height: 4),
-            Text('Welcome back, ${user?.name ?? ""}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 15)),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Dashboard', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+                const SizedBox(height: 4),
+                Text('Welcome back, ${user?.name ?? ""}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 15)),
+              ])),
+              const SizedBox(width: 12),
+              const HomeClock(),
+            ]),
             const GuardOffBanner(),
             const SizedBox(height: 28),
             if (orgId != null)

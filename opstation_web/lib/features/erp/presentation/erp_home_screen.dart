@@ -9,6 +9,7 @@ import '../../../core/navigation/recent_screens.dart';
 import '../../../core/permissions/permission_registry.dart';
 import '../../auth/auth_controller.dart';
 import '../../../core/widgets/guard_off_banner.dart';
+import '../../../core/widgets/home_clock.dart';
 
 class _Quote {
   final String text;
@@ -186,31 +187,27 @@ class _ErpHomeScreenState extends ConsumerState<ErpHomeScreen> {
       if ((branch?['name'] as String? ?? '').isNotEmpty) branch!['name'] as String,
     ].join(' · ');
 
-    final headerParts = <Widget>[
-        Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text('$greeting${firstName.isEmpty ? '' : ', $firstName'}',
-              style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
-          const SizedBox(height: 4),
-          Text(DateFormat('EEEE, d MMMM y').format(now), style: const TextStyle(fontSize: 14, color: AppTheme.textSecondary)),
-        ]),
-        if (place.isNotEmpty)
-          Container(
+    final placePill = place.isEmpty
+        ? null
+        : Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999), border: Border.all(color: AppTheme.border)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               const Icon(Icons.apartment_rounded, size: 15, color: AppTheme.textSecondary),
               const SizedBox(width: 6),
-              Text(place, style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155))),
+              Flexible(child: Text(place, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
             ]),
-          ),
-    ];
-    // Greeting on the left, company · branch on the right (stacked on phones).
-    final header = narrow
-        ? Wrap(runSpacing: 10, spacing: 16, children: headerParts)
-        : Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(child: headerParts.first),
-            if (headerParts.length > 1) headerParts[1],
-          ]);
+          );
+    // Greeting + company · branch on the left, subtle date and clock on the right.
+    final header = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('$greeting${firstName.isEmpty ? '' : ', $firstName'}',
+            style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+        if (placePill != null) ...[const SizedBox(height: 8), Align(alignment: Alignment.centerLeft, child: placePill)],
+      ])),
+      const SizedBox(width: 12),
+      const HomeClock(),
+    ]);
 
     final hero = Container(
       width: double.infinity,
