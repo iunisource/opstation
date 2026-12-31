@@ -1413,12 +1413,39 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   void initState() {
     super.initState();
     html.document.addEventListener('fullscreenchange', _onFsChange);
+    html.document.addEventListener('keydown', _onKeyDown, true);
   }
 
   @override
   void dispose() {
     html.document.removeEventListener('fullscreenchange', _onFsChange);
+    html.document.removeEventListener('keydown', _onKeyDown, true);
     super.dispose();
+  }
+
+  bool _searchOpen = false;
+
+  /// Ctrl+F (Windows/Linux) and Cmd+F (Mac) open the global search instead of the browser's find bar.
+  void _onKeyDown(html.Event e) {
+    if (e is! html.KeyboardEvent) return;
+    final key = (e.key ?? '').toLowerCase();
+    if (key != 'f' || !(e.ctrlKey == true || e.metaKey == true) || e.altKey == true || e.shiftKey == true) return;
+    e.preventDefault();
+    e.stopPropagation();
+    _openSearch();
+  }
+
+  Future<void> _openSearch() async {
+    if (_searchOpen || !mounted || _fullscreen) return;
+    final user = ref.read(authControllerProvider).valueOrNull;
+    final oid = user?.orgId;
+    if (oid == null) return;
+    _searchOpen = true;
+    try {
+      await showGlobalSearch(context, orgId: oid, can: _showFn(ref, user));
+    } finally {
+      _searchOpen = false;
+    }
   }
 
   void _onFsChange(html.Event _) {
@@ -2289,7 +2316,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
 
 Widget _searchButton(BuildContext context, WebUser? user, bool Function(String) show) {
   return         IconButton(
-          tooltip: 'Search products, customers, suppliers, vouchers, entries',
+          tooltip: 'Search products, customers, suppliers, vouchers, entries  (Ctrl/Cmd + F)',
           icon: Icon(Icons.search, color: AppTheme.menuIconDim, size: 20),
           onPressed: () {
             final oid = user?.orgId;
