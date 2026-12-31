@@ -1,5 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter
 import 'dart:html' as html;
+import 'dart:js_util' as js_util;
 import 'dart:math' as math;
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
@@ -368,6 +369,12 @@ class _ErpCollectionReportScreenState extends ConsumerState<ErpCollectionReportS
         tooltip: 'Refresh',
         onPressed: _loading ? null : _load,
         icon: const Icon(Icons.refresh, size: 20),
+      ),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.share_outlined, size: 16),
+        label: const Text('Share'),
+        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
+        onPressed: _loaded && !_loading ? _share : null,
       ),
       ElevatedButton.icon(
         icon: const Icon(Icons.print_outlined, size: 16),
@@ -1076,6 +1083,49 @@ class _ErpCollectionReportScreenState extends ConsumerState<ErpCollectionReportS
     }
     b.write('<line x1="0" x2="$w" y1="${h - bottom}" y2="${h - bottom}" stroke="#cbd5e1" stroke-width="1"/></svg>');
     return b.toString();
+  }
+
+  // Share a plain-text summary (WhatsApp, email…). Falls back to copying it.
+  Future<void> _share() async {
+    final rows = _filtered;
+    final groups = _groups(rows);
+    final t = _totals(rows);
+    final gap = t['gap']!.toDouble();
+    final b = StringBuffer()
+      ..writeln('*Collection Report*${_orgName.isEmpty ? '' : ' - $_orgName'}')
+      ..writeln(_periodLabel)
+      ..writeln()
+      ..writeln('Booked: ${money(t['booked'])}  (${t['nB']} receipts, ${t['custB']} customers)')
+      ..writeln('Field reported: ${money(t['field'])}  (${t['nF']} visits, ${t['custF']} customers)')
+      ..writeln('Gap: ${gap > 0 ? '+' : ''}${money(gap)}')
+      ..writeln()
+      ..writeln('By ${_viewLabel(_view).toLowerCase()}:');
+    var i = 0;
+    for (final g in groups.take(25)) {
+      i++;
+      b.writeln('$i. ${g.label} - Booked ${money(g.booked)} | Field ${money(g.field)}');
+    }
+    if (groups.length > 25) b.writeln('... and ${groups.length - 25} more');
+    final text = b.toString().trim();
+    try {
+      final nav = html.window.navigator;
+      if (js_util.hasProperty(nav, 'share')) {
+        final payload = js_util.newObject();
+        js_util.setProperty(payload, 'title', 'Collection Report');
+        js_util.setProperty(payload, 'text', text);
+        await js_util.promiseToFuture(js_util.callMethod(nav, 'share', [payload]));
+        return;
+      }
+    } catch (e) {
+      final m = e.toString().toLowerCase();
+      if (m.contains('abort') || m.contains('cancel')) return;
+    }
+    try {
+      await html.window.navigator.clipboard?.writeText(text);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Summary copied - paste it into WhatsApp or email')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not share from this browser')));
+    }
   }
 
   void _print() {
