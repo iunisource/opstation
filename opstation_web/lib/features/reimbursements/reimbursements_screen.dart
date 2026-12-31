@@ -359,11 +359,12 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
     final wide = MediaQuery.of(context).size.width >= 900;
     // Counts match the sidebar badge: a pending claim with "Nothing to claim" is not a pendency.
     int n(String s) => _inMonth.where((c) => c['status'] == s && !(s == 'pending' && _nothingToClaim(c))).length;
-    final now = DateTime.now();
+    // Money paid in the selected month (by payment date); every payment when "All months".
+    final sel = _month;
     final paidMonth = _claims
         .where((c) {
           final d = DateTime.tryParse('${c['paid_on'] ?? ''}');
-          return c['status'] == 'paid' && d != null && d.year == now.year && d.month == now.month;
+          return c['status'] == 'paid' && d != null && (sel == null || (d.year == sel.year && d.month == sel.month));
         })
         .fold<num>(0, (s, c) => s + ((c['paid_amount'] as num?) ?? 0));
     final list = _shown;
@@ -376,7 +377,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
           const SizedBox(width: 4),
           _chip('${n('pending')}', 'pending approval', const Color(0xFFB45309)),
           _chip('${n('approved')}', 'approved · to pay', const Color(0xFF1D4ED8)),
-          _chip(_rs(paidMonth), 'paid this month', const Color(0xFF047857)),
+          _chip(_rs(paidMonth), sel == null ? 'paid in total' : 'paid in ${DateFormat('MMM yyyy').format(sel)}', const Color(0xFF047857)),
           const SizedBox(width: 8),
           OutlinedButton.icon(onPressed: list.isEmpty ? null : () => _printList(list), icon: const Icon(Icons.print_outlined, size: 16), label: const Text('Print / PDF')),
           IconButton(tooltip: 'Refresh', onPressed: _load, icon: const Icon(Icons.refresh, size: 20)),
