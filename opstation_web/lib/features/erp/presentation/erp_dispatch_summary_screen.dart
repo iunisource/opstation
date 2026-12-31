@@ -298,6 +298,45 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
     if (res != null) await _pdf(res[0], res[1]);
   }
 
+  // Register print: one section per DO (header line + its items).
+  List<pw.Widget> _registerSections(List<Map<String, dynamic>> rows, String Function(String) fmtDate) {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final r in rows) { groups.putIfAbsent('${r['voucher_number']}', () => []).add(r); }
+    final out = <pw.Widget>[];
+    for (final e in groups.entries) {
+      final first = e.value.first;
+      final tot = e.value.fold<double>(0, (s, r) => s + (r['qty'] as double));
+      out.add(pw.Container(
+        width: double.infinity,
+        margin: const pw.EdgeInsets.only(top: 10),
+        padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: const pw.BoxDecoration(color: PdfColors.grey200, border: pw.Border(top: pw.BorderSide(width: 0.8), left: pw.BorderSide(width: 0.5), right: pw.BorderSide(width: 0.5))),
+        child: pw.Row(children: [
+          pw.Text(e.key, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(width: 12),
+          pw.Text(fmtDate('${first['date']}'), style: const pw.TextStyle(fontSize: 9)),
+          pw.SizedBox(width: 12),
+          pw.Expanded(child: pw.Text('${first['party']}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))),
+          pw.Text('${e.value.length} item(s)  |  Qty ${_qtyFmt.format(tot)}', style: const pw.TextStyle(fontSize: 9)),
+        ]),
+      ));
+      out.add(pw.TableHelper.fromTextArray(
+        headers: ['#', 'Product', 'Qty', 'Received by'],
+        data: [
+          for (var i = 0; i < e.value.length; i++)
+            ['${i + 1}', '${e.value[i]['product']}${e.value[i]['foc'] == true ? ' (FOC)' : ''}', _qtyFmt.format(e.value[i]['qty']), ''],
+        ],
+        headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+        cellStyle: const pw.TextStyle(fontSize: 9),
+        headerDecoration: const pw.BoxDecoration(),
+        cellAlignments: {0: pw.Alignment.centerLeft, 2: pw.Alignment.centerRight},
+        columnWidths: {0: const pw.FlexColumnWidth(0.5), 1: const pw.FlexColumnWidth(6), 2: const pw.FlexColumnWidth(1.2), 3: const pw.FlexColumnWidth(2.6)},
+        cellHeight: 22,
+      ));
+    }
+    return out;
+  }
+
   Future<void> _pdf(String doFrom, String doTo) async {
     final productMode = _view == 'product';
     final registerMode = _view == 'register';
@@ -341,15 +380,9 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
             ? ['', 'Total', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), '', '']
             : ['', 'Total', '', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), ''];
 
-    doc.addPage(pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(28),
-      build: (ctx) => [
-        if (org.isNotEmpty) pw.Text(org, style: pw.TextStyle(fontSize: 11, color: PdfColors.grey700)),
-        pw.Text('Dispatch Summary - ${registerMode ? 'Register' : (productMode ? 'Product-wise' : 'Customer-wise')}', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
-        pw.SizedBox(height: 2),
-        pw.Text('${DateFormat('d MMM y').format(_from)} to ${DateFormat('d MMM y').format(_to)}     |     $branchName$rangeText     |     Based on Delivery Orders (dispatched qty)', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
-        pw.SizedBox(height: 12),
+    final List<pw.Widget> tableWidgets = registerMode
+        ? _registerSections(rows, fmtDate)
+        : [
         pw.TableHelper.fromTextArray(
           headers: headers,
           data: [...data, totalRow],
@@ -373,7 +406,18 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
                       : const [0.5, 3.5, 1.3, 0.8, 1.1, 1.0, 0.8, 2.4])[i]),
           },
           cellHeight: 22,
-        ),
+        )
+          ];
+    doc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(28),
+      build: (ctx) => [
+        if (org.isNotEmpty) pw.Text(org, style: pw.TextStyle(fontSize: 11, color: PdfColors.grey700)),
+        pw.Text('Dispatch Summary - ${registerMode ? 'Register' : (productMode ? 'Product-wise' : 'Customer-wise')}', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 2),
+        pw.Text('${DateFormat('d MMM y').format(_from)} to ${DateFormat('d MMM y').format(_to)}     |     $branchName$rangeText     |     Based on Delivery Orders (dispatched qty)', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+        pw.SizedBox(height: 12),
+        ...tableWidgets,
         pw.SizedBox(height: 8),
         pw.Text('Total dispatched: ${_qtyFmt.format(totalQty)} (incl. FOC ${_qtyFmt.format(totalFoc)})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
       ],
