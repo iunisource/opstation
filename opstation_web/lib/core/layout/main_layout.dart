@@ -3407,7 +3407,18 @@ Widget _menuAction(BuildContext context, String label, IconData icon, VoidCallba
   );
 }
 
-Widget _menuItem(BuildContext context, String label, IconData icon, String path, String location, {int badge = 0, bool emphasize = false}) {
+Widget _menuItem(BuildContext context, String label, IconData icon, String path, String location, {int badge = 0, bool emphasize = false}) =>
+    _MenuItemW(label: label, icon: icon, path: path, location: location, badge: badge, emphasize: emphasize);
+
+class _MenuItemW extends StatelessWidget {
+  final String label, path, location;
+  final IconData icon;
+  final int badge;
+  final bool emphasize;
+  const _MenuItemW({required this.label, required this.icon, required this.path, required this.location, this.badge = 0, this.emphasize = false});
+
+  @override
+  Widget build(BuildContext context) {
   final isActive = location == path;
   final strong = isActive || emphasize;
   return GestureDetector(
@@ -3443,6 +3454,24 @@ Widget _menuItem(BuildContext context, String label, IconData icon, String path,
       child: Text(label, style: TextStyle(fontSize: 13, fontWeight: strong ? FontWeight.w700 : FontWeight.w400)),
     ),
   );
+  }
+}
+
+/// Menu entries (including those inside collapsible groups) whose name — or whose group's name — contains [q].
+List<Widget> _filterMenuItems(List<Widget> items, String q) {
+  final k = q.toLowerCase().trim();
+  final out = <Widget>[];
+  void walk(List<Widget> l, bool parentHit) {
+    for (final w in l) {
+      if (w is _MenuItemW) {
+        if (parentHit || w.label.toLowerCase().contains(k)) out.add(w);
+      } else if (w is _CollapsibleMenuGroup) {
+        walk(w.items, parentHit || w.label.toLowerCase().contains(k));
+      }
+    }
+  }
+  walk(items, false);
+  return out;
 }
 
 Widget _subMenu(
@@ -4370,7 +4399,6 @@ class _DockBarState extends ConsumerState<_DockBar> {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
         child: Focus(
-          autofocus: sel != null,
           child: Stack(children: [
             if (sel != null)
               Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: close, child: const SizedBox.expand())),
@@ -4383,24 +4411,7 @@ class _DockBarState extends ConsumerState<_DockBar> {
                     child: Material(
                       color: AppTheme.sidebarPanel, elevation: 16, borderRadius: BorderRadius.circular(14),
                       clipBehavior: Clip.antiAlias,
-                      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-                          child: Row(children: [
-                            Icon(sel.icon, size: 17, color: Colors.white70),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(sel.label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
-                            InkWell(onTap: close, child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: Colors.white54))),
-                          ]),
-                        ),
-                        const Divider(height: 1, color: Colors.white12),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: sel.items),
-                          ),
-                        ),
-                      ]),
+                      child: _DockPanel(key: ValueKey(sel.label), entry: sel, onClose: close),
                     ),
                   ),
                 ),
@@ -4523,5 +4534,72 @@ class _ScreenTabsBarState extends ConsumerState<_ScreenTabsBar> {
         ],
       ),
     );
+  }
+}
+
+
+/// The dock's popover: module name, a search box, and the (filtered) screens.
+class _DockPanel extends StatefulWidget {
+  final _RailEntry entry;
+  final VoidCallback onClose;
+  const _DockPanel({super.key, required this.entry, required this.onClose});
+  @override
+  State<_DockPanel> createState() => _DockPanelState();
+}
+
+class _DockPanelState extends State<_DockPanel> {
+  final _ctrl = TextEditingController();
+  String _q = '';
+
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.entry;
+    final searching = _q.trim().isNotEmpty;
+    final list = searching ? _filterMenuItems(e.items, _q) : e.items;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+        child: Row(children: [
+          Icon(e.icon, size: 17, color: Colors.white70),
+          const SizedBox(width: 8),
+          Expanded(child: Text(e.label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
+          InkWell(onTap: widget.onClose, child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: Colors.white54))),
+        ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        child: TextField(
+          controller: _ctrl,
+          autofocus: true,
+          onChanged: (v) => setState(() => _q = v),
+          style: const TextStyle(color: Colors.white, fontSize: 13),
+          decoration: InputDecoration(
+            hintText: 'Find a screen in ${e.label}',
+            hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+            prefixIcon: const Icon(Icons.search, size: 17, color: Colors.white54),
+            suffixIcon: searching
+                ? IconButton(
+                    icon: const Icon(Icons.close, size: 15, color: Colors.white54),
+                    onPressed: () { _ctrl.clear(); setState(() => _q = ''); })
+                : null,
+            isDense: true, filled: true, fillColor: Colors.white.withOpacity(0.07),
+            contentPadding: const EdgeInsets.symmetric(vertical: 9),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide.none),
+          ),
+        ),
+      ),
+      const Divider(height: 1, color: Colors.white12),
+      Flexible(
+        child: list.isEmpty
+            ? const Padding(padding: EdgeInsets.all(20), child: Text('No screen matches', style: TextStyle(color: Colors.white54, fontSize: 13)))
+            : SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: list),
+              ),
+      ),
+    ]);
   }
 }
