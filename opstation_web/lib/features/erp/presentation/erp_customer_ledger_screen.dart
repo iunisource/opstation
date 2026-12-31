@@ -688,8 +688,8 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
     }
   }
 
-  // Samples given to this customer (memo only: no effect on the balance). Only for people who
-  // can open the Sample Report.
+  // Samples still out with this customer (memo only: no effect on the balance). Returned and
+  // converted ones stay in the Sample Report. Only for people who can open the Sample Report.
   bool get _canSeeSamples {
     final r = ref.read(currentUserProvider)?.role;
     if (r == WebUserRole.admin || r == WebUserRole.masterAdmin || r == WebUserRole.superAdmin) return true;
@@ -706,7 +706,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
     }
     try {
       final res = await Supabase.instance.client.rpc('sample_issues_list', params: {
-        'p_org': orgId, 'p_from': null, 'p_to': null, 'p_customer': customerId, 'p_only_open': false,
+        'p_org': orgId, 'p_from': null, 'p_to': null, 'p_customer': customerId, 'p_only_open': true,
       });
       final list = List<Map<String, dynamic>>.from((res as List).map((e) => Map<String, dynamic>.from(e as Map)));
       if (mounted) setState(() => _samples = list);
@@ -733,7 +733,7 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
           child: Row(children: [
             const Icon(Icons.inventory_2_outlined, size: 16, color: Color(0xFF0284C7)),
             const SizedBox(width: 8),
-            const Text('Samples Issued', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            const Text('Samples Out', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             const SizedBox(width: 10),
             const Expanded(
                 child: Text('Memo only — not included in the balance or aging',
