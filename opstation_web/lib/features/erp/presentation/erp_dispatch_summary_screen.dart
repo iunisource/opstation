@@ -27,6 +27,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
   String _view = 'customer'; // customer | product
   String _branch = 'all';
   String _search = '';
+  bool _filtersOpen = false; // phone view: filters are collapsed by default
 
   List<Map<String, dynamic>> _branches = [];
   final Map<String, Map<String, dynamic>> _productMap = {}; // id -> {name, sku, uom}
@@ -249,17 +250,22 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
           title: const Text('Print Dispatch Summary'),
           content: SizedBox(
             width: 440,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${DateFormat('d MMM y').format(_from)} to ${DateFormat('d MMM y').format(_to)}  ·  ${_branch == 'all' ? 'All branches' : _branchName(_branch)}',
                   style: const TextStyle(fontSize: 12, color: Colors.black54)),
               const SizedBox(height: 14),
               const Text('Limit by Delivery Order (optional)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 8),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: field('From DO', 'e.g. first DO', (v) => from = v, fromErr, ss, focus: true)),
-                const SizedBox(width: 12),
-                Expanded(child: field('To DO (empty = onwards)', 'Leave empty', (v) => to = v, toErr, ss)),
-              ]),
+              if (MediaQuery.of(ctx).size.width < 600) ...[
+                field('From DO', 'e.g. first DO', (v) => from = v, fromErr, ss),
+                const SizedBox(height: 12),
+                field('To DO (empty = onwards)', 'Leave empty', (v) => to = v, toErr, ss),
+              ] else
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: field('From DO', 'e.g. first DO', (v) => from = v, fromErr, ss, focus: true)),
+                  const SizedBox(width: 12),
+                  Expanded(child: field('To DO (empty = onwards)', 'Leave empty', (v) => to = v, toErr, ss)),
+                ]),
               const SizedBox(height: 6),
               const Text('Type to search a DO number, then pick it from the list.', style: TextStyle(fontSize: 11, color: Colors.black54)),
               if (_search.trim().isNotEmpty)
@@ -274,7 +280,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
                       : 'This print will include: $doCount DOs · ${inRange.length} lines · ${_qtyFmt.format(units)} units',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               ),
-            ]),
+            ])),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -295,7 +301,13 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
         );
       }),
     );
-    if (res != null) await _pdf(res[0], res[1]);
+    if (res != null) {
+      try {
+        await _pdf(res[0], res[1]);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('Could not create the PDF', e))));
+      }
+    }
   }
 
   // Register print: one section per DO (header line + its items).
@@ -450,12 +462,15 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
         ? rows.fold<double>(0, (s, r) => s + ((r['foc'] == true) ? (r['qty'] as double) : 0))
         : rows.fold<double>(0, (s, r) => s + (r['foc'] as double));
 
+    final narrow = MediaQuery.of(context).size.width < 700;
+    final fieldW = MediaQuery.of(context).size.width - 40;
+    final viewLabel = registerMode ? 'Register' : (productMode ? 'Product-wise' : 'Customer-wise');
     return Container(
       color: AppTheme.background,
       child: Column(children: [
         // Header + controls
         Container(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          padding: EdgeInsets.fromLTRB(narrow ? 12 : 20, narrow ? 10 : 16, narrow ? 12 : 20, narrow ? 8 : 12),
           decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: AppTheme.border))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
@@ -463,22 +478,43 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
               const SizedBox(width: 10),
               const Text('Dispatch Summary', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               const Spacer(),
-              OutlinedButton.icon(onPressed: rows.isEmpty ? null : _printDialog, icon: const Icon(Icons.picture_as_pdf_outlined, size: 16), label: const Text('PDF / Print')),
+              if (narrow)
+                IconButton(
+                  tooltip: _filtersOpen ? 'Hide filters' : 'Filters',
+                  onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
+                  icon: Icon(_filtersOpen ? Icons.filter_alt_off_outlined : Icons.filter_alt_outlined, color: AppTheme.primary),
+                ),
+              if (narrow)
+                IconButton.filledTonal(tooltip: 'PDF / Print', onPressed: rows.isEmpty ? null : _printDialog, icon: const Icon(Icons.picture_as_pdf_outlined, size: 20))
+              else
+                OutlinedButton.icon(onPressed: rows.isEmpty ? null : _printDialog, icon: const Icon(Icons.picture_as_pdf_outlined, size: 16), label: const Text('PDF / Print')),
             ]),
-            const SizedBox(height: 12),
-            Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            if (narrow && !_filtersOpen)
+              InkWell(
+                onTap: () => setState(() => _filtersOpen = true),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 2),
+                  child: Text('${DateFormat('d MMM').format(_from)} – ${DateFormat('d MMM y').format(_to)}  ·  ${_branch == 'all' ? 'All branches' : _branchName(_branch)}  ·  $viewLabel${_search.trim().isEmpty ? '' : '  ·  "${_search.trim()}"'}',
+                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                ),
+              ),
+            if (!narrow || _filtersOpen) const SizedBox(height: 12),
+            if (!narrow || _filtersOpen) Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
               OutlinedButton.icon(onPressed: _pickRange, icon: const Icon(Icons.event, size: 16), label: Text('${DateFormat('d MMM').format(_from)} – ${DateFormat('d MMM y').format(_to)}')),
               // View toggle
-              Container(
-                decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(8)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  _viewTab('customer', 'Customer-wise', Icons.store_outlined),
-                  _viewTab('product', 'Product-wise', Icons.inventory_2_outlined),
-                  _viewTab('register', 'Register (lines)', Icons.list_alt_outlined),
-                ]),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Container(
+                  decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(8)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    _viewTab('customer', 'Customer-wise', Icons.store_outlined),
+                    _viewTab('product', 'Product-wise', Icons.inventory_2_outlined),
+                    _viewTab('register', 'Register (lines)', Icons.list_alt_outlined),
+                  ]),
+                ),
               ),
               // Branch
-              SizedBox(width: 200, child: DropdownButtonFormField<String>(
+              SizedBox(width: narrow ? fieldW : 200, child: DropdownButtonFormField<String>(
                 value: _branch,
                 isDense: true,
                 decoration: const InputDecoration(labelText: 'Branch', isDense: true, border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
@@ -488,7 +524,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
                 ],
                 onChanged: (v) { setState(() => _branch = v ?? 'all'); _load(); },
               )),
-              SizedBox(width: 220, child: TextField(
+              SizedBox(width: narrow ? fieldW : 220, child: TextField(
                 decoration: InputDecoration(hintText: registerMode ? 'Search DO / party / product...' : (productMode ? 'Search product...' : 'Search customer...'), prefixIcon: const Icon(Icons.search, size: 18), isDense: true, border: const OutlineInputBorder()),
                 onChanged: (v) => setState(() => _search = v),
               )),
@@ -500,7 +536,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
           Container(
             width: double.infinity,
             color: AppTheme.primary.withOpacity(0.05),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 20, vertical: narrow ? 5 : 8),
             child: Text(
               '${rows.length} ${registerMode ? 'line(s)' : (productMode ? 'product(s)' : 'customer(s)')}   ·   Total dispatched ${_qtyFmt.format(totalQty)} units   ·   FOC ${_qtyFmt.format(totalFoc)}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary),
