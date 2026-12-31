@@ -31,6 +31,9 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
   List<Map<String, dynamic>> _branches = [];
   final Map<String, Map<String, dynamic>> _productMap = {}; // id -> {name, sku, uom}
   List<Map<String, dynamic>> _lines = []; // raw dispatched lines in range
+  // Set only while building a print, so the aggregations below use the DO range.
+  List<Map<String, dynamic>>? _rangeLines;
+  List<Map<String, dynamic>> get _src => _rangeLines ?? _lines;
 
   final _qtyFmt = NumberFormat('#,##0.##');
 
@@ -112,7 +115,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
   // Aggregations -----------------------------------------------------------
   List<Map<String, dynamic>> get _customerRows {
     final Map<String, Map<String, dynamic>> m = {};
-    for (final r in _lines) {
+    for (final r in _src) {
       final key = (r['customer_id'] as String?) ?? 'walkin';
       final a = m.putIfAbsent(key, () => {
             'name': r['customer_name'], 'code': r['customer_code'],
@@ -134,7 +137,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
 
   List<Map<String, dynamic>> get _productRows {
     final Map<String, Map<String, dynamic>> m = {};
-    for (final r in _lines) {
+    for (final r in _src) {
       final key = (r['product_id'] as String?) ?? 'unknown';
       final pm = _productMap[key] ?? const {};
       final a = m.putIfAbsent(key, () => {
@@ -159,7 +162,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
 
   // Line-level dispatch register: one row per dispatched DO line.
   List<Map<String, dynamic>> get _registerRows {
-    final rows = _lines.map((r) {
+    final rows = _src.map((r) {
       final pm = _productMap[r['product_id']] ?? const {};
       return {
         'voucher_number': r['voucher_number'] ?? '',
@@ -194,10 +197,119 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
   }
 
   // PDF --------------------------------------------------------------------
-  Future<void> _pdf() async {
+  // DO numbers compare correctly when every digit run is zero-padded.
+  String _doKey(String v) => v.toUpperCase().replaceAllMapped(RegExp(r'\d+'), (m) => m[0]!.padLeft(10, '0'));
+
+  List<Map<String, dynamic>> _linesInRange(String from, String to) {
+    final f = from.isEmpty ? null : _doKey(from);
+    final t = to.isEmpty ? null : _doKey(to);
+    return _lines.where((r) {
+      final k = _doKey('${r['voucher_number']}');
+      if (f != null && k.compareTo(f) < 0) return false;
+      if (t != null && k.compareTo(t) > 0) return false;
+      return true;
+    }).toList();
+  }
+
+  Future<void> _printDialog() async {
+    final dos = _lines.map((r) => '${r['voucher_number']}').where((v) => v.isNotEmpty).toSet().toList()
+      ..sort((a, b) => _doKey(a).compareTo(_doKey(b)));
+    String from = '', to = '';
+    String? fromErr, toErr;
+    String? match(String v) {
+      for (final d in dos) { if (d.toLowerCase() == v.trim().toLowerCase()) return d; }
+      return null;
+    }
+    Widget field(String label, String hint, void Function(String) set, String? err, void Function(void Function()) ss, {bool focus = false}) {
+      return Autocomplete<String>(
+        optionsBuilder: (v) {
+          final q = v.text.trim().toLowerCase();
+          final o = q.isEmpty ? dos : dos.where((d) => d.toLowerCase().contains(q));
+          return o.take(60);
+        },
+        onSelected: (v) => ss(() { set(v); }),
+        fieldViewBuilder: (ctx, ctrl, fn, onSubmit) => TextField(
+          controller: ctrl, focusNode: fn, autofocus: focus,
+          onChanged: (v) => ss(() { set(v.trim()); }),
+          onSubmitted: (_) => onSubmit(),
+          decoration: InputDecoration(labelText: label, hintText: hint, isDense: true, errorText: err,
+              border: const OutlineInputBorder(), suffixIcon: const Icon(Icons.arrow_drop_down)),
+        ),
+      );
+    }
+    final res = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, ss) {
+        final fm = from.isEmpty ? '' : (match(from) ?? from);
+        final tm = to.isEmpty ? '' : (match(to) ?? to);
+        final inRange = (match(from) != null || from.isEmpty) && (match(to) != null || to.isEmpty) ? _linesInRange(fm, tm) : <Map<String, dynamic>>[];
+        final doCount = inRange.map((r) => r['voucher_number']).toSet().length;
+        final units = inRange.fold<double>(0, (s, r) => s + (r['qty'] as double));
+        return AlertDialog(
+          title: const Text('Print Dispatch Summary'),
+          content: SizedBox(
+            width: 440,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${DateFormat('d MMM y').format(_from)} to ${DateFormat('d MMM y').format(_to)}  ·  ${_branch == 'all' ? 'All branches' : _branchName(_branch)}',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              const SizedBox(height: 14),
+              const Text('Limit by Delivery Order (optional)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: field('From DO', 'e.g. first DO', (v) => from = v, fromErr, ss, focus: true)),
+                const SizedBox(width: 12),
+                Expanded(child: field('To DO (empty = onwards)', 'Leave empty', (v) => to = v, toErr, ss)),
+              ]),
+              const SizedBox(height: 6),
+              const Text('Type to search a DO number, then pick it from the list.', style: TextStyle(fontSize: 11, color: Colors.black54)),
+              if (_search.trim().isNotEmpty)
+                const Padding(padding: EdgeInsets.only(top: 4), child: Text('The search box on the screen also applies to the print.', style: TextStyle(fontSize: 11, color: Colors.orange))),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity, padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(8)),
+                child: Text(
+                  (from.isNotEmpty && match(from) == null) || (to.isNotEmpty && match(to) == null)
+                      ? 'Pick a DO number from the list.'
+                      : 'This print will include: $doCount DOs · ${inRange.length} lines · ${_qtyFmt.format(units)} units',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final okF = from.isEmpty || match(from) != null;
+                final okT = to.isEmpty || match(to) != null;
+                if (!okF || !okT) {
+                  ss(() { fromErr = okF ? null : 'Not found in this period'; toErr = okT ? null : 'Not found in this period'; });
+                  return;
+                }
+                if (inRange.isEmpty) return;
+                Navigator.pop(ctx, [from.isEmpty ? '' : match(from)!, to.isEmpty ? '' : match(to)!]);
+              },
+              child: const Text('Print'),
+            ),
+          ],
+        );
+      }),
+    );
+    if (res != null) await _pdf(res[0], res[1]);
+  }
+
+  Future<void> _pdf(String doFrom, String doTo) async {
     final productMode = _view == 'product';
     final registerMode = _view == 'register';
-    final rows = registerMode ? _registerRows : (productMode ? _productRows : _customerRows);
+    final hasRange = doFrom.isNotEmpty || doTo.isNotEmpty;
+    _rangeLines = hasRange ? _linesInRange(doFrom, doTo) : null;
+    final List<Map<String, dynamic>> rows;
+    try {
+      rows = registerMode ? _registerRows : (productMode ? _productRows : _customerRows);
+    } finally {
+      _rangeLines = null;
+    }
+    final rangeText = !hasRange ? '' : (doTo.isEmpty ? '     |     $doFrom onwards' : (doFrom.isEmpty ? '     |     up to $doTo' : '     |     $doFrom to $doTo'));
     final org = ref.read(currentUserProvider)?.orgName ?? '';
     final branchName = _branch == 'all' ? 'All branches' : (_branches.firstWhere((b) => b['id'] == _branch, orElse: () => {'name': _branch})['name'] as String);
     final doc = pw.Document();
@@ -236,7 +348,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
         if (org.isNotEmpty) pw.Text(org, style: pw.TextStyle(fontSize: 11, color: PdfColors.grey700)),
         pw.Text('Dispatch Summary - ${registerMode ? 'Register' : (productMode ? 'Product-wise' : 'Customer-wise')}', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 2),
-        pw.Text('${DateFormat('d MMM y').format(_from)} to ${DateFormat('d MMM y').format(_to)}     |     $branchName     |     Based on Delivery Orders (dispatched qty)', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+        pw.Text('${DateFormat('d MMM y').format(_from)} to ${DateFormat('d MMM y').format(_to)}     |     $branchName$rangeText     |     Based on Delivery Orders (dispatched qty)', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
         pw.SizedBox(height: 12),
         pw.TableHelper.fromTextArray(
           headers: headers,
@@ -250,8 +362,16 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
                   ? {0: pw.Alignment.centerLeft, 4: pw.Alignment.centerRight, 5: pw.Alignment.centerRight, 6: pw.Alignment.centerRight}
                   : {0: pw.Alignment.centerLeft, 3: pw.Alignment.centerRight, 4: pw.Alignment.centerRight, 5: pw.Alignment.centerRight, 6: pw.Alignment.centerRight},
           rowDecoration: const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5))),
-          // Blank "Received by" column at the end, wide enough to sign in.
-          columnWidths: {headers.length - 1: const pw.FlexColumnWidth(2.2)},
+          // Fixed proportions for every column: with auto widths long names took the
+          // whole page and squeezed the blank "Received by" column to nothing.
+          columnWidths: {
+            for (var i = 0; i < headers.length; i++)
+              i: pw.FlexColumnWidth((registerMode
+                  ? const [0.5, 1.7, 1.2, 3.0, 3.4, 1.0, 2.4]
+                  : productMode
+                      ? const [0.5, 3.5, 1.6, 0.8, 1.0, 0.8, 1.1, 2.4]
+                      : const [0.5, 3.5, 1.3, 0.8, 1.1, 1.0, 0.8, 2.4])[i]),
+          },
           cellHeight: 22,
         ),
         pw.SizedBox(height: 8),
@@ -284,7 +404,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
               const SizedBox(width: 10),
               const Text('Dispatch Summary', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               const Spacer(),
-              OutlinedButton.icon(onPressed: rows.isEmpty ? null : _pdf, icon: const Icon(Icons.picture_as_pdf_outlined, size: 16), label: const Text('PDF / Print')),
+              OutlinedButton.icon(onPressed: rows.isEmpty ? null : _printDialog, icon: const Icon(Icons.picture_as_pdf_outlined, size: 16), label: const Text('PDF / Print')),
             ]),
             const SizedBox(height: 12),
             Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
