@@ -43,22 +43,40 @@ class _HomeClockState extends State<HomeClock> {
   Widget build(BuildContext context) {
     final w = MediaQuery.of(context).size.width;
     final phone = w < 700;
-    final timeSize = phone ? 16.0 : 20.0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text.rich(
-          TextSpan(children: [
-            TextSpan(text: DateFormat('hh:mm').format(_now)),
-            TextSpan(text: ' ${DateFormat('a').format(_now)}', style: TextStyle(fontSize: phone ? 11 : 12)),
-          ]),
-          style: TextStyle(fontSize: timeSize, height: 1.2, color: AppTheme.textSecondary, fontFeatures: const [FontFeature.tabularFigures()]),
-        ),
-        if (w >= 320)
-          Text(DateFormat(phone ? 'EEE, d MMM y' : 'EEEE, d MMMM y').format(_now),
-              style: TextStyle(fontSize: phone ? 11 : 12, color: AppTheme.textSecondary.withValues(alpha: 0.75))),
-      ],
+    const ink = Color(0xFF0F172A);
+    final date = DateFormat(phone ? 'EEE, d MMM y' : 'EEEE, d MMMM y').format(_now);
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: phone ? 10 : 14, vertical: phone ? 6 : 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+        boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 8, offset: Offset(0, 2))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text.rich(
+            TextSpan(children: [
+              TextSpan(text: DateFormat('hh:mm').format(_now)),
+              TextSpan(text: ' ${DateFormat('a').format(_now)}',
+                  style: TextStyle(fontSize: phone ? 11 : 13, fontWeight: FontWeight.w700)),
+            ]),
+            style: TextStyle(
+                fontSize: phone ? 18 : 24, height: 1.15, fontWeight: FontWeight.w800, color: ink, letterSpacing: -0.4,
+                fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+          if (w >= 320) ...[
+            const SizedBox(height: 2),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.calendar_today_outlined, size: phone ? 11 : 12, color: ink),
+              const SizedBox(width: 5),
+              Text(date, style: TextStyle(fontSize: phone ? 11 : 12.5, fontWeight: FontWeight.w600, color: ink)),
+            ]),
+          ],
+        ],
+      ),
     );
   }
 }

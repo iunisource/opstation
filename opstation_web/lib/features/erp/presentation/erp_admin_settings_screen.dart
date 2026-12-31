@@ -844,6 +844,15 @@ const List<_AdminToggle> _toggles = [
   ),
 
   _AdminToggle(
+    'org.menu_rail',
+    'Compact icon-rail menu',
+    'Menu style template. OFF: the classic menus (top bar, or the wide sidebar). ON: when a person uses the '
+        'vertical (sidebar) menu, it becomes a slim icon rail: one icon per module, and clicking an icon opens that '
+        'module\'s screens in a panel beside it. The top-bar / sidebar switch button stays, and so do all permissions '
+        'and counters. Others see the change the next time they open or reload Opstation.',
+  ),
+
+  _AdminToggle(
     'org.time_24h',
     '24-hour time',
     'How times are shown on every screen and print for this organization. OFF: 12-hour (2:30 PM). '
@@ -1417,6 +1426,9 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.pa_signatures',
     'org.pa_approval_watermark',
   ]),
+  _ToggleGroup('Menu & Appearance', Icons.view_sidebar_outlined, [
+    'org.menu_rail',
+  ]),
   _ToggleGroup('Documents & Printing', Icons.description_outlined, [
     'org.time_24h',
     'org.show_org_name_sales',
@@ -1938,6 +1950,7 @@ class _ErpAdminSettingsScreenState
         OrgTimeFormat.use24 = val; // this browser at once; others on reload
         ref.invalidate(orgTimeFormatProvider);
       }
+      if (key == 'org.menu_rail') ref.invalidate(menuTemplateProvider); // menu restyles at once here
     } catch (e) {
       if (mounted) {
         setState(() => _values[key] = !val); // revert on failure

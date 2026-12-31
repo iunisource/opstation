@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:html' as html;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -1321,6 +1322,24 @@ Widget _navLayoutToggle(WidgetRef ref, NavLayout current) {
   );
 }
 
+/// Menu template chosen in Admin Settings → Menu & Appearance: 'rail' (slim icon rail
+/// for the vertical menu) or 'classic' (everything as before). Defaults to classic.
+final menuTemplateProvider = FutureProvider<String>((ref) async {
+  final org = ref.watch(currentUserProvider)?.orgId;
+  if (org == null) return 'classic';
+  try {
+    final r = await Supabase.instance.client.from('app_config').select('value')
+        .eq('org_id', org).eq('key', 'org.menu_rail').filter('branch_id', 'is', null).limit(1);
+    final on = (r as List).isNotEmpty && '${r.first['value']}'.trim() == 'true';
+    return on ? 'rail' : 'classic';
+  } catch (_) {
+    return 'classic';
+  }
+});
+
+/// Which module's panel is open beside the icon rail (its label), or null.
+final railOpenProvider = StateProvider<String?>((ref) => null);
+
 /// The org's clock format (Admin Settings → 24-hour time), read once per org.
 final orgTimeFormatProvider = FutureProvider<bool>((ref) async {
   final org = ref.watch(currentUserProvider)?.orgId;
@@ -1365,7 +1384,8 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     final auth = ref.watch(authControllerProvider);
     // Times everywhere follow the org's clock format, so read it first.
     final timeFmt = ref.watch(orgTimeFormatProvider);
-    if (auth.isLoading || (timeFmt.isLoading && !timeFmt.hasValue)) {
+    final menuTpl = ref.watch(menuTemplateProvider); // so the menu doesn't flash classic → rail on load
+    if (auth.isLoading || (timeFmt.isLoading && !timeFmt.hasValue) || (menuTpl.isLoading && !menuTpl.hasValue)) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final user = auth.valueOrNull;
@@ -1431,6 +1451,28 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
     }
 
     final layout = ref.watch(navLayoutProvider);
+    final railOn = ref.watch(menuTemplateProvider).valueOrNull == 'rail';
+    if (layout == NavLayout.side && railOn) {
+      return Scaffold(
+        body: Stack(children: [
+          Row(children: [
+            _RailNav(user: user),
+            Expanded(child: Column(children: [
+              _RailTopBar(user: user),
+              const OfflineBanner(), const TrialBanner(),
+              Expanded(child: _withScreenGear(widget.child)),
+            ])),
+          ]),
+          _RailFlyout(user: user),
+          const GlobalJobAlert(),
+          const GlobalTransferAlert(), const GlobalPoRejectAlert(), const GlobalSosAlert(), const UserRemindersEngine(),
+          const GlobalBadgeSync(), const FloatingAlertsHost(),
+          const FirstLoginTour(),
+          const StationMaster(),
+          const SupportButtons(),
+        ]),
+      );
+    }
     if (layout == NavLayout.side) {
       return Scaffold(
         body: Stack(children: [
@@ -2939,7 +2981,17 @@ class _SideNav extends ConsumerWidget {
 
 // ─── Nav helpers ──────────────────────────────────────────────────────────────
 
-Widget _navButton(BuildContext context, String label, IconData icon, String path, String location, {int badge = 0}) {
+Widget _navButton(BuildContext context, String label, IconData icon, String path, String location, {int badge = 0}) =>
+    _NavBtn(label: label, icon: icon, path: path, location: location, badge: badge);
+
+class _NavBtn extends StatelessWidget {
+  final String label, path, location;
+  final IconData icon;
+  final int badge;
+  const _NavBtn({required this.label, required this.icon, required this.path, required this.location, this.badge = 0});
+
+  @override
+  Widget build(BuildContext context) {
   final isActive = location == path || location.startsWith('$path/');
   return InkWell(
     onTap: () => GoRouter.of(context).go(path),
@@ -2975,6 +3027,7 @@ Widget _navButton(BuildContext context, String label, IconData icon, String path
       ]),
     ),
   );
+  }
 }
 
 Widget _navMenu(
@@ -3403,4 +3456,245 @@ String get webVersionLabel {
     if (no.isNotEmpty) 'Version $no',
     if (at.isNotEmpty) 'Built $built',
   ].join('  ·  ');
+}
+
+
+// ─── Icon-rail menu template ────────────────────────────────────────────────
+// Same items, permissions and counters as every other menu: the rail is fed by
+// _buildNavItems, so nothing about access control is duplicated here.
+
+class _RailEntry {
+  final String label;
+  final IconData icon;
+  final List<String> paths;
+  final List<Widget> items;
+  final int badge;
+  final String? path; // single-screen entry (no panel)
+  const _RailEntry(this.label, this.icon, this.paths, this.items, this.badge, this.path);
+}
+
+List<_RailEntry> _railEntries(List<Widget> navItems) {
+  final out = <_RailEntry>[];
+  for (final w in navItems) {
+    if (w is _HoverNavMenu) {
+      out.add(_RailEntry(w.label, w.icon, w.activePaths, w.items, w.badge, null));
+    } else if (w is _NavBtn) {
+      out.add(_RailEntry(w.label, w.icon, [w.path], const [], w.badge, w.path));
+    }
+  }
+  return out;
+}
+
+const double _kRailWidth = 76;
+
+String _railShort(String l) => const {
+      'Manufacturing': 'Mfg', 'Intelligence': 'Intel', 'Operations': 'Ops', 'Financials': 'Finance',
+      'Organizations': 'Orgs', 'Subscriptions': 'Plans', 'Lead Generation': 'Leads', 'Account Linking': 'Linking',
+      'Logistics': 'Logistics', 'Dispatch Dashboard': 'Dispatch', 'Dispatch Orders': 'Orders', 'Logistics Reports': 'Reports',
+    }[l] ?? l;
+
+class _RailNav extends ConsumerWidget {
+  final WebUser? user;
+  const _RailNav({this.user});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final location = GoRouterState.of(context).matchedLocation;
+    final entries = _railEntries(_buildNavItems(context, ref, user, location));
+    final open = ref.watch(railOpenProvider);
+    return Container(
+      width: _kRailWidth,
+      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(right: BorderSide(color: Colors.white12))),
+      child: Column(children: [
+        const SizedBox(height: 10),
+        Tooltip(
+          message: 'Go to Dashboard',
+          child: InkWell(
+            onTap: () { ref.read(railOpenProvider.notifier).state = null; GoRouter.of(context).go('/dashboard'); },
+            borderRadius: BorderRadius.circular(8),
+            child: const Padding(padding: EdgeInsets.all(4), child: BrandLogo(size: 32)),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 14), color: Colors.white12),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+            children: [
+              for (final e in entries)
+                _RailItem(
+                  entry: e,
+                  active: e.paths.any((p) => location == p || location.startsWith('$p/')),
+                  open: open == e.label,
+                  onTap: () {
+                    final n = ref.read(railOpenProvider.notifier);
+                    if (e.path != null) { n.state = null; GoRouter.of(context).go(e.path!); return; }
+                    n.state = n.state == e.label ? null : e.label;
+                  },
+                  onHover: () {
+                    // While a panel is open, hovering another module switches to it.
+                    final n = ref.read(railOpenProvider.notifier);
+                    if (n.state != null && e.path == null && n.state != e.label) n.state = e.label;
+                  },
+                ),
+            ],
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _RailItem extends StatelessWidget {
+  final _RailEntry entry;
+  final bool active, open;
+  final VoidCallback onTap, onHover;
+  const _RailItem({required this.entry, required this.active, required this.open, required this.onTap, required this.onHover});
+
+  @override
+  Widget build(BuildContext context) {
+    final hi = active || open;
+    return MouseRegion(
+      onEnter: (_) => onHover(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          hoverColor: Colors.white10,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            decoration: BoxDecoration(
+              color: active ? AppTheme.primary : (open ? Colors.white.withOpacity(0.12) : null),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Stack(clipBehavior: Clip.none, children: [
+              Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(entry.icon, size: 22, color: hi ? Colors.white : AppTheme.sidebarText),
+                const SizedBox(height: 3),
+                SizedBox(
+                  width: double.infinity,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(_railShort(entry.label), maxLines: 1,
+                        style: TextStyle(fontSize: 10.5, fontWeight: hi ? FontWeight.w700 : FontWeight.w500,
+                            color: hi ? Colors.white : AppTheme.sidebarText)),
+                  ),
+                ),
+              ]),
+              if (entry.badge > 0)
+                Positioned(
+                  top: -2, right: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(color: AppTheme.danger, borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: AppTheme.sidebar, width: 1.5)),
+                    child: Text(entry.badge > 99 ? '99+' : '${entry.badge}',
+                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Slim bar above the page when the icon rail is on: organisation, search,
+/// menu switch, branch, attendance, notifications and the user menu.
+class _RailTopBar extends ConsumerWidget {
+  final WebUser? user;
+  const _RailTopBar({this.user});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final modules = ref.watch(orgModulesProvider).valueOrNull ?? {};
+    final show = _showFn(ref, user);
+    return Container(
+      height: 48,
+      decoration: const BoxDecoration(color: AppTheme.sidebar, border: Border(bottom: BorderSide(color: Colors.white12))),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        if ((user?.orgName ?? '').isNotEmpty) const _OrgSwitcher(),
+        const Spacer(),
+        _searchButton(context, user, show),
+        _navLayoutToggle(ref, NavLayout.side),
+        const SizedBox(width: 4),
+        _branchSelector(ref, modules),
+        Container(width: 1, height: 26, color: Colors.white12),
+        const WebAttendanceButton(), const NotificationBell(), _userMenu(context, ref, user, const Offset(0, 48)),
+      ]),
+    );
+  }
+}
+
+/// The panel that opens beside the rail with the chosen module's screens.
+class _RailFlyout extends ConsumerStatefulWidget {
+  final WebUser? user;
+  const _RailFlyout({this.user});
+  @override
+  ConsumerState<_RailFlyout> createState() => _RailFlyoutState();
+}
+
+class _RailFlyoutState extends ConsumerState<_RailFlyout> {
+  String? _lastLoc;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = ref.watch(railOpenProvider);
+    final location = GoRouterState.of(context).matchedLocation;
+    // Close after navigating to another screen.
+    if (_lastLoc != null && _lastLoc != location && open != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(railOpenProvider.notifier).state = null;
+      });
+    }
+    _lastLoc = location;
+    if (open == null) return const SizedBox.shrink();
+    final entries = _railEntries(_buildNavItems(context, ref, widget.user, location));
+    final idx = entries.indexWhere((e) => e.label == open);
+    if (idx < 0) return const SizedBox.shrink();
+    final e = entries[idx];
+    void close() => ref.read(railOpenProvider.notifier).state = null;
+    return Positioned.fill(
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        child: Focus(
+          autofocus: true,
+          child: Stack(children: [
+            Positioned.fill(
+              child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: close, child: const SizedBox.expand()),
+            ),
+            Positioned(
+              left: _kRailWidth, top: 0, bottom: 0, width: 268,
+              child: Material(
+                color: AppTheme.sidebarPanel,
+                elevation: 14,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
+                    child: Row(children: [
+                      Icon(e.icon, size: 18, color: Colors.white70),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(e.label, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700))),
+                      InkWell(onTap: close, borderRadius: BorderRadius.circular(6),
+                          child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 18, color: Colors.white54))),
+                    ]),
+                  ),
+                  const Divider(height: 1, color: Colors.white12),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: e.items),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
 }
