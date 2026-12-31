@@ -63,6 +63,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
   String _q = '';
   bool _onlyCombined = false; // the "Combined summary" pill
   bool _openedLink = false;
+  DateTime? _month = DateTime(DateTime.now().year, DateTime.now().month); // month filter; null = all months
   bool _showNothing = false; // pending claims whose every day is already approved ("Nothing to claim") are hidden unless this is on
 
   String? get _org => ref.read(currentUserProvider)?.orgId;
@@ -249,8 +250,44 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
   /// A pending claim whose every day is already approved on another claim — the pill says "Nothing to claim".
   bool _nothingToClaim(Map c) => c['status'] == 'pending' && _paidElsewhere(c).isNotEmpty && _unpaidKm(c) <= 0.0001;
 
+  /// Claims whose period touches the selected month (all claims when "All months").
+  List<Map<String, dynamic>> get _inMonth {
+    final m = _month;
+    if (m == null) return _claims;
+    final start = DateTime(m.year, m.month);
+    final end = DateTime(m.year, m.month + 1).subtract(const Duration(milliseconds: 1));
+    return _claims.where((c) {
+      final a = DateTime.tryParse('${c['date_from'] ?? ''}') ?? DateTime.tryParse('${c['date_to'] ?? ''}') ?? DateTime.tryParse('${c['created_at'] ?? ''}')?.toLocal();
+      final b = DateTime.tryParse('${c['date_to'] ?? ''}') ?? a;
+      if (a == null || b == null) return true;
+      return !a.isAfter(end) && !b.isBefore(start);
+    }).toList();
+  }
+
+  Widget _monthPicker() {
+    final now = DateTime.now();
+    final months = [for (var i = 0; i < 18; i++) DateTime(now.year, now.month - i)];
+    if (_month != null && !months.any((x) => x.year == _month!.year && x.month == _month!.month)) months.add(_month!);
+    return DropdownButtonHideUnderline(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
+        child: DropdownButton<DateTime?>(
+          value: _month == null ? null : months.firstWhere((x) => x.year == _month!.year && x.month == _month!.month),
+          icon: const Icon(Icons.expand_more, size: 18),
+          style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+          items: [
+            for (final m in months) DropdownMenuItem<DateTime?>(value: m, child: Text(DateFormat('MMMM yyyy').format(m))),
+            const DropdownMenuItem<DateTime?>(value: null, child: Text('All months')),
+          ],
+          onChanged: (v) => setState(() => _month = v),
+        ),
+      ),
+    );
+  }
+
   List<Map<String, dynamic>> get _shown {
-    final l = claimsShown(claims: _claims, tab: _tab, query: _q, onlyCombined: _onlyCombined);
+    final l = claimsShown(claims: _inMonth, tab: _tab, query: _q, onlyCombined: _onlyCombined);
     return _showNothing ? l : l.where((c) => !_nothingToClaim(c)).toList();
   }
 
@@ -321,7 +358,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 900;
     // Counts match the sidebar badge: a pending claim with "Nothing to claim" is not a pendency.
-    int n(String s) => _claims.where((c) => c['status'] == s && !(s == 'pending' && _nothingToClaim(c))).length;
+    int n(String s) => _inMonth.where((c) => c['status'] == s && !(s == 'pending' && _nothingToClaim(c))).length;
     final now = DateTime.now();
     final paidMonth = _claims
         .where((c) {
@@ -362,7 +399,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
               padding: const EdgeInsets.only(left: 6),
               child: FilterChip(
                 avatar: const Icon(Icons.layers_outlined, size: 16),
-                label: Text('Combined summary (${combinedCount(claims: _claims, tab: _tab, query: _q)})'),
+                label: Text('Combined summary (${combinedCount(claims: _inMonth, tab: _tab, query: _q)})'),
                 selected: _onlyCombined,
                 onSelected: (v) => setState(() => _onlyCombined = v),
               ),
@@ -371,6 +408,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
         ),
         const SizedBox(height: 10),
         Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        _monthPicker(),
         SizedBox(
           width: 260,
           child: TextField(
@@ -381,7 +419,7 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
         // Pending lines that say "Nothing to claim" (all their days were approved elsewhere).
         FilterChip(
           avatar: Icon(_showNothing ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 16),
-          label: Text('Show "Nothing to claim" (${_claims.where(_nothingToClaim).length})'),
+          label: Text('Show "Nothing to claim" (${_inMonth.where(_nothingToClaim).length})'),
           selected: _showNothing,
           onSelected: (v) => setState(() => _showNothing = v),
         ),
@@ -395,7 +433,9 @@ class _ReimbursementsScreenState extends ConsumerState<ReimbursementsScreen> {
                   : list.isEmpty
                       ? Center(
                           child: Text(
-                            _claims.isEmpty
+                            _inMonth.isEmpty && _claims.isNotEmpty
+                                ? 'No claims in this month. Pick another month or "All months".'
+                                : _claims.isEmpty
                                 ? 'No trip summaries yet. They appear here when a driver or salesperson generates one\n'
                                     '(Admin Settings → Reimbursement approvals must be on).'
                                 : 'Nothing here.',
