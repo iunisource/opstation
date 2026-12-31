@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/layout/main_layout.dart';
@@ -22,6 +23,13 @@ class _ErpBranchesScreenState extends ConsumerState<ErpBranchesScreen> {
   void initState() {
     super.initState();
     _load();
+    // Arriving from the branch dropdown's "Add new branch": open the form at once.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        if (GoRouterState.of(context).uri.queryParameters['add'] == '1') _showDialog(context, null);
+      } catch (_) {}
+    });
   }
 
   Future<void> _load() async {
@@ -234,6 +242,7 @@ class _ErpBranchesScreenState extends ConsumerState<ErpBranchesScreen> {
                 }
                 if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
                 _showSnack(branch == null ? 'Branch added' : 'Branch updated');
+                ref.invalidate(userBranchesProvider);
                 _load();
               } catch (e) {
                 if (context.mounted) {

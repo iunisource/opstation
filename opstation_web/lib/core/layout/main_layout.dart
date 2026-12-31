@@ -2111,6 +2111,10 @@ Widget _branchSelector(WidgetRef ref, Set<String> modules) {
           final branches = ref.watch(userBranchesProvider).valueOrNull ?? [];
           final selected = ref.watch(selectedBranchProvider);
           if (branches.isEmpty) return const SizedBox.shrink();
+          final role = ref.watch(currentUserProvider)?.role;
+          final canAddBranch = role == WebUserRole.admin ||
+              role == WebUserRole.masterAdmin ||
+              role == WebUserRole.superAdmin;
 
           // The selected branch must belong to the CURRENT org. Previously this
           // only restored when nothing was selected, so switching org left the
@@ -2153,16 +2157,32 @@ Widget _branchSelector(WidgetRef ref, Set<String> modules) {
                 dropdownColor: AppTheme.sidebarPanel,
                 icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white54, size: 14),
                 isDense: true,
-                items: branches.map((b) => DropdownMenuItem<String>(
-                  value: b['id'] as String,
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.store_outlined, color: Colors.white70, size: 13),
-                    const SizedBox(width: 6),
-                    Text(b['name'] as String, style: const TextStyle(color: Colors.white, fontSize: 12)),
-                  ]),
-                )).toList(),
+                items: [
+                  ...branches.map((b) => DropdownMenuItem<String>(
+                    value: b['id'] as String,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.store_outlined, color: Colors.white70, size: 13),
+                      const SizedBox(width: 6),
+                      Text(b['name'] as String, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                    ]),
+                  )),
+                  // Admins only: jump straight to adding a branch.
+                  if (canAddBranch)
+                    const DropdownMenuItem<String>(
+                      value: '__add_branch__',
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.add_circle_outline, color: Color(0xFF93C5FD), size: 14),
+                        SizedBox(width: 6),
+                        Text('Add new branch', style: TextStyle(color: Color(0xFF93C5FD), fontSize: 12, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                ],
                 onChanged: (id) {
                   if (id == null) return;
+                  if (id == '__add_branch__') {
+                    if (canAddBranch) GoRouter.of(ctx).go('/erp/branches?add=1');
+                    return;
+                  }
                   final branch = branches.firstWhere((b) => b['id'] == id);
                   ref.read(selectedBranchProvider.notifier).state = branch;
                   html.window.localStorage['op_selected_branch_id'] = id;
