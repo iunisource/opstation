@@ -192,29 +192,52 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
   void _onChanged(String raw) {
     _debounce?.cancel();
     final q = raw.replaceAll(RegExp(r'[%,()]'), ' ').trim();
-    _debounce = Timer(const Duration(milliseconds: 280), () => _search(q));
+    // Short wait so fast typists don't fire a search per letter; a repeat of an earlier query is instant.
+    _debounce = Timer(Duration(milliseconds: _cache.containsKey(q) ? 0 : 140), () => _search(q));
   }
 
+  int _gen = 0;
+  final Map<String, List<MapEntry<_Cat, List<_Hit>>>> _cache = {};
+
   Future<void> _search(String q) async {
+    final gen = ++_gen;
     setState(() { _q = q; });
     if (q.length < 2) { setState(() { _results.clear(); _loading = false; }); return; }
+    final cached = _cache[q];
+    if (cached != null) { setState(() { _results..clear()..addAll(cached); _loading = false; }); return; }
     setState(() => _loading = true);
 
     final active = _cats.where((c) => c.permRoutes.any(widget.can)).toList();
-    final quick = Future.wait(active.map((c) async {
-      try { return await c.run(q, _navFor(c)); } catch (_) { return <_Hit>[]; }
-    }));
-    final docs = _searchDocs(q);
-    final lists = await quick;
-    final docHits = await docs;
+    final quick = <int, List<_Hit>>{};
+    var docHits = <MapEntry<_Cat, List<_Hit>>>[];
+    var pending = active.length + 1;
 
-    if (!mounted || _q != q) return;
-    final out = <MapEntry<_Cat, List<_Hit>>>[];
-    for (var i = 0; i < active.length; i++) {
-      if (lists[i].isNotEmpty) out.add(MapEntry(active[i], lists[i]));
+    // Show whatever has arrived so far; the slow "search inside documents" part joins later.
+    void publish() {
+      if (!mounted || gen != _gen) return;
+      final out = <MapEntry<_Cat, List<_Hit>>>[];
+      for (var i = 0; i < active.length; i++) {
+        final h = quick[i];
+        if (h != null && h.isNotEmpty) out.add(MapEntry(active[i], h));
+      }
+      out.addAll(docHits);
+      if (pending == 0) _cache[q] = out;
+      setState(() { _results..clear()..addAll(out); _loading = pending > 0; });
     }
-    out.addAll(docHits);
-    setState(() { _results..clear()..addAll(out); _loading = false; });
+
+    for (var i = 0; i < active.length; i++) {
+      final c = active[i];
+      () async {
+        try { quick[i] = await c.run(q, _navFor(c)); } catch (_) { quick[i] = <_Hit>[]; }
+        pending--;
+        publish();
+      }();
+    }
+    () async {
+      try { docHits = await _searchDocs(q); } catch (_) {}
+      pending--;
+      publish();
+    }();
   }
 
   void _go(String route) { Navigator.of(context).pop(); context.go(route); }
