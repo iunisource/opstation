@@ -476,7 +476,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
 
   Widget _customerTable(List<Map<String, dynamic>> rows) {
     return HScrollOnNarrow(minWidth: 640, child: ListView(padding: const EdgeInsets.all(16), children: [
-      _tableHeader(const ['Customer', 'DOs', 'Products', 'Qty', 'FOC'], const [4, 1, 1, 2, 1]),
+      _tableHeader(const ['Customer', 'DOs', 'Products', 'Qty', 'FOC'], const [4, 1, 1, 2, 1], right: const {1, 2, 3, 4}),
       ...rows.map((r) => _row([
             _cell('${r['name']}', flex: 4, sub: '${r['code']}'),
             _cell('${r['dos']}', flex: 1, right: true),
@@ -489,7 +489,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
 
   Widget _productTable(List<Map<String, dynamic>> rows) {
     return HScrollOnNarrow(minWidth: 680, child: ListView(padding: const EdgeInsets.all(16), children: [
-      _tableHeader(const ['Product', 'SKU', 'UOM', 'Qty', 'FOC', 'Cust.'], const [5, 2, 1, 2, 1, 1]),
+      _tableHeader(const ['Product', 'SKU', 'UOM', 'Qty', 'FOC', 'Cust.'], const [5, 2, 1, 2, 1, 1], right: const {3, 4, 5}),
       ...rows.map((r) => _row([
             _cell('${r['name']}', flex: 5),
             _cell('${r['sku']}', flex: 2),
@@ -507,7 +507,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
       return dt != null ? DateFormat('dd/MM/yyyy').format(dt) : d;
     }
     return HScrollOnNarrow(minWidth: 900, child: ListView(padding: const EdgeInsets.all(16), children: [
-      _tableHeader(const ['DO No', 'Date', 'Party', 'Product', 'SKU', 'Qty', 'Branch'], const [2, 2, 4, 5, 2, 2, 2]),
+      _tableHeader(const ['DO No', 'Date', 'Party', 'Product', 'SKU', 'Qty', 'Branch'], const [2, 2, 4, 5, 2, 2, 2], right: const {5}),
       ...rows.map((r) => _row([
             _cell('${r['voucher_number']}', flex: 2, bold: true),
             _cell(fmtDate('${r['date']}'), flex: 2),
@@ -520,13 +520,13 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
     ]));
   }
 
-  Widget _tableHeader(List<String> labels, List<int> flexes) {
+  Widget _tableHeader(List<String> labels, List<int> flexes, {Set<int> right = const {}}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(color: AppTheme.background, borderRadius: BorderRadius.circular(6)),
       child: Row(children: [
         for (var i = 0; i < labels.length; i++)
-          Expanded(flex: flexes[i], child: Text(labels[i], textAlign: i >= 3 ? TextAlign.right : TextAlign.left, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary))),
+          Expanded(flex: flexes[i], child: Padding(padding: EdgeInsets.only(right: right.contains(i) ? 16 : 0), child: Text(labels[i], textAlign: right.contains(i) ? TextAlign.right : TextAlign.left, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)))),
       ]),
     );
   }
@@ -540,10 +540,13 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
   Widget _cell(String text, {int flex = 1, bool right = false, bool bold = false, String? sub}) {
     return Expanded(
       flex: flex,
-      child: Column(crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
-        Text(text, style: TextStyle(fontSize: 13, fontWeight: bold ? FontWeight.w700 : FontWeight.w400)),
-        if (sub != null && sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
-      ]),
+      child: Padding(
+        padding: EdgeInsets.only(right: right ? 16 : 0),
+        child: Column(crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
+          Text(text, style: TextStyle(fontSize: 13, fontWeight: bold ? FontWeight.w700 : FontWeight.w400)),
+          if (sub != null && sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+        ]),
+      ),
     );
   }
 }
