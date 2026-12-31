@@ -1553,7 +1553,14 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       return Scaffold(
         body: Stack(children: [
           Column(children: [
-            _SimpleTopBar(user: user, leading: const BrandLogo(size: 30)),
+            _SimpleTopBar(user: user, leading: Tooltip(
+              message: 'Go to Dashboard',
+              child: InkWell(
+                onTap: () { ref.read(railOpenProvider.notifier).state = null; GoRouter.of(context).go('/dashboard'); },
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(padding: EdgeInsets.all(2), child: BrandLogo(size: 30)),
+              ),
+            )),
             const OfflineBanner(), const TrialBanner(),
             Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 76), child: _withScreenGear(widget.child))),
           ]),
@@ -2455,6 +2462,14 @@ Widget _userMenu(BuildContext context, WidgetRef ref, WebUser? user, Offset offs
                 ]),
               ),
             ..._sosMenuItems(ref, user),
+            PopupMenuItem(
+              value: 'menu_colors',
+              child: Row(children: [
+                Icon(Icons.palette_outlined, size: 15, color: AppTheme.menuIcon),
+                const SizedBox(width: 8),
+                Text('Menu colours', style: TextStyle(color: AppTheme.menuDim, fontSize: 13)),
+              ]),
+            ),
             PopupMenuItem(
               value: 'menu_style',
               child: Row(children: [
@@ -3831,7 +3846,6 @@ class _RailFlyoutState extends ConsumerState<_RailFlyout> {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
         child: Focus(
-          autofocus: true,
           child: Stack(children: [
             Positioned.fill(
               child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: close, child: const SizedBox.expand()),
@@ -3841,25 +3855,7 @@ class _RailFlyoutState extends ConsumerState<_RailFlyout> {
               child: Material(
                 color: AppTheme.sidebarPanel,
                 elevation: 14,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
-                    child: Row(children: [
-                      Icon(e.icon, size: 18, color: AppTheme.menuIconDim),
-                      const SizedBox(width: 10),
-                      Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 15, fontWeight: FontWeight.w700))),
-                      InkWell(onTap: close, borderRadius: BorderRadius.circular(6),
-                          child: Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 18, color: AppTheme.menuIconFaint))),
-                    ]),
-                  ),
-                  Divider(height: 1, color: AppTheme.menuLine),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: e.items),
-                    ),
-                  ),
-                ]),
+                child: _DockPanel(key: ValueKey(e.label), entry: e, onClose: close),
               ),
             ),
           ]),
