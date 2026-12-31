@@ -294,18 +294,29 @@ class _ErpCollectionReportScreenState extends ConsumerState<ErpCollectionReportS
       child: LayoutBuilder(builder: (context, cons) {
         final narrow = cons.maxWidth < 760;
         final pad = narrow ? 12.0 : 24.0;
+        // Phone: header and filters scroll away with the page instead of pinning ~80% of the screen.
+        final top = [_header(pad, narrow), _filterBar(pad)];
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _header(pad, narrow),
-          _filterBar(pad),
+          if (!narrow) ...top,
           Expanded(
             child: !_loaded
-                ? Center(child: _loading
-                    ? const CircularProgressIndicator()
-                    : const Text('Pick a period to see collections', style: TextStyle(color: AppTheme.textSecondary)))
+                ? (narrow
+                    ? SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        ...top,
+                        const SizedBox(height: 40),
+                        Center(child: _loading
+                            ? const CircularProgressIndicator()
+                            : const Text('Pick a period to see collections', style: TextStyle(color: AppTheme.textSecondary))),
+                      ]))
+                    : Center(child: _loading
+                        ? const CircularProgressIndicator()
+                        : const Text('Pick a period to see collections', style: TextStyle(color: AppTheme.textSecondary))))
                 : Stack(children: [
                     SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(pad, 8, pad, 32),
+                      padding: EdgeInsets.fromLTRB(narrow ? 0 : pad, 8, narrow ? 0 : pad, 32),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (narrow) ...top,
+                        Padding(padding: EdgeInsets.symmetric(horizontal: narrow ? pad : 0), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         _kpis(rows, narrow),
                         const SizedBox(height: 16),
                         if (narrow) ...[
@@ -327,6 +338,7 @@ class _ErpCollectionReportScreenState extends ConsumerState<ErpCollectionReportS
                           'belongs to; field collections to the salesperson who logged the visit.',
                           style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.5),
                         ),
+                        ])),
                       ]),
                     ),
                     if (_loading)
@@ -1192,6 +1204,18 @@ A positive gap means cash was reported in the market but has not been booked yet
 <div class="foot"><span>Opstation ERP · Collection Report</span><span>Printed $gen</span></div>
 </body></html>''';
 
+    final ua = html.window.navigator.userAgent.toLowerCase();
+    if (ua.contains('android') || ua.contains('iphone') || ua.contains('ipad') || ua.contains('mobile')) {
+      // Phones cannot print from a hidden frame: open the report as its own page, which
+      // opens the phone's print / save-as-PDF sheet.
+      final withPrint = doc.replaceFirst('</body>',
+          '<script>window.onload=function(){setTimeout(function(){try{window.print();}catch(e){}},500);};</script></body>');
+      final url = html.Url.createObjectUrlFromBlob(html.Blob([withPrint], 'text/html;charset=utf-8'));
+      final w = html.window.open(url, '_blank');
+      // ignore: unnecessary_null_comparison
+      if (w == null) html.window.location.href = url;
+      return;
+    }
     try {
       html.document.getElementById('ops-print-frame')?.remove();
       final frame = html.IFrameElement()
