@@ -1340,9 +1340,11 @@ final userMenuPickProvider = FutureProvider<String>((ref) async {
 /// The menu style in effect: the person's own pick, else the organization default
 /// (Admin Settings → Alternative menu template), else classic.
 final menuTemplateProvider = FutureProvider<String>((ref) async {
-  final pick = await ref.watch(userMenuPickProvider.future);
+  // Everything watched up front (only the org id, so it re-reads on an org switch and nothing else).
+  final org = ref.watch(currentUserProvider.select((u) => u?.orgId));
+  final pickAsync = ref.watch(userMenuPickProvider);
+  final String pick = pickAsync.valueOrNull ?? (await ref.read(userMenuPickProvider.future));
   if (pick != 'default') return pick;
-  final org = ref.watch(currentUserProvider)?.orgId;
   if (org == null) return 'classic';
   try {
     final r = await Supabase.instance.client.from('app_config').select('key, value')
@@ -1361,7 +1363,7 @@ final menuTemplateProvider = FutureProvider<String>((ref) async {
 
 /// A person's own menu colours (hex without #), or nulls for the standard navy. Table user_theme_prefs.
 final menuColorsProvider = FutureProvider<Map<String, String?>>((ref) async {
-  ref.watch(currentUserProvider)?.id; // reload when a different person signs in
+  ref.watch(currentUserProvider.select((u) => u?.id)); // reload when a different person signs in
   final uid = Supabase.instance.client.auth.currentUser?.id;
   if (uid == null) return const {};
   try {
