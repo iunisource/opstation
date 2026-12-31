@@ -4,7 +4,6 @@ import '../../features/fleet/fleet_common.dart' show fleetDueCountProvider, flee
 import '../../features/erp/widgets/voucher_remarks_panel.dart' show kRemarkPendencyStart;
 import '../../features/erp/services/inventory_integrity_data.dart';
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:html' as html;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
@@ -4410,50 +4409,25 @@ class _DockBar extends ConsumerStatefulWidget {
 
 class _DockBarState extends ConsumerState<_DockBar> {
   String? _lastLoc;
-  final _hx = ValueNotifier<double?>(null); // pointer position along the dock, for the magnify effect
-
-  @override
-  void dispose() { _hx.dispose(); super.dispose(); }
-
-  /// Icons grow as the pointer nears them (strongest under it), like a Mac dock.
   Widget _dockRow(List<_RailEntry> entries, String location, String? open, bool fits) {
-    const w = 74.0, reach = 120.0, peak = 0.45;
-    double scaleFor(int i, double? hx) {
-      if (hx == null) return 1;
-      final d = (hx - (i * w + w / 2)).abs();
-      if (d >= reach) return 1;
-      return 1 + peak * (0.5 + 0.5 * math.cos(math.pi * d / reach));
-    }
-    final row = MouseRegion(
-      onHover: (ev) => _hx.value = ev.localPosition.dx,
-      onExit: (_) => _hx.value = null,
-      child: ValueListenableBuilder<double?>(
-        valueListenable: _hx,
-        builder: (context, hx, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-          for (var i = 0; i < entries.length; i++)
-            SizedBox(
-              width: w,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(end: fits ? scaleFor(i, hx) : 1),
-                duration: const Duration(milliseconds: 90),
-                curve: Curves.easeOut,
-                builder: (_, sc, child) => Transform.scale(scale: sc, alignment: Alignment.bottomCenter, child: child),
-                child: _RailItem(
-                  entry: entries[i],
-                  active: _entryActive(entries[i], location),
-                  open: open == entries[i].label,
-                  onHover: () {},
-                  onTap: () {
-                    final n = ref.read(railOpenProvider.notifier);
-                    if (entries[i].path != null) { n.state = null; GoRouter.of(context).go(entries[i].path!); return; }
-                    n.state = n.state == entries[i].label ? null : entries[i].label;
-                  },
-                ),
-              ),
-            ),
-        ]),
-      ),
-    );
+    const w = 74.0;
+    final row = Row(mainAxisSize: MainAxisSize.min, children: [
+      for (final e in entries)
+        SizedBox(
+          width: w,
+          child: _RailItem(
+            entry: e,
+            active: _entryActive(e, location),
+            open: open == e.label,
+            onHover: () {},
+            onTap: () {
+              final n = ref.read(railOpenProvider.notifier);
+              if (e.path != null) { n.state = null; GoRouter.of(context).go(e.path!); return; }
+              n.state = n.state == e.label ? null : e.label;
+            },
+          ),
+        ),
+    ]);
     return fits ? row : SingleChildScrollView(scrollDirection: Axis.horizontal, child: row);
   }
   @override
