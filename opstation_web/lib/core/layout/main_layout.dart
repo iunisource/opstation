@@ -3992,7 +3992,6 @@ class _LaunchOverlay extends ConsumerStatefulWidget {
 
 class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
   String? _lastLoc;
-  String _q = '';
 
   @override
   Widget build(BuildContext context) {
@@ -4012,12 +4011,10 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
     void close() {
       ref.read(launchOpenProvider.notifier).state = false;
       ref.read(launchGroupProvider.notifier).state = null;
-      setState(() => _q = '');
     }
 
     final entries = _railEntries(_buildNavItems(context, ref, widget.user, location));
     final g = group == null ? null : entries.where((e) => e.label == group).firstOrNull;
-    final shown = entries.where((e) => _q.isEmpty || e.label.toLowerCase().contains(_q.toLowerCase())).toList();
     final narrow = MediaQuery.of(context).size.width < 900;
 
     return Positioned.fill(
@@ -4044,7 +4041,7 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
                       elevation: 18,
                       borderRadius: BorderRadius.circular(16),
                       clipBehavior: Clip.antiAlias,
-                      child: g != null ? _group(g, close) : _grid(shown, location, close),
+                      child: g != null ? _group(g, close) : _grid(entries, location, close),
                     ),
                   ),
                 ),
@@ -4056,42 +4053,25 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
     );
   }
 
-  Widget _grid(List<_RailEntry> shown, String location, VoidCallback close) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-        child: TextField(
-          autofocus: true,
-          onChanged: (v) => setState(() => _q = v),
-          style: TextStyle(color: AppTheme.menuInk, fontSize: 14),
-          decoration: InputDecoration(
-            hintText: 'Find a module',
-            hintStyle: TextStyle(color: AppTheme.menuFaint),
-            prefixIcon: Icon(Icons.search, color: AppTheme.menuIconFaint, size: 20),
-            isDense: true, filled: true, fillColor: AppTheme.menuInk.withOpacity(0.07),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-          ),
-        ),
+  Widget _grid(List<_RailEntry> entries, String location, VoidCallback close) {
+    return _MenuFinder(
+      entries: entries, location: location, onClose: close, hint: 'Find a module or screen  (↑ ↓ Tab, Enter)',
+      pad: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+      normal: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 22),
+        child: Wrap(spacing: 12, runSpacing: 12, children: [
+          for (final e in entries)
+            _LaunchTile(
+              entry: e,
+              active: e.paths.any((p) => location == p || location.startsWith('$p/')),
+              onTap: () {
+                if (e.path != null) { close(); GoRouter.of(context).go(e.path!); return; }
+                ref.read(launchGroupProvider.notifier).state = e.label;
+              },
+            ),
+        ]),
       ),
-      Flexible(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 22),
-          child: shown.isEmpty
-              ? Padding(padding: EdgeInsets.all(30), child: Text('No module matches', style: TextStyle(color: AppTheme.menuFaint)))
-              : Wrap(spacing: 12, runSpacing: 12, children: [
-                  for (final e in shown)
-                    _LaunchTile(
-                      entry: e,
-                      active: e.paths.any((p) => location == p || location.startsWith('$p/')),
-                      onTap: () {
-                        if (e.path != null) { close(); GoRouter.of(context).go(e.path!); return; }
-                        ref.read(launchGroupProvider.notifier).state = e.label;
-                      },
-                    ),
-                ]),
-        ),
-      ),
-    ]);
+    );
   }
 
   Widget _group(_RailEntry g, VoidCallback close) {
@@ -4112,9 +4092,9 @@ class _LaunchOverlayState extends ConsumerState<_LaunchOverlay> {
       ),
       Divider(height: 1, color: AppTheme.menuLine),
       Flexible(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: g.items),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: _DockPanel(key: ValueKey(g.label), entry: g, onClose: close, showHeader: false),
         ),
       ),
     ]);
@@ -4212,22 +4192,11 @@ class _PinnedPanelState extends ConsumerState<_PinnedPanel> {
       width: 232,
       decoration: BoxDecoration(color: AppTheme.sidebarPanel, border: Border(right: BorderSide(color: AppTheme.menuLine))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
-          child: Row(children: [
-            Icon(e.icon, size: 18, color: AppTheme.menuIconDim),
-            const SizedBox(width: 10),
-            Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 15, fontWeight: FontWeight.w700))),
-          ]),
-        ),
-        Divider(height: 1, color: AppTheme.menuLine),
+        // Search box + keyboard (↑ ↓ Tab, Enter) like the dock; focus only when you click into it.
         Expanded(
           child: Material(
             color: Colors.transparent,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: e.items),
-            ),
+            child: _DockPanel(key: ValueKey(e.label), entry: e, autoFocus: false),
           ),
         ),
       ]),
@@ -4346,7 +4315,9 @@ class _DrawerOverlayState extends ConsumerState<_DrawerOverlay> {
                   ),
                   Divider(height: 1, color: AppTheme.menuLine),
                   Expanded(
-                    child: ListView(
+                    child: _MenuFinder(
+                      entries: entries, location: location, onClose: close, hint: 'Find a screen  (↑ ↓ Tab, Enter)',
+                      normal: ListView(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                       children: [
                         for (final e in entries) ...[
@@ -4387,6 +4358,7 @@ class _DrawerOverlayState extends ConsumerState<_DrawerOverlay> {
                             ),
                         ],
                       ],
+                    ),
                     ),
                   ),
                 ]),
@@ -4566,11 +4538,146 @@ class _ScreenTabsBarState extends ConsumerState<_ScreenTabsBar> {
 }
 
 
+/// A search box over ALL screens (every module) with keyboard control: type to filter, ↑ ↓ / Tab to move,
+/// Enter to open. With nothing typed it shows [normal] (the usual module list / grid).
+class _MenuFinder extends StatefulWidget {
+  final List<_RailEntry> entries;
+  final String location, hint;
+  final VoidCallback onClose;
+  final Widget normal;
+  final EdgeInsets pad;
+  const _MenuFinder({required this.entries, required this.location, required this.onClose, required this.normal,
+      this.hint = 'Find a screen', this.pad = const EdgeInsets.fromLTRB(12, 10, 12, 8)});
+  @override
+  State<_MenuFinder> createState() => _MenuFinderState();
+}
+
+class _MenuFinderState extends State<_MenuFinder> {
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  String _q = '';
+  int _sel = 0;
+  List<GlobalKey> _keys = [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _focus.requestFocus(); });
+    Future.delayed(const Duration(milliseconds: 120), () { if (mounted && !_focus.hasFocus) _focus.requestFocus(); });
+  }
+
+  @override
+  void dispose() { _ctrl.dispose(); _focus.dispose(); super.dispose(); }
+
+  List<_MenuItemW> get _leaves {
+    final q = _q.trim();
+    if (q.isEmpty) return const [];
+    final k = q.toLowerCase();
+    final out = <_MenuItemW>[];
+    final seen = <String>{};
+    void add(Iterable<Widget> l) { for (final w in l) { if (w is _MenuItemW && seen.add(w.path)) out.add(w); } }
+    for (final e in widget.entries) {
+      final hit = e.label.toLowerCase().contains(k);
+      if (e.path != null) {
+        if (hit) add([_MenuItemW(label: e.label, icon: e.icon, path: e.path!, location: widget.location)]);
+        continue;
+      }
+      add(_filterMenuItems(e.items, hit ? '' : q)); // a module's name matches → all its screens
+    }
+    return out;
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent ev) {
+    if (ev is KeyUpEvent) return KeyEventResult.ignored;
+    final leaves = _leaves;
+    if (leaves.isEmpty) return KeyEventResult.ignored;
+    final k = ev.logicalKey;
+    int move(int d) => (_sel + d + leaves.length) % leaves.length;
+    if (k == LogicalKeyboardKey.arrowDown || (k == LogicalKeyboardKey.tab && !HardwareKeyboard.instance.isShiftPressed)) {
+      setState(() => _sel = move(1)); _reveal(); return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.tab) {
+      setState(() => _sel = move(-1)); _reveal(); return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      final w = leaves[_sel.clamp(0, leaves.length - 1)];
+      final r = GoRouter.of(context);
+      widget.onClose();
+      r.go(w.path);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _reveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _sel >= _keys.length) return;
+      final c = _keys[_sel].currentContext;
+      if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 80), alignment: 0.5);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final searching = _q.trim().isNotEmpty;
+    final leaves = _leaves;
+    if (_sel >= leaves.length) _sel = 0;
+    if (_keys.length != leaves.length) _keys = List.generate(leaves.length, (_) => GlobalKey());
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: widget.pad,
+        child: Focus(
+          onKeyEvent: _onKey,
+          child: TextField(
+            controller: _ctrl,
+            focusNode: _focus,
+            autofocus: true,
+            onChanged: (v) => setState(() { _q = v; _sel = 0; }),
+            style: TextStyle(color: AppTheme.menuInk, fontSize: 13),
+            decoration: InputDecoration(
+              hintText: widget.hint,
+              hintStyle: TextStyle(color: AppTheme.menuFaint, fontSize: 13),
+              prefixIcon: Icon(Icons.search, size: 17, color: AppTheme.menuIconFaint),
+              suffixIcon: searching
+                  ? IconButton(
+                      icon: Icon(Icons.close, size: 15, color: AppTheme.menuIconFaint),
+                      onPressed: () { _ctrl.clear(); setState(() { _q = ''; _sel = 0; }); })
+                  : null,
+              isDense: true, filled: true, fillColor: AppTheme.menuHover,
+              contentPadding: const EdgeInsets.symmetric(vertical: 9),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide.none),
+            ),
+          ),
+        ),
+      ),
+      Flexible(
+        child: !searching
+            ? widget.normal
+            : leaves.isEmpty
+                ? Padding(padding: const EdgeInsets.all(20), child: Text('No screen matches', style: TextStyle(color: AppTheme.menuFaint, fontSize: 13)))
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      for (var i = 0; i < leaves.length; i++)
+                        KeyedSubtree(
+                          key: _keys[i],
+                          child: i == _sel
+                              ? _MenuItemW(label: leaves[i].label, icon: leaves[i].icon, path: leaves[i].path, location: leaves[i].location, badge: leaves[i].badge, selected: true)
+                              : leaves[i],
+                        ),
+                    ]),
+                  ),
+      ),
+    ]);
+  }
+}
+
 /// The dock's popover: module name, a search box, and the (filtered) screens.
 class _DockPanel extends StatefulWidget {
   final _RailEntry entry;
-  final VoidCallback onClose;
-  const _DockPanel({super.key, required this.entry, required this.onClose});
+  final VoidCallback? onClose; // null: an always-open panel (Pinned), no close button
+  final bool showHeader, autoFocus;
+  const _DockPanel({super.key, required this.entry, this.onClose, this.showHeader = true, this.autoFocus = true});
   @override
   State<_DockPanel> createState() => _DockPanelState();
 }
@@ -4587,6 +4694,7 @@ class _DockPanelState extends State<_DockPanel> {
   void initState() {
     super.initState();
     // Typing right after opening a module goes straight into the search box.
+    if (!widget.autoFocus) return;
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _focus.requestFocus(); });
     Future.delayed(const Duration(milliseconds: 120), () { if (mounted && !_focus.hasFocus) _focus.requestFocus(); });
   }
@@ -4613,7 +4721,7 @@ class _DockPanelState extends State<_DockPanel> {
     }
     if ((k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) && (_kb || _q.trim().isNotEmpty) && leaves.isNotEmpty) {
       final w = leaves[_sel.clamp(0, leaves.length - 1)];
-      if (w is _MenuItemW) { widget.onClose(); GoRouter.of(context).go(w.path); }
+      if (w is _MenuItemW) { final r = GoRouter.of(context); widget.onClose?.call(); r.go(w.path); }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -4650,15 +4758,19 @@ class _DockPanelState extends State<_DockPanel> {
           ]
         : e.items;
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-        child: Row(children: [
-          Icon(e.icon, size: 17, color: AppTheme.menuIconDim),
-          const SizedBox(width: 8),
-          Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 14, fontWeight: FontWeight.w700))),
-          InkWell(onTap: widget.onClose, child: Padding(padding: const EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: AppTheme.menuIconFaint))),
-        ]),
-      ),
+      if (widget.showHeader)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+          child: Row(children: [
+            Icon(e.icon, size: 17, color: AppTheme.menuIconDim),
+            const SizedBox(width: 8),
+            Expanded(child: Text(e.label, style: TextStyle(color: AppTheme.menuInk, fontSize: 14, fontWeight: FontWeight.w700))),
+            if (widget.onClose != null)
+              InkWell(onTap: widget.onClose, child: Padding(padding: const EdgeInsets.all(4), child: Icon(Icons.close, size: 17, color: AppTheme.menuIconFaint))),
+          ]),
+        )
+      else
+        const SizedBox(height: 10),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: Focus(
@@ -4666,7 +4778,7 @@ class _DockPanelState extends State<_DockPanel> {
           child: TextField(
             controller: _ctrl,
             focusNode: _focus,
-            autofocus: true,
+            autofocus: widget.autoFocus,
             onChanged: (v) => setState(() { _q = v; _sel = 0; }),
             style: TextStyle(color: AppTheme.menuInk, fontSize: 13),
             decoration: InputDecoration(
