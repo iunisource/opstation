@@ -3463,6 +3463,8 @@ class _MenuItemW extends StatelessWidget {
   Widget build(BuildContext context) {
   final isActive = location == path;
   final strong = isActive || emphasize || selected;
+  // Taken now: a dropdown runs onPressed after it has closed, when this widget's own context is already gone.
+  final router = GoRouter.of(context);
   return GestureDetector(
     onSecondaryTapDown: (d) => _openInNewTab(context, path, d.globalPosition),
     child: MenuItemButton(
@@ -3493,7 +3495,7 @@ class _MenuItemW extends StatelessWidget {
                       fontWeight: FontWeight.w700)),
             )
           : null,
-      onPressed: () => GoRouter.of(context).go(path),
+      onPressed: () => router.go(path),
       child: Text(label, style: TextStyle(fontSize: 13, fontWeight: strong ? FontWeight.w700 : FontWeight.w400)),
     ),
   );
