@@ -745,7 +745,7 @@ class VoucherPdf {
           pw.Row(children: [
             pw.Text('Free of Cost Items', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.teal800)),
             pw.SizedBox(width: 6),
-            pw.Text('(no invoice value)', style: pw.TextStyle(fontSize: 9, color: _muted)),
+            pw.Text('(FOC)', style: pw.TextStyle(fontSize: 9, color: _muted)),
           ]),
           pw.SizedBox(height: 4),
           _itemsTable(focLines, false),
