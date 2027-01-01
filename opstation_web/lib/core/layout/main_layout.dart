@@ -1429,14 +1429,75 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
   void _onKeyDown(html.Event e) {
     if (e is! html.KeyboardEvent) return;
     final key = (e.key ?? '').toLowerCase();
-    if (key != 'f' || !(e.ctrlKey == true || e.metaKey == true) || e.altKey == true || e.shiftKey == true) return;
-    e.preventDefault();
-    e.stopPropagation();
-    _openSearch();
+    if (!(e.ctrlKey == true || e.metaKey == true) || e.altKey == true || e.shiftKey == true) return;
+    if (key == 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      _openSearch();
+    } else if (key == 'a') {
+      // Ctrl/Cmd+A finds a screen — but inside a text box it stays "select all".
+      final el = html.document.activeElement;
+      final tag = (el?.tagName ?? '').toLowerCase();
+      if (tag == 'input' || tag == 'textarea' || tag == 'select' || el?.isContentEditable == true) return;
+      e.preventDefault();
+      e.stopPropagation();
+      _openScreenSearch();
+    }
+  }
+
+  bool _screenSearchOpen = false;
+
+  /// Every screen of every module the person may open (same permission rules as the menu).
+  Future<void> _openScreenSearch() async {
+    if (_screenSearchOpen || _searchOpen || !mounted || _fullscreen) return;
+    final user = ref.read(authControllerProvider).valueOrNull;
+    if (user == null) return;
+    final location = GoRouterState.of(context).matchedLocation;
+    final entries = _railEntries(_buildNavItems(context, ref, user, location));
+    if (entries.isEmpty) return;
+    _screenSearchOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierColor: Colors.black54,
+        builder: (ctx) => Align(
+          alignment: const Alignment(0, -0.55),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 520, maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Material(
+                color: AppTheme.sidebarPanel,
+                elevation: 18,
+                borderRadius: BorderRadius.circular(14),
+                clipBehavior: Clip.antiAlias,
+                child: CallbackShortcuts(
+                  bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(ctx).pop()},
+                  child: _MenuFinder(
+                    entries: entries,
+                    location: location,
+                    onClose: () { if (Navigator.of(ctx).canPop()) Navigator.of(ctx).pop(); },
+                    hint: 'Go to a screen in any module  (↑ ↓ Tab, Enter, Esc)',
+                    pad: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+                    normal: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 6, 18, 20),
+                      child: Text('Type part of a screen or module name, e.g. "ledger", "reimb", "stock".',
+                          style: TextStyle(color: AppTheme.menuFaint, fontSize: 12.5)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _screenSearchOpen = false;
+    }
   }
 
   Future<void> _openSearch() async {
-    if (_searchOpen || !mounted || _fullscreen) return;
+    if (_searchOpen || _screenSearchOpen || !mounted || _fullscreen) return;
     final user = ref.read(authControllerProvider).valueOrNull;
     final oid = user?.orgId;
     if (oid == null) return;
@@ -3484,7 +3545,8 @@ class _MenuItemW extends StatelessWidget {
   final int badge;
   final bool emphasize;
   final bool selected; // keyboard selection in a searchable panel
-  const _MenuItemW({required this.label, required this.icon, required this.path, required this.location, this.badge = 0, this.emphasize = false, this.selected = false});
+  final VoidCallback? onPicked; // e.g. close the pop-up it sits in
+  const _MenuItemW({required this.label, required this.icon, required this.path, required this.location, this.badge = 0, this.emphasize = false, this.selected = false, this.onPicked});
 
   @override
   Widget build(BuildContext context) {
@@ -3522,7 +3584,7 @@ class _MenuItemW extends StatelessWidget {
                       fontWeight: FontWeight.w700)),
             )
           : null,
-      onPressed: () => router.go(path),
+      onPressed: () { onPicked?.call(); router.go(path); },
       child: Text(label, style: TextStyle(fontSize: 13, fontWeight: strong ? FontWeight.w700 : FontWeight.w400)),
     ),
   );
@@ -3691,6 +3753,8 @@ List<_RailEntry> _railEntries(List<Widget> navItems) {
   final out = <_RailEntry>[];
   for (final w in navItems) {
     if (w is _HoverNavMenu) {
+      out.add(_RailEntry(w.label, w.icon, w.activePaths, w.items, w.badge, null));
+    } else if (w is _DrawerNavMenu) {
       out.add(_RailEntry(w.label, w.icon, w.activePaths, w.items, w.badge, null));
     } else if (w is _NavBtn) {
       out.add(_RailEntry(w.label, w.icon, [w.path], const [], w.badge, w.path));
@@ -4688,9 +4752,10 @@ class _MenuFinderState extends State<_MenuFinder> {
                       for (var i = 0; i < leaves.length; i++)
                         KeyedSubtree(
                           key: _keys[i],
-                          child: i == _sel
-                              ? _MenuItemW(label: leaves[i].label, icon: leaves[i].icon, path: leaves[i].path, location: leaves[i].location, badge: leaves[i].badge, selected: true)
-                              : leaves[i],
+                          child: _MenuItemW(
+                            label: leaves[i].label, icon: leaves[i].icon, path: leaves[i].path, location: leaves[i].location,
+                            badge: leaves[i].badge, selected: i == _sel, onPicked: widget.onClose,
+                          ),
                         ),
                     ]),
                   ),
