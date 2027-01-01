@@ -222,7 +222,7 @@ class _ErpDemandPlanScreenState extends ConsumerState<ErpDemandPlanScreen> {
       for (final entry in byBranch.entries) {
         final branchId = entry.key;
         final voucherNum = await VoucherPrefix.apply(orgId, await client.rpc('next_voucher_number',
-            params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'PO', 'p_year': year}));
+            params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'PO', 'p_year': year}), type: 'PO', year: year);
         final poId = 'po_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('purchase_orders').insert({
           'id': poId, 'org_id': orgId, 'branch_id': branchId,

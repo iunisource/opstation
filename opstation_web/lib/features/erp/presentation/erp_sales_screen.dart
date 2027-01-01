@@ -1062,7 +1062,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     if (orgId == null || branchId == null) { _showSnack('Select a branch first'); return; }
     final year = DateTime.now().year;
     try {
-      final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SO', 'p_year': year}));
+      final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SO', 'p_year': year}), type: 'SO', year: year);
       final id = 'so_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('sales_orders').insert({
         'id': id, 'org_id': orgId, 'branch_id': branchId,
@@ -1867,7 +1867,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       if (!balAlert.proceed || !mounted) return;
       final client = Supabase.instance.client;
       final voucherNum = await VoucherPrefix.apply(orgId, await client.rpc('next_voucher_number',
-          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': DateTime.now().year}));
+          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': DateTime.now().year}), type: 'DO', year: DateTime.now().year);
       final id = 'do_${DateTime.now().millisecondsSinceEpoch}';
       await client.from('delivery_orders').insert({
         'id': id, 'org_id': orgId, 'branch_id': branchId,
@@ -2848,7 +2848,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                     if (!balAlert.proceed) { creating = false; if (ctx.mounted) setS(() {}); return; } // user cancelled at the credit/aging alert
                     if (!ctx.mounted) return;
                     final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number',
-                        params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year}));
+                        params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year}), type: 'DO', year: year);
                     final id = 'do_${DateTime.now().millisecondsSinceEpoch}';
                     await Supabase.instance.client.from('delivery_orders').insert({
                       'id': id, 'org_id': orgId, 'branch_id': branchId,
@@ -3433,7 +3433,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     SavingOverlay.show(context, label: 'Creating invoice…');
     try {
       final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number',
-          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SI', 'p_year': year}));
+          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SI', 'p_year': year}), type: 'SI', year: year);
       final siId = 'si_${DateTime.now().millisecondsSinceEpoch}';
       double subtotal = 0;
       final Map<String, double> priceMap = {};

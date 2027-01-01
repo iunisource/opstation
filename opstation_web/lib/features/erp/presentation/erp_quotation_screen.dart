@@ -1038,7 +1038,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       try {
         soVnum = await VoucherPrefix.apply(orgId, await _client.rpc('next_voucher_number', params: {
           'p_org_id': orgId, 'p_branch_id': _doc!['branch_id'], 'p_type': 'SO', 'p_year': y,
-        })) as String?;
+        }), type: 'SO', year: y) as String?;
       } catch (_) { soVnum = null; }
 
       final soId = 'so_${DateTime.now().microsecondsSinceEpoch}';

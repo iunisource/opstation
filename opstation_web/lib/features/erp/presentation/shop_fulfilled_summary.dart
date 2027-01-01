@@ -467,7 +467,7 @@ class _ShopFulfilledSummaryState extends State<ShopFulfilledSummary> {
       try {
         vnum = await VoucherPrefix.apply(widget.orgId, await client.rpc('next_voucher_number', params: {
           'p_org_id': widget.orgId, 'p_branch_id': branch, 'p_type': 'SO', 'p_year': DateTime.now().year,
-        })) as String?;
+        }), type: 'SO', year: DateTime.now().year) as String?;
       } catch (_) { vnum = null; }
       final soId = 'so_${DateTime.now().microsecondsSinceEpoch}';
       final nos = orders.map((o) => '${o['order_no'] ?? ''}').where((x) => x.isNotEmpty).toList();
