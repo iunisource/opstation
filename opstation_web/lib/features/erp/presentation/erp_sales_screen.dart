@@ -948,7 +948,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     final createdAt = _detail['created_at'] != null
         ? DateFormat(orgTime('d MMM yyyy HH:mm')).format(DateTime.parse(_detail['created_at'] as String).toLocal()) : null;
     await VoucherPdf.printVoucher(
-      watermark: VoucherPdf.voidMark(_detail),
+      watermark: VoucherPdf.docMark(_detail),
       voucherNumber: _detail['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Sales Order',
       orgName: user?.orgName ?? 'Opstation',
@@ -2716,7 +2716,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       if (_vt(_detail['vehicle_number']) != null) 'Vehicle #': _vt(_detail['vehicle_number'])!,
     };
     await VoucherPdf.printVoucher(
-      watermark: VoucherPdf.voidMark(_detail),
+      watermark: VoucherPdf.docMark(_detail),
       voucherNumber: _detail['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Delivery Order',
       checkedByLabel: 'Received By',
@@ -4795,9 +4795,8 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
     }
     final std = standard ?? false; // standard = list price, no discount (print only)
     final user = ref.read(currentUserProvider);
-    // Before the invoice is saved (locked) its print carries no items and no totals.
-    final saved = _isLocked;
-    final lines = (saved ? _items : <Map<String, dynamic>>[]).where((it) => it['is_foc'] != true).map((it) {
+    // A draft invoice prints its lines and totals too; the page carries a DRAFT watermark until it is saved.
+    final lines = _items.where((it) => it['is_foc'] != true).map((it) {
       final qty = (it['qty_delivered'] as num?)?.toDouble() ?? 0;
       final price = (it['unit_price'] as num?)?.toDouble() ?? 0;
       final discPct = std ? 0.0 : (double.tryParse(_discountCtrl[it['id'] as String]?.text ?? '0') ?? 0).clamp(0.0, 100.0);
@@ -4812,7 +4811,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
         lineTotal: lineTotal,
       );
     }).toList();
-    final focLines = (saved ? _items : <Map<String, dynamic>>[]).where((it) => it['is_foc'] == true).map((it) => VoucherLine(
+    final focLines = _items.where((it) => it['is_foc'] == true).map((it) => VoucherLine(
       product: it['products']?['name'] as String? ?? '-',
       sku: it['products']?['sku'] as String?,
       uom: it['uoms']?['abbreviation'] as String?,
@@ -4839,7 +4838,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
 
     await VoucherPdf.printVoucher(
       share: share,
-      watermark: VoucherPdf.voidMark(_detail),
+      watermark: VoucherPdf.docMark(_detail),
       voucherNumber: _detail['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Sales Invoice',
       checkedByLabel: 'Received By',

@@ -88,7 +88,7 @@ class LedgerVoucherPrint {
 
     await VoucherPdf.printVoucher(
       share: share,
-      watermark: VoucherPdf.voidMark(inv),
+      watermark: VoucherPdf.docMark(inv),
       voucherNumber: inv['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Sales Invoice',
       checkedByLabel: 'Received By',
@@ -134,7 +134,7 @@ class LedgerVoucherPrint {
 
     await VoucherPdf.printVoucher(
       share: share,
-      watermark: VoucherPdf.voidMark(inv),
+      watermark: VoucherPdf.docMark(inv),
       voucherNumber: inv['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Sales Return Invoice',
       orgName: orgName,
@@ -181,7 +181,7 @@ class LedgerVoucherPrint {
 
     await VoucherPdf.printVoucher(
       share: share,
-      watermark: VoucherPdf.voidMark(inv),
+      watermark: VoucherPdf.docMark(inv),
       voucherNumber: inv['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Purchase Invoice',
       orgName: orgName,
@@ -221,7 +221,7 @@ class LedgerVoucherPrint {
 
     await VoucherPdf.printVoucher(
       share: share,
-      watermark: VoucherPdf.voidMark(inv),
+      watermark: VoucherPdf.docMark(inv),
       voucherNumber: inv['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Purchase Return Invoice',
       orgName: orgName,

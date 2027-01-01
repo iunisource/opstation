@@ -14,6 +14,14 @@ import '../../../core/format/time_format.dart';
 class VoucherPdf {
   /// 'VOIDED' when a document map is voided/cancelled, else null. Handles the
   /// different void markers used across voucher tables.
+  /// Page watermark for a voucher: VOIDED / CANCELLED, or DRAFT while it is still a draft.
+  static String? docMark(Map? d) {
+    final m = voidMark(d);
+    if (m != null) return m;
+    final st = (d?['status'] ?? '').toString().toLowerCase();
+    return st == 'draft' ? 'DRAFT' : null;
+  }
+
   static String? voidMark(Map? d) {
     if (d == null) return null;
     final st = (d['status'] ?? '').toString().toLowerCase();

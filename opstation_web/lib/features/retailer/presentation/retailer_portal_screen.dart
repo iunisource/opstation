@@ -2623,7 +2623,7 @@ Future<void> _printPortalVoucher(
   };
 
   await VoucherPdf.printVoucher(
-    watermark: VoucherPdf.voidMark(header),
+    watermark: VoucherPdf.docMark(header),
     voucherNumber: header['voucher_number'] as String? ?? fallbackNumber ?? '-',
     voucherTypeLabel: isReturn ? 'Sales Return Invoice' : 'Sales Invoice',
     checkedByLabel: isReturn ? null : 'Received By',

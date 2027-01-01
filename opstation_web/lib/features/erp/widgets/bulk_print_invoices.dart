@@ -149,7 +149,7 @@ class _BulkPrintDialogState extends State<_BulkPrintDialog> {
         for (var k = 0; k < copies; k++) {
           await VoucherPdf.generateBytes(
             into: doc,
-            watermark: VoucherPdf.voidMark(inv),
+            watermark: VoucherPdf.docMark(inv),
             voucherNumber: inv['voucher_number'] as String? ?? '-',
             voucherTypeLabel: 'Sales Invoice',
             checkedByLabel: 'Received By',

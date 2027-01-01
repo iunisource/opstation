@@ -1249,7 +1249,7 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       }
       await _logEvent('printed', 'Standard format');
       await VoucherPdf.printVoucher(
-      watermark: VoucherPdf.voidMark(_doc),
+      watermark: VoucherPdf.docMark(_doc),
         voucherNumber: (_doc!['voucher_number']?.toString().isNotEmpty ?? false)
             ? _doc!['voucher_number'].toString()
             : '(unsaved)',
