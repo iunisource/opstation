@@ -11,6 +11,7 @@ import '../../../core/layout/main_layout.dart'; // exposes selectedBranchProvide
 import '../../auth/auth_controller.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
+import '../services/voucher_prefix.dart';
 
 /// Processor Job-work — a transformed return: input(s) sitting at a processor are
 /// consumed and different output product(s) come back to a home branch. Cost
@@ -352,14 +353,14 @@ class _ErpProcessorJobworkScreenState
     final year = DateTime.now().year;
     final existing = await Supabase.instance.client
         .from('processor_jobwork').select('voucher_number')
-        .eq('org_id', orgId).like('voucher_number', 'JW-$year-%');
+        .eq('org_id', orgId).like('voucher_number', '${await VoucherPrefix.of(orgId)}JW-$year-%');
     int mx = 0;
     for (final r in existing as List) {
       final tail = (r['voucher_number'] as String?)?.split('-').last ?? '';
       final v = int.tryParse(tail) ?? 0;
       if (v > mx) mx = v;
     }
-    return 'JW-$year-${(mx + 1).toString().padLeft(4, '0')}';
+    return '${await VoucherPrefix.of(orgId)}JW-$year-${(mx + 1).toString().padLeft(4, '0')}';
   }
 
   /// Writes the draft (header, lines, heads). Returns the id, or null on a

@@ -13,6 +13,7 @@ import '../../../core/layout/narrow_layout.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'collection_approval.dart';
 import 'pending_collections_sheet.dart' show collectionLineDescription;
+import '../services/voucher_prefix.dart';
 
 class _CrvOutcome {
   final String voucherNumber;
@@ -117,13 +118,13 @@ class _RecordCollectionDialogState extends State<RecordCollectionDialog> {
 
   Future<String> _nextCrvNumber(SupabaseClient c) async {
     final yr = DateTime.now().year.toString();
-    final ex = await c.from('crv_vouchers').select('voucher_number').eq('org_id', widget.orgId).like('voucher_number', 'CRV-$yr-%');
+    final ex = await c.from('crv_vouchers').select('voucher_number').eq('org_id', widget.orgId).like('voucher_number', '${await VoucherPrefix.of(widget.orgId)}CRV-$yr-%');
     int mx = 0;
     for (final r in (ex as List)) {
       final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
       if (n > mx) mx = n;
     }
-    return 'CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+    return '${await VoucherPrefix.of(widget.orgId)}CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
   }
 
   /// A CRV holding only this payment, posted through the same atomic post_crv as the CRV screen.

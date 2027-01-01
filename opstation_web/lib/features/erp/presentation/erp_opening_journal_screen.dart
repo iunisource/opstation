@@ -15,6 +15,7 @@ import '../../auth/auth_controller.dart';
 import '../../../core/permissions/access_control.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
+import '../services/voucher_prefix.dart';
 
 class _JvLine {
   static int _seq = 0;
@@ -285,13 +286,13 @@ class _State extends ConsumerState<ErpOpeningJournalScreen> {
         // reuses a number after any delete.
         final yr = DateTime.now().year.toString();
         final ex = await client.from('journal_entries').select('entry_number')
-            .eq('org_id', orgId).eq('reference_type', 'opening_jv').like('entry_number', 'OJV-$yr-%');
+            .eq('org_id', orgId).eq('reference_type', 'opening_jv').like('entry_number', '${await VoucherPrefix.of(orgId)}OJV-$yr-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['entry_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        eNum = 'OJV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+        eNum = '${await VoucherPrefix.of(orgId)}OJV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
         eId  = 'ojv_' + DateTime.now().millisecondsSinceEpoch.toString();
       } else {
         eId  = _current!['id'] as String; eNum = _current!['entry_number'] as String? ?? '';

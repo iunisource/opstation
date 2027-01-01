@@ -21,6 +21,7 @@ import '../widgets/org_beneficiaries_panel.dart';
 import 'notification_rules_screen.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'collection_approval.dart';
+import '../services/voucher_prefix.dart';
 
 /// An optional numeric parameter attached to a toggle. Shown (and saved) only
 /// while the parent toggle is ON. Stored in `app_config` as a string.
@@ -2924,6 +2925,9 @@ class _ErpAdminSettingsScreenState
                     _FiscalYearPanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                     const SizedBox(height: 16),
+                    _VoucherCodePanel(
+                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
+                    const SizedBox(height: 16),
                     _DashboardPasswordPanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                   ],
@@ -5196,5 +5200,119 @@ class _DoNoStockGroupsPanelState extends State<_DoNoStockGroupsPanel> {
           ),
       ],
     ]);
+  }
+}
+
+
+/// The organisation's own voucher code (TTC, UTC …). Set once; then locked.
+class _VoucherCodePanel extends StatefulWidget {
+  final String orgId;
+  const _VoucherCodePanel({required this.orgId});
+  @override
+  State<_VoucherCodePanel> createState() => _VoucherCodePanelState();
+}
+
+class _VoucherCodePanelState extends State<_VoucherCodePanel> {
+  final _ctrl = TextEditingController();
+  String? _code; // null = not set yet
+  bool _loading = true, _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (widget.orgId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final r = await Supabase.instance.client.from('orgs').select('voucher_prefix').eq('id', widget.orgId).maybeSingle();
+      final c = '${r?['voucher_prefix'] ?? ''}'.trim();
+      if (mounted) setState(() { _code = c.isEmpty ? null : c; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _set() async {
+    final v = _ctrl.text.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z]{2,5}$').hasMatch(v)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Use 2 to 5 letters, A to Z only.')));
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Lock this voucher code?'),
+        content: Text('New vouchers will read  $v-SI-${DateTime.now().year}-0001.\n\nOnce saved, the code cannot be changed. Vouchers already made keep their numbers.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save and lock')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await Supabase.instance.client.rpc('set_org_voucher_prefix', params: {'p_org': widget.orgId, 'p_prefix': v});
+      VoucherPrefix.forget(widget.orgId);
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('That did not save', e))));
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppTheme.border)),
+      child: _loading
+          ? const LinearProgressIndicator()
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Voucher code', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(
+                  _code == null
+                      ? 'Not set. Vouchers are numbered SI-${DateTime.now().year}-0001. Pick a short code (2 to 5 letters) to put your company in front, like TTC-SI-${DateTime.now().year}-0001.'
+                      : 'Locked. New vouchers read $_code-SI-${DateTime.now().year}-0001.',
+                  style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+              const SizedBox(height: 10),
+              if (_code != null)
+                Row(children: [
+                  const Icon(Icons.lock_outline, size: 16),
+                  const SizedBox(width: 6),
+                  Text(_code!, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                ])
+              else
+                Row(children: [
+                  SizedBox(
+                    width: 140,
+                    child: TextField(
+                      controller: _ctrl,
+                      maxLength: 5,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(labelText: 'Code', hintText: 'TTC', counterText: '', isDense: true),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ElevatedButton(
+                    onPressed: _busy ? null : _set,
+                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
+                    child: const Text('Save and lock'),
+                  ),
+                ]),
+            ]),
+    );
   }
 }

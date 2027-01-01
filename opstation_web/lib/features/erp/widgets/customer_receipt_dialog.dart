@@ -14,6 +14,7 @@ import '../../../core/widgets/saving_overlay.dart';
 import '../../auth/auth_controller.dart';
 import 'duplicate_ref_guard.dart';
 import 'opening_date_guard.dart';
+import '../services/voucher_prefix.dart';
 
 /// Quick "Record payment" for one customer: a Receipt Voucher (CRV) in a small
 /// dialog, customer already chosen, posted in one step. It writes exactly what
@@ -165,13 +166,13 @@ class _CustomerReceiptDialogState extends ConsumerState<_CustomerReceiptDialog> 
       final nowIso = DateTime.now().toUtc().toIso8601String();
 
       final yr = DateTime.now().year.toString();
-      final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId).like('voucher_number', 'CRV-$yr-%');
+      final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId).like('voucher_number', '${await VoucherPrefix.of(orgId)}CRV-$yr-%');
       int mx = 0;
       for (final r in (ex as List)) {
         final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
         if (n > mx) mx = n;
       }
-      vNum = 'CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+      vNum = '${await VoucherPrefix.of(orgId)}CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
       vid = 'crv_${DateTime.now().millisecondsSinceEpoch}';
 
       await client.from('crv_vouchers').insert({

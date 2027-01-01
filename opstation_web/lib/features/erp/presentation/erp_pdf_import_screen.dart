@@ -11,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../../auth/auth_controller.dart';
 import '../services/import_matcher.dart';
+import '../services/voucher_prefix.dart';
 
 /// Sales → Import from PDF.
 ///
@@ -448,7 +449,7 @@ class _ErpPdfImportScreenState extends ConsumerState<ErpPdfImportScreen> {
         _batchSaved = true;
       }
       final year = DateTime.now().year;
-      final voucher = await _db.rpc('next_voucher_number', params: {'p_org_id': org, 'p_branch_id': branch, 'p_type': 'SO', 'p_year': year});
+      final voucher = await VoucherPrefix.apply(org, await _db.rpc('next_voucher_number', params: {'p_org_id': org, 'p_branch_id': branch, 'p_type': 'SO', 'p_year': year}));
       soId = 'so_${DateTime.now().millisecondsSinceEpoch}';
       final remarks = [
         'Imported from PDF: ${d.fileName}',

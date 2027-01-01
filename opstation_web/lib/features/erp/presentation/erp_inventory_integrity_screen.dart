@@ -96,8 +96,13 @@ class _State extends ConsumerState<ErpInventoryIntegrityScreen>
     'PRD-': ('production_vouchers', '/manufacturing/production-voucher'),
   };
 
-  bool _canOpen(String voucherNo) =>
-      voucherNo.startsWith('JOB-') || _openTargets.keys.any((p) => voucherNo.startsWith(p));
+  // An organisation's own code in front (TTC-SI-2027-0006) is ignored when matching the type.
+  static String _bare(String n) => n.replaceFirst(RegExp(r'^[A-Z]{2,5}-(?=[A-Z]+-\d{4}-)'), '');
+
+  bool _canOpen(String voucherNo) {
+    final v = _bare(voucherNo);
+    return v.startsWith('JOB-') || _openTargets.keys.any((p) => v.startsWith(p));
+  }
 
   /// A job run is numbered "<job number>-R<run>" (e.g. JOB-2026-0123-R1). It
   /// opens the Job Card it belongs to.
@@ -126,11 +131,12 @@ class _State extends ConsumerState<ErpInventoryIntegrityScreen>
   Future<void> _openVoucher(String voucherNo) async {
     final orgId = ref.read(currentUserProvider)?.orgId;
     if (orgId == null) return;
-    if (voucherNo.startsWith('JOB-')) {
+    final bare = _bare(voucherNo);
+    if (bare.startsWith('JOB-')) {
       await _openJobRun(voucherNo, orgId);
       return;
     }
-    final key = _openTargets.keys.firstWhere((p) => voucherNo.startsWith(p), orElse: () => '');
+    final key = _openTargets.keys.firstWhere((p) => bare.startsWith(p), orElse: () => '');
     final target = _openTargets[key];
     if (target == null) {
       _snack('This kind of document cannot be opened from here.');

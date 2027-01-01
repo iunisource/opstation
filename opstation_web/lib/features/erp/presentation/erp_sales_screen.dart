@@ -38,6 +38,7 @@ import '../../../core/format/time_format.dart';
 import '../../../core/widgets/adaptive_header_row.dart';
 import '../../../core/widgets/voucher_filter_pill.dart';
 import '../../../core/utils/do_list_filter.dart';
+import '../services/voucher_prefix.dart';
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -1061,7 +1062,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     if (orgId == null || branchId == null) { _showSnack('Select a branch first'); return; }
     final year = DateTime.now().year;
     try {
-      final voucherNum = await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SO', 'p_year': year});
+      final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SO', 'p_year': year}));
       final id = 'so_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('sales_orders').insert({
         'id': id, 'org_id': orgId, 'branch_id': branchId,
@@ -1865,8 +1866,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       final balAlert = await passesCreditAndAgingCheck(context, orgId, _detail['customer_id'] as String?, custName);
       if (!balAlert.proceed || !mounted) return;
       final client = Supabase.instance.client;
-      final voucherNum = await client.rpc('next_voucher_number',
-          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': DateTime.now().year});
+      final voucherNum = await VoucherPrefix.apply(orgId, await client.rpc('next_voucher_number',
+          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': DateTime.now().year}));
       final id = 'do_${DateTime.now().millisecondsSinceEpoch}';
       await client.from('delivery_orders').insert({
         'id': id, 'org_id': orgId, 'branch_id': branchId,
@@ -2846,8 +2847,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                         ctx, orgId, so['customer_id'] as String?, custName);
                     if (!balAlert.proceed) { creating = false; if (ctx.mounted) setS(() {}); return; } // user cancelled at the credit/aging alert
                     if (!ctx.mounted) return;
-                    final voucherNum = await Supabase.instance.client.rpc('next_voucher_number',
-                        params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year});
+                    final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number',
+                        params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year}));
                     final id = 'do_${DateTime.now().millisecondsSinceEpoch}';
                     await Supabase.instance.client.from('delivery_orders').insert({
                       'id': id, 'org_id': orgId, 'branch_id': branchId,
@@ -3431,8 +3432,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     final year = DateTime.now().year;
     SavingOverlay.show(context, label: 'Creating invoice…');
     try {
-      final voucherNum = await Supabase.instance.client.rpc('next_voucher_number',
-          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SI', 'p_year': year});
+      final voucherNum = await VoucherPrefix.apply(orgId, await Supabase.instance.client.rpc('next_voucher_number',
+          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SI', 'p_year': year}));
       final siId = 'si_${DateTime.now().millisecondsSinceEpoch}';
       double subtotal = 0;
       final Map<String, double> priceMap = {};

@@ -21,6 +21,7 @@ import 'product_dashboard_view.dart';
 import '../services/carton_labels.dart';
 import '../../../core/layout/main_layout.dart';
 import '../../../core/utils/friendly_error.dart';
+import '../services/voucher_prefix.dart';
 
 /// MASTER import/export column order for products. The import template, both CSV
 /// exports and the Excel export all use these, so any file exported from here
@@ -1225,7 +1226,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
             .from('opening_stock_vouchers')
             .select('voucher_number')
             .eq('org_id', orgId)
-            .like('voucher_number', 'OPEN-${openingDate.year}-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}OPEN-${openingDate.year}-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse(
@@ -1234,7 +1235,7 @@ class _ErpProductsScreenState extends ConsumerState<ErpProductsScreen> {
           if (n > mx) mx = n;
         }
         final vnum =
-            'OPEN-${openingDate.year}-' + (mx + 1).toString().padLeft(4, '0');
+            '${await VoucherPrefix.of(orgId)}OPEN-${openingDate.year}-' + (mx + 1).toString().padLeft(4, '0');
         final vId = 'osv_' + now.millisecondsSinceEpoch.toString();
         await client.from('opening_stock_vouchers').insert({
           'id': vId,

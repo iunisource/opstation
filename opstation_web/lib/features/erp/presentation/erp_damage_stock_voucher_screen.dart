@@ -13,6 +13,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../widgets/voucher_docs_panel.dart';
 import '../../../core/widgets/product_picker.dart';
+import '../services/voucher_prefix.dart';
 
 class _DLine {
   static int _seq = 0;
@@ -295,13 +296,13 @@ class _State extends ConsumerState<ErpDamageStockVoucherScreen> {
       final dateStr = DateFormat('yyyy-MM-dd').format(_date);
       if (_current == null) {
         final ex = await client.from('damage_vouchers').select('voucher_number').eq('org_id', orgId)
-            .like('voucher_number', 'DMG-${_date.year}-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}DMG-${_date.year}-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        num = 'DMG-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
+        num = '${await VoucherPrefix.of(orgId)}DMG-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
         vId = 'dmg_' + DateTime.now().millisecondsSinceEpoch.toString();
         await client.from('damage_vouchers').insert({
           'id': vId, 'org_id': orgId, 'branch_id': _branchId, 'voucher_number': num,

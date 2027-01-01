@@ -16,6 +16,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/widgets/adaptive_header_row.dart';
+import '../services/voucher_prefix.dart';
 
 /// Purchase Return Invoices (PRI) — stage 2 of the purchase return flow.
 ///
@@ -229,7 +230,7 @@ class _ErpPurchaseReturnVouchersScreenState extends ConsumerState<ErpPurchaseRet
       final year = DateTime.now().year;
       final nextNum = await Supabase.instance.client.rpc('next_voucher_number',
           params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'PRI', 'p_year': year});
-      final voucherNum = 'PRI-$year-${nextNum.toString().padLeft(4, '0')}';
+      final voucherNum = '${await VoucherPrefix.of(orgId)}PRI-$year-${nextNum.toString().padLeft(4, '0')}';
       final invId = 'prv_${DateTime.now().millisecondsSinceEpoch}';
 
       await Supabase.instance.client.from('purchase_return_invoices').insert({

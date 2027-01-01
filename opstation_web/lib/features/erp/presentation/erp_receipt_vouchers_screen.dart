@@ -26,6 +26,7 @@ import '../widgets/opening_date_guard.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 class ErpReceiptVouchersScreen extends ConsumerStatefulWidget {
   const ErpReceiptVouchersScreen({super.key});
@@ -259,10 +260,10 @@ class _ErpReceiptVouchersScreenState extends ConsumerState<ErpReceiptVouchersScr
       final dateStr = DateFormat('yyyy-MM-dd').format(_voucherDate);
       if (_currentVoucher == null) {
         final yr = DateTime.now().year.toString();
-        final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId!).like('voucher_number', 'CRV-$yr-%');
+        final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId!).like('voucher_number', '${await VoucherPrefix.of(orgId)}CRV-$yr-%');
         int mx = 0;
         for (final r in (ex as List)) { final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0; if (n > mx) mx = n; }
-        final vNum = 'CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+        final vNum = '${await VoucherPrefix.of(orgId)}CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
         final vid = 'crv_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('crv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': newStatus, 'total_amount': total, 'created_by': userId, 'posted_by': post ? userId : null, 'posted_at': post ? DateTime.now().toUtc().toIso8601String() : null, 'posted_by_name': post ? userName : null, if (_handNote.isNotEmpty) 'notes': _handNote});
         for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('crv_voucher_lines').insert({'id': uniqueId('crvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, if (l.sourceType != null) 'source_type': l.sourceType, if (l.sourceId != null) 'source_id': l.sourceId, if (l.receiptNo != null) 'receipt_no': l.receiptNo, if (l.manualRef != null) 'manual_ref': l.manualRef}); }

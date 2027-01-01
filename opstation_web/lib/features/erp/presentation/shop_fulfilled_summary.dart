@@ -11,6 +11,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/pdf/pdf_output.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 /// Sales → Fulfillment → Summary: fulfilled online-store orders with a date
 /// range and filters, an item summary (average price across the selected
@@ -464,9 +465,9 @@ class _ShopFulfilledSummaryState extends State<ShopFulfilledSummary> {
     try {
       String? vnum;
       try {
-        vnum = await client.rpc('next_voucher_number', params: {
+        vnum = await VoucherPrefix.apply(widget.orgId, await client.rpc('next_voucher_number', params: {
           'p_org_id': widget.orgId, 'p_branch_id': branch, 'p_type': 'SO', 'p_year': DateTime.now().year,
-        }) as String?;
+        })) as String?;
       } catch (_) { vnum = null; }
       final soId = 'so_${DateTime.now().microsecondsSinceEpoch}';
       final nos = orders.map((o) => '${o['order_no'] ?? ''}').where((x) => x.isNotEmpty).toList();

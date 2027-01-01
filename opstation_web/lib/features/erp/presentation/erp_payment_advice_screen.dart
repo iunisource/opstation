@@ -17,6 +17,7 @@ import '../pdf/payment_advice_pdf.dart';
 import '../../../core/pdf/pdf_output.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 /// Payment Advice — a non-financial processing slip listing parties to pay,
 /// their bank details, amount due and amount to be paid, with a grand total.
@@ -1122,7 +1123,7 @@ class _ErpPaymentAdviceScreenState
         if (v > maxSeq) maxSeq = v;
       }
     }
-    return 'PA-${DateTime.now().year}-${(maxSeq + 1).toString().padLeft(4, '0')}';
+    return '${await VoucherPrefix.of(orgId)}PA-${DateTime.now().year}-${(maxSeq + 1).toString().padLeft(4, '0')}';
   }
 
   void _snack(String m) {

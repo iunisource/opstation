@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'voucher_prefix.dart';
 
 /// Investor profit sharing — the calculation engine (SQL 397).
 ///
@@ -250,13 +251,13 @@ class InvestorProfit {
   static Future<String> _nextJvNumber(String orgId, DateTime date) async {
     final yr = date.year.toString();
     final ex = await _db.from('journal_entries').select('entry_number')
-        .eq('org_id', orgId).eq('reference_type', 'jv').like('entry_number', 'JV-$yr-%');
+        .eq('org_id', orgId).eq('reference_type', 'jv').like('entry_number', '${await VoucherPrefix.of(orgId)}JV-$yr-%');
     int mx = 0;
     for (final r in ex as List) {
       final k = int.tryParse('${r['entry_number'] ?? ''}'.split('-').last) ?? 0;
       if (k > mx) mx = k;
     }
-    return 'JV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+    return '${await VoucherPrefix.of(orgId)}JV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
   }
 
   /// Posts a balanced two-line journal voucher; returns (id, number).

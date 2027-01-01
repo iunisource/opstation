@@ -18,6 +18,7 @@ import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 class _JvLine {
   static int _seq = 0;
@@ -405,14 +406,14 @@ class _State extends ConsumerState<ErpJournalVoucherScreen> {
       if (wasNew) {
         final yr = DateTime.now().year.toString();
         final ex = await client.from('journal_entries').select('entry_number')
-            .eq('org_id', orgId).eq('reference_type', 'jv').like('entry_number', 'JV-$yr-%');
+            .eq('org_id', orgId).eq('reference_type', 'jv').like('entry_number', '${await VoucherPrefix.of(orgId)}JV-$yr-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['entry_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
         final seq  = (mx + 1).toString().padLeft(4, '0');
-        eNum = 'JV-$yr-$seq';
+        eNum = '${await VoucherPrefix.of(orgId)}JV-$yr-$seq';
         eId  = 'jv_' + DateTime.now().millisecondsSinceEpoch.toString();
       } else {
         eId  = _current!['id'] as String; eNum = _current!['entry_number'] as String? ?? '';

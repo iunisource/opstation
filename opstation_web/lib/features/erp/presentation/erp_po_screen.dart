@@ -22,6 +22,7 @@ import '../../../core/widgets/product_picker.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 class ErpPurchaseScreen extends ConsumerStatefulWidget {
   const ErpPurchaseScreen({super.key, this.focusId, this.seedProductId, this.seedQty, this.seedBranchId});
@@ -740,7 +741,7 @@ class _ErpPurchaseScreenState extends ConsumerState<ErpPurchaseScreen> {
     try {
       final year = DateTime.now().year;
       final nextNum = await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'PO', 'p_year': year});
-      final vNum = 'PO-$year-${nextNum.toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}PO-$year-${nextNum.toString().padLeft(4, '0')}';
       final poId = 'po_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('purchase_orders').insert({
         'id': poId, 'org_id': orgId, 'branch_id': branchId,

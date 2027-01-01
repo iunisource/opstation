@@ -26,6 +26,7 @@ import '../services/production_labels.dart';
 import '../services/batch_tracking.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 class _JobMat {
   static int _seq = 0;
@@ -702,13 +703,13 @@ class _State extends ConsumerState<ErpJobCardScreen> {
       final prio = int.tryParse(_priorityCtrl.text.trim()) ?? 0;
       if (_current == null) {
         final ex = await client.from('job_cards').select('job_number').eq('org_id', orgId)
-            .like('job_number', 'JOB-${_date.year}-%');
+            .like('job_number', '${await VoucherPrefix.of(orgId)}JOB-${_date.year}-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['job_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        num = 'JOB-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
+        num = '${await VoucherPrefix.of(orgId)}JOB-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
         jId = 'job_' + DateTime.now().millisecondsSinceEpoch.toString();
         await client.from('job_cards').insert({
           'id': jId, 'org_id': orgId, 'branch_id': _branchId, 'job_number': num,

@@ -20,6 +20,7 @@ import '../../../core/widgets/responsive.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 // ============================================================================
 // QUOTATION VOUCHER  (Sales module)
@@ -687,13 +688,13 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
               .from('quotations')
               .select('voucher_number')
               .eq('org_id', orgId ?? '')
-              .like('voucher_number', 'QT-$y-%');
+              .like('voucher_number', '${await VoucherPrefix.of(orgId)}QT-$y-%');
           int mx = 0;
           for (final r in (existing as List)) {
             final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
             if (n > mx) mx = n;
           }
-          vnum = 'QT-$y-${(mx + 1).toString().padLeft(4, '0')}';
+          vnum = '${await VoucherPrefix.of(orgId)}QT-$y-${(mx + 1).toString().padLeft(4, '0')}';
         } catch (_) { vnum = null; }
       }
 
@@ -1035,9 +1036,9 @@ class _ErpQuotationScreenState extends ConsumerState<ErpQuotationScreen> {
       final y = DateTime.now().year;
       String? soVnum;
       try {
-        soVnum = await _client.rpc('next_voucher_number', params: {
+        soVnum = await VoucherPrefix.apply(orgId, await _client.rpc('next_voucher_number', params: {
           'p_org_id': orgId, 'p_branch_id': _doc!['branch_id'], 'p_type': 'SO', 'p_year': y,
-        }) as String?;
+        })) as String?;
       } catch (_) { soVnum = null; }
 
       final soId = 'so_${DateTime.now().microsecondsSinceEpoch}';

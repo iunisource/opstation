@@ -23,6 +23,7 @@ import '../../../core/layout/narrow_layout.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 class ErpPaymentVoucherScreen extends ConsumerStatefulWidget {
   const ErpPaymentVoucherScreen({super.key});
@@ -357,7 +358,7 @@ class _ErpPaymentVoucherScreenState extends ConsumerState<ErpPaymentVoucherScree
             if (v > maxSeq) maxSeq = v;
           }
         }
-        vNum = 'CPV-${DateTime.now().year}-${(maxSeq + 1).toString().padLeft(4, '0')}';
+        vNum = '${await VoucherPrefix.of(orgId)}CPV-${DateTime.now().year}-${(maxSeq + 1).toString().padLeft(4, '0')}';
         vid = 'cpv_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('cpv_vouchers').insert({'id': vid, 'org_id': orgId, 'branch_id': bid, 'voucher_number': vNum, 'voucher_date': dateStr, 'cash_account_id': _cashAccountId, 'cash_account_name': _cashAccountName, 'status': 'draft', 'total_amount': total, 'created_by': userId});
         for (var i = 0; i < validLines.length; i++) { final l = validLines[i]; await client.from('cpv_voucher_lines').insert({'id': uniqueId('cpvl'), 'voucher_id': vid, 'account_type': l.accountType, 'account_id': l.accountId, 'account_name': l.accountName, 'description': l.descCtrl.text.trim(), 'amount': double.tryParse(l.amtCtrl.text) ?? 0, 'line_order': i, 'att_key': l.attKey, if (l.adviceLineId != null) 'advice_id': l.adviceId, if (l.adviceLineId != null) 'advice_line_id': l.adviceLineId}); }

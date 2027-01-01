@@ -14,6 +14,7 @@ import '../../../core/layout/main_layout.dart' show selectedBranchProvider;
 import 'package:opstation_web/core/pdf/pdf_output.dart';
 
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 /// Price List Generator — pick Main Group / Group / Sub Group (each All or a
 /// multi-select), a margin %, and a cost source (Purchase = cost price,
@@ -1768,14 +1769,14 @@ class _ErpPriceListScreenState extends ConsumerState<ErpPriceListScreen> {
             .from('quotations')
             .select('voucher_number')
             .eq('org_id', orgId)
-            .like('voucher_number', 'QT-$y-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}QT-$y-%');
         var mx = 0;
         for (final r in (existing as List)) {
           final n =
               int.tryParse('${r['voucher_number'] ?? ''}'.split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        vnum = 'QT-$y-${(mx + 1).toString().padLeft(4, '0')}';
+        vnum = '${await VoucherPrefix.of(orgId)}QT-$y-${(mx + 1).toString().padLeft(4, '0')}';
       }
       final qid = 'qt_${DateTime.now().microsecondsSinceEpoch}';
       final name = nameCtrl.text.trim();

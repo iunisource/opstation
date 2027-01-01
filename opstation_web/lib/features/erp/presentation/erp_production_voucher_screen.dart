@@ -16,6 +16,7 @@ import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../widgets/bom_specs_box.dart';
 import '../services/production_labels.dart';
 import '../services/batch_tracking.dart';
+import '../services/voucher_prefix.dart';
 
 class _PComp {
   static int _seq = 0;
@@ -383,13 +384,13 @@ class _State extends ConsumerState<ErpProductionVoucherScreen> {
       final dateStr = DateFormat('yyyy-MM-dd').format(_date);
       if (_current == null) {
         final ex = await client.from('production_vouchers').select('voucher_number').eq('org_id', orgId)
-            .like('voucher_number', 'PRD-${_date.year}-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}PRD-${_date.year}-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        num = 'PRD-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
+        num = '${await VoucherPrefix.of(orgId)}PRD-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
         vId = 'prd_' + DateTime.now().millisecondsSinceEpoch.toString();
         await client.from('production_vouchers').insert({
           'id': vId, 'org_id': orgId, 'branch_id': _branchId, 'voucher_number': num,

@@ -24,6 +24,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/widgets/adaptive_header_row.dart';
+import '../services/voucher_prefix.dart';
 
 /// GRN — Goods Receipt Note.
 /// Acts like DO but in reverse: receives stock from supplier against a confirmed PO.
@@ -381,7 +382,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
       if ((poItems as List).isEmpty) { setState(() => _detailLoading = false); _showSnack('PO has no items'); return; }
       final year = DateTime.now().year;
       final nextNum = await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'GRN', 'p_year': year});
-      final vNum = 'GRN-$year-${nextNum.toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}GRN-$year-${nextNum.toString().padLeft(4, '0')}';
       final grnId = 'grn_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('purchase_grns').insert({
         'id': grnId, 'org_id': orgId, 'branch_id': branchId,

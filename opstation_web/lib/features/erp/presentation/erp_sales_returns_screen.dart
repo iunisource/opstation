@@ -14,6 +14,7 @@ import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 /// Sales Return Note (SRN) — Intent only, like SO.
 /// Items: Product | UOM | Qty ONLY. No prices, no stock movement.
@@ -316,7 +317,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
     try {
       final year = DateTime.now().year;
       final nextNum = await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SRN', 'p_year': year});
-      final vNum = 'SRN-$year-${nextNum.toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}SRN-$year-${nextNum.toString().padLeft(4, '0')}';
       final retId = 'sr_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('sales_returns').insert({
         'id': retId, 'org_id': orgId, 'branch_id': branchId,
@@ -441,7 +442,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
       if ((dupe as List).isNotEmpty) { _showSnack('Invoice ${dupe.first['voucher_number']} already exists'); return; }
       final year = DateTime.now().year;
       final nextNum = await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SRI', 'p_year': year});
-      final vNum = 'SRI-$year-${nextNum.toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}SRI-$year-${nextNum.toString().padLeft(4, '0')}';
       final invId = 'sri_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('sales_return_invoices').insert({
         'id': invId, 'org_id': orgId, 'branch_id': branchId,

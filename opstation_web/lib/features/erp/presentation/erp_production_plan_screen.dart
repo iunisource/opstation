@@ -11,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../auth/auth_controller.dart';
 import '../../../core/widgets/responsive.dart';
 import 'package:opstation_web/core/pdf/pdf_output.dart';
+import '../services/voucher_prefix.dart';
 
 /// Production Material Planner (BOM explosion / raw-material MRP).
 ///
@@ -198,8 +199,8 @@ class _ErpProductionPlanScreenState extends ConsumerState<ErpProductionPlanScree
       final today = _ymd(DateTime.now());
       for (final entry in byBranch.entries) {
         final branchId = entry.key;
-        final voucherNum = await client.rpc('next_voucher_number',
-            params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'PO', 'p_year': year});
+        final voucherNum = await VoucherPrefix.apply(orgId, await client.rpc('next_voucher_number',
+            params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'PO', 'p_year': year}));
         final poId = 'po_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('purchase_orders').insert({
           'id': poId, 'org_id': orgId, 'branch_id': branchId,

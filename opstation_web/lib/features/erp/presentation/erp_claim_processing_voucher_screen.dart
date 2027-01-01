@@ -10,6 +10,7 @@ import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
+import '../services/voucher_prefix.dart';
 
 class _CLine {
   static int _seq = 0;
@@ -372,13 +373,13 @@ class _State extends ConsumerState<ErpClaimProcessingVoucherScreen> {
       final totalQty = lines.fold(0.0, (s, l) => s + l.qty);
       if (_current == null) {
         final ex = await client.from('claim_vouchers').select('voucher_number').eq('org_id', orgId)
-            .like('voucher_number', 'CLM-${_date.year}-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}CLM-${_date.year}-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        num = 'CLM-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
+        num = '${await VoucherPrefix.of(orgId)}CLM-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
         vId = 'clm_' + DateTime.now().millisecondsSinceEpoch.toString();
         await client.from('claim_vouchers').insert({
           'id': vId, 'org_id': orgId, 'branch_id': _branchId, 'customer_id': _customerId,

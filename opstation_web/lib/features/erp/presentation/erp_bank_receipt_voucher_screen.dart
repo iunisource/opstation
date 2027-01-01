@@ -14,6 +14,7 @@ import '../../auth/auth_controller.dart';
 import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
+import '../services/voucher_prefix.dart';
 
 /// Bank Receipt Voucher (BRV) — post-dated cheque (PDC) register.
 ///
@@ -267,14 +268,14 @@ class _ErpBankReceiptVoucherScreenState
             .from('bank_receipt_vouchers')
             .select('voucher_number')
             .eq('org_id', orgId)
-            .like('voucher_number', 'BRV-$_year-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}BRV-$_year-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
         final vNum =
-            'BRV-$_year-${(mx + 1).toString().padLeft(4, '0')}';
+            '${await VoucherPrefix.of(orgId)}BRV-$_year-${(mx + 1).toString().padLeft(4, '0')}';
         vid = 'brv_${DateTime.now().millisecondsSinceEpoch}';
         await client.from('bank_receipt_vouchers').insert({
           'id': vid,
@@ -462,11 +463,11 @@ class _ErpBankReceiptVoucherScreenState
 
       // 1) Spawn the CRV header (posted) + one customer line.
       final yr = DateTime.now().year.toString();
-      final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId).like('voucher_number', 'CRV-$yr-%');
+      final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId).like('voucher_number', '${await VoucherPrefix.of(orgId)}CRV-$yr-%');
       int mx = 0;
       for (final r in (ex as List)) { final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0; if (n > mx) mx = n; }
       final vNum =
-          'CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+          '${await VoucherPrefix.of(orgId)}CRV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
       final crvId = 'crv_${DateTime.now().millisecondsSinceEpoch}';
       await client.from('crv_vouchers').insert({
         'id': crvId,

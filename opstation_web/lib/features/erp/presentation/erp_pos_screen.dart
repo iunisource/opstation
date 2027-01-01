@@ -21,6 +21,7 @@ import '../services/batch_tracking.dart';
 import '../services/customer_discounts.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 // Cash actually collected for a transaction: the Cash tender from
 // payment_details, or a legacy fallback for old rows without tenders.
@@ -3057,13 +3058,13 @@ ${retRows.isNotEmpty ? section('Returns & refunds', '${returns.length}', '<table
     try {
       final _year = DateTime.now().year;
       final ex = await client.from('cpv_vouchers').select('voucher_number').eq('org_id', orgId!)
-          .like('voucher_number', 'CPV-$_year-%');
+          .like('voucher_number', '${await VoucherPrefix.of(orgId)}CPV-$_year-%');
       int mx = 0;
       for (final r in (ex as List)) {
         final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
         if (n > mx) mx = n;
       }
-      final vNum = 'CPV-$_year-${(mx + 1).toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}CPV-$_year-${(mx + 1).toString().padLeft(4, '0')}';
       final vid = 'cpv_${DateTime.now().millisecondsSinceEpoch}';
       final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
       await client.from('cpv_vouchers').insert({
@@ -3192,13 +3193,13 @@ ${retRows.isNotEmpty ? section('Returns & refunds', '${returns.length}', '<table
     try {
       final _year = DateTime.now().year;
       final ex = await client.from('crv_vouchers').select('voucher_number').eq('org_id', orgId!)
-          .like('voucher_number', 'CRV-$_year-%');
+          .like('voucher_number', '${await VoucherPrefix.of(orgId)}CRV-$_year-%');
       int mx = 0;
       for (final r in (ex as List)) {
         final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
         if (n > mx) mx = n;
       }
-      final vNum = 'CRV-$_year-${(mx + 1).toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}CRV-$_year-${(mx + 1).toString().padLeft(4, '0')}';
       final vid = 'crv_${DateTime.now().millisecondsSinceEpoch}';
       final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
       await client.from('crv_vouchers').insert({

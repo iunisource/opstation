@@ -11,6 +11,7 @@ import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
+import '../services/voucher_prefix.dart';
 
 class _OsLine {
   static int _seq = 0;
@@ -229,13 +230,13 @@ class _ErpOpeningStockScreenState extends ConsumerState<ErpOpeningStockScreen> {
       final total = lines.fold(0.0, (s, l) => s + l.value);
       if (_current == null) {
         final ex = await client.from('opening_stock_vouchers').select('voucher_number').eq('org_id', orgId)
-            .like('voucher_number', 'OPEN-${_date.year}-%');
+            .like('voucher_number', '${await VoucherPrefix.of(orgId)}OPEN-${_date.year}-%');
         int mx = 0;
         for (final r in (ex as List)) {
           final n = int.tryParse((r['voucher_number'] as String? ?? '').split('-').last) ?? 0;
           if (n > mx) mx = n;
         }
-        num = 'OPEN-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
+        num = '${await VoucherPrefix.of(orgId)}OPEN-${_date.year}-' + (mx + 1).toString().padLeft(4, '0');
         vId = 'osv_' + DateTime.now().millisecondsSinceEpoch.toString();
         await client.from('opening_stock_vouchers').insert({
           'id': vId, 'org_id': orgId, 'branch_id': _branchId, 'voucher_number': num,

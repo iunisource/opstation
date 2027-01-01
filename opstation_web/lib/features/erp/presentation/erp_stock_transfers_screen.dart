@@ -16,6 +16,7 @@ import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 String _stStatusLabel(String s) {
   switch (s) {
@@ -886,14 +887,14 @@ class _StockTransferVoucherScreenState
         .from('stock_transfers')
         .select('voucher_number')
         .eq('org_id', orgId)
-        .like('voucher_number', 'ST-$year-%');
+        .like('voucher_number', '${await VoucherPrefix.of(orgId)}ST-$year-%');
     int mx = 0;
     for (final r in existing as List) {
       final tail = (r['voucher_number'] as String?)?.split('-').last ?? '';
       final v = int.tryParse(tail) ?? 0;
       if (v > mx) mx = v;
     }
-    return 'ST-$year-${(mx + 1).toString().padLeft(4, '0')}';
+    return '${await VoucherPrefix.of(orgId)}ST-$year-${(mx + 1).toString().padLeft(4, '0')}';
   }
 
   // ── Save draft (create or update header) ──────────────────────────────────

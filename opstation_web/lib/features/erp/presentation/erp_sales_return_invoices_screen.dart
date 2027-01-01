@@ -15,6 +15,7 @@ import '../../../core/utils/friendly_error.dart';
 import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
+import '../services/voucher_prefix.dart';
 
 /// Sales Return Invoice (SRI) — Stage 2 of sales return flow.
 /// Created from a confirmed SRN. User sets price + discount per item.
@@ -427,7 +428,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
       final priceMap = {for (final p in prods) p['id'] as String: (p['selling_price'] as num?)?.toDouble() ?? 0};
       final year = DateTime.now().year;
       final nextNum = await Supabase.instance.client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'SRI', 'p_year': year});
-      final vNum = 'SRI-$year-${nextNum.toString().padLeft(4, '0')}';
+      final vNum = '${await VoucherPrefix.of(orgId)}SRI-$year-${nextNum.toString().padLeft(4, '0')}';
       final invId = 'sri_${DateTime.now().millisecondsSinceEpoch}';
       await Supabase.instance.client.from('sales_return_invoices').insert({
         'id': invId, 'org_id': orgId, 'branch_id': branchId,

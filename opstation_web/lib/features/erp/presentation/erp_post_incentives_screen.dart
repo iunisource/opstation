@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/friendly_error.dart';
 import '../../../core/widgets/saving_overlay.dart';
 import '../../auth/auth_controller.dart';
+import '../services/voucher_prefix.dart';
 
 /// Post Incentives: the month-end run. Works out each dealer's incentive for a month (same calculation
 /// as the Dealer Incentive Report) and posts ONE journal voucher for the whole run: a debit to the chosen
@@ -361,13 +362,13 @@ class _State extends ConsumerState<ErpPostIncentivesScreen> {
     try {
       final client = Supabase.instance.client;
       final yr = _date.year.toString();
-      final ex = await client.from('journal_entries').select('entry_number').eq('org_id', orgId).eq('reference_type', 'jv').like('entry_number', 'JV-$yr-%');
+      final ex = await client.from('journal_entries').select('entry_number').eq('org_id', orgId).eq('reference_type', 'jv').like('entry_number', '${await VoucherPrefix.of(orgId)}JV-$yr-%');
       var mx = 0;
       for (final r in (ex as List)) {
         final n = int.tryParse('${r['entry_number'] ?? ''}'.split('-').last) ?? 0;
         if (n > mx) mx = n;
       }
-      eNum = 'JV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
+      eNum = '${await VoucherPrefix.of(orgId)}JV-$yr-${(mx + 1).toString().padLeft(4, '0')}';
       eId = 'jv_${DateTime.now().millisecondsSinceEpoch}';
       final bid = _branch != 'accum' ? _branch : (ref.read(selectedBranchProvider)?['id'] as String? ?? '');
       final arId = 'coa_${orgId}_1210'; // Accounts Receivable control account
