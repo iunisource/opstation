@@ -2535,6 +2535,41 @@ class _ErpAdminSettingsScreenState
   // A search box filters toggles by title/description across all sections and
   // auto-expands the matches. Order follows [_toggleGroupsOrder]; any toggle not
   // assigned to a group is collected into a trailing "Other" card.
+  // Cards under the toggle list, with the words they answer to in the search box.
+  bool get _isMasterRole {
+    final r = ref.read(currentUserProvider)?.role;
+    return r == WebUserRole.masterAdmin || r == WebUserRole.superAdmin;
+  }
+
+  bool get _isAdminRole => _isMasterRole || ref.read(currentUserProvider)?.role == WebUserRole.admin;
+
+  List<(String, Widget)> _panelList() {
+    final org = ref.read(currentUserProvider)?.orgId ?? '';
+    return [
+      if (_isMasterRole) ('fiscal year financial year start month close year books closed through lock period', _FiscalYearPanel(orgId: org)),
+      if (_isMasterRole) ('dashboard privacy password protect numbers', _DashboardPasswordPanel(orgId: org)),
+      if (_isAdminRole) ('voucher code prefix numbering company short code invoice number TTC UTC', _VoucherCodePanel(orgId: org)),
+      if (_isAdminRole) ('receive goods without po grn purchase order direct receiving branch', _GrnDirectPanel(orgId: org)),
+      ('signatures company stamp user signature approver', SignatureStampSettings(orgId: org, userId: ref.read(currentUserProvider)?.id)),
+      ('company logo letterhead print header', CompanyLogoSettings(orgId: org)),
+      ('footer notes print documents terms', _FooterNotesPanel(orgId: org)),
+      ('ledger messages statement message', _LedgerMessagesPanel(orgId: org)),
+      ('beneficiaries investors profit share', OrgBeneficiariesPanel(orgId: org)),
+      ('payroll notes salary slip', _PayrollNotesPanel(orgId: org)),
+      if (_values['org.collections_approval'] ?? false) ('collection approvers receipts approval', _CollectionApproversPanel(orgId: org)),
+      if (_values['org.hide_main_groups_by_branch'] ?? false) ('hidden groups hide main groups branch products', _HiddenGroupsPanel(orgId: org)),
+      ('serious zone danger block negative stock zero cost receipt', _seriousZone()),
+    ];
+  }
+
+  List<Widget> _panelWidgets() {
+    final q = _search.trim().toLowerCase();
+    return [
+      for (final p in _panelList())
+        if (q.isEmpty || matchesQuery(p.$1, q)) ...[const SizedBox(height: 16), p.$2],
+    ];
+  }
+
   List<Widget> _buildGroupedToggles() {
     final byKey = {for (final t in _toggles) t.key: t};
     final assigned = <String>{};
@@ -2579,7 +2614,8 @@ class _ErpAdminSettingsScreenState
     ];
     section('Other', Icons.tune, leftover);
 
-    if (out.isEmpty && searching) {
+    final panelHit = searching && _panelList().any((p) => matchesQuery(p.$1, q));
+    if (out.isEmpty && searching && !panelHit) {
       out.add(Container(
         constraints: const BoxConstraints(maxWidth: 1040),
         padding: const EdgeInsets.symmetric(vertical: 48),
@@ -2914,64 +2950,8 @@ class _ErpAdminSettingsScreenState
                   ],
                   const SizedBox(height: 16),
                   ..._buildGroupedToggles(),
-                  // The panels below are not part of the toggle list — hide them
-                  // while a search is active so results stay focused.
-                  if (_search.isEmpty) ...[
-                  if (ref.read(currentUserProvider)?.role ==
-                          WebUserRole.masterAdmin ||
-                      ref.read(currentUserProvider)?.role ==
-                          WebUserRole.superAdmin) ...[
-                    const SizedBox(height: 16),
-                    _FiscalYearPanel(
-                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                    const SizedBox(height: 16),
-                    _DashboardPasswordPanel(
-                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  ],
-                  // Voucher code and "GRN without PO": any admin of the organisation.
-                  if (ref.read(currentUserProvider)?.role == WebUserRole.admin ||
-                      ref.read(currentUserProvider)?.role == WebUserRole.masterAdmin ||
-                      ref.read(currentUserProvider)?.role == WebUserRole.superAdmin) ...[
-                    const SizedBox(height: 16),
-                    _VoucherCodePanel(
-                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                    const SizedBox(height: 16),
-                    _GrnDirectPanel(
-                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  ],
-                  const SizedBox(height: 16),
-                  SignatureStampSettings(
-                    orgId: ref.read(currentUserProvider)?.orgId ?? '',
-                    userId: ref.read(currentUserProvider)?.id,
-                  ),
-                  const SizedBox(height: 16),
-                  CompanyLogoSettings(
-                    orgId: ref.read(currentUserProvider)?.orgId ?? '',
-                  ),
-                  const SizedBox(height: 16),
-                  _FooterNotesPanel(
-                      orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  const SizedBox(height: 16),
-                  _LedgerMessagesPanel(
-                      orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  const SizedBox(height: 16),
-                  OrgBeneficiariesPanel(
-                      orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  const SizedBox(height: 16),
-                  _PayrollNotesPanel(
-                      orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  if (_values['org.collections_approval'] ?? false) ...[
-                    const SizedBox(height: 16),
-                    _CollectionApproversPanel(orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  ],
-                  if (_values['org.hide_main_groups_by_branch'] ?? false) ...[
-                    const SizedBox(height: 16),
-                    _HiddenGroupsPanel(
-                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                  ],
-                  const SizedBox(height: 8),
-                  _seriousZone(),
-                  ], // end: panels hidden while searching
+                  // The cards below the toggle list are searched too: each has its own keywords.
+                  ..._panelWidgets(),
                 ],
               ),
             ),
