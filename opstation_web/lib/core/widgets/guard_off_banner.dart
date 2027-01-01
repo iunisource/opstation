@@ -38,10 +38,10 @@ class GuardOffBannerState extends ConsumerState<GuardOffBanner> {
     _loadedFor = '${u.orgId}|${u.role.name}';
     if (u.role != WebUserRole.masterAdmin && u.role != WebUserRole.superAdmin && u.role != WebUserRole.admin) return;
     try {
-      final cfg = await Supabase.instance.client.from('app_config').select('key, value')
-          .eq('org_id', u.orgId!).isFilter('branch_id', null)
+      final cfg = await Supabase.instance.client.from('app_config').select('key, value, branch_id')
+          .eq('org_id', u.orgId!)
           .inFilter('key', ['org.do_allow_no_stock', 'org.do_no_stock_groups']);
-      final m = {for (final r in cfg as List) '${r['key']}': '${r['value'] ?? ''}'.trim()};
+      final m = {for (final r in cfg as List) if (r['branch_id'] == null || '${r['branch_id']}'.isEmpty) '${r['key']}': '${r['value'] ?? ''}'.trim()};
       if (m['org.do_allow_no_stock'] != 'true') return;
       final raw = m['org.do_no_stock_groups'] ?? 'all';
       var scope = 'all main groups';

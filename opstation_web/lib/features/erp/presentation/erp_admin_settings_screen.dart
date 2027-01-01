@@ -5124,8 +5124,12 @@ class _DoNoStockGroupsPanelState extends State<_DoNoStockGroupsPanel> {
     try {
       final tax = await c.from('product_taxonomies').select('name')
           .eq('org_id', widget.orgId).eq('taxonomy_type', 'main_group').order('name');
-      final cfg = await c.from('app_config').select('value')
-          .eq('org_id', widget.orgId).eq('key', _key).isFilter('branch_id', null).maybeSingle();
+      final cfgRows = await c.from('app_config').select('value, branch_id')
+          .eq('org_id', widget.orgId).eq('key', _key);
+      Map? cfg;
+      for (final r in cfgRows as List) {
+        if (r['branch_id'] == null || '${r['branch_id']}'.isEmpty) { cfg = r as Map; break; }
+      }
       final raw = '${cfg?['value'] ?? 'all'}'.trim();
       var all = true;
       var picked = <String>{};

@@ -3394,10 +3394,11 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     var doNoStockOn = false;
     if (demand.entries.any((e) => e.value > stockOf(e.key))) {
       try {
-        final cfg = await Supabase.instance.client.from('app_config').select('key, value')
-            .eq('org_id', orgId!).isFilter('branch_id', null)
+        // Org-wide rows only: branch_id is NULL or empty, depending on how the row was first saved.
+        final cfg = await Supabase.instance.client.from('app_config').select('key, value, branch_id')
+            .eq('org_id', orgId!)
             .inFilter('key', ['org.do_allow_no_stock', 'org.do_no_stock_groups']);
-        final m = {for (final r in cfg as List) '${r['key']}': '${r['value'] ?? ''}'.trim()};
+        final m = {for (final r in cfg as List) if (r['branch_id'] == null || '${r['branch_id']}'.isEmpty) '${r['key']}': '${r['value'] ?? ''}'.trim()};
         doNoStockOn = m['org.do_allow_no_stock'] == 'true';
         final raw = m['org.do_no_stock_groups'] ?? 'all';
         if (raw.startsWith('[')) {
