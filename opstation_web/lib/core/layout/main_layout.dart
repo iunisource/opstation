@@ -1434,11 +1434,8 @@ class _MainLayoutState extends ConsumerState<MainLayout> {
       e.preventDefault();
       e.stopPropagation();
       _openSearch();
-    } else if (key == 'a') {
-      // Ctrl/Cmd+A finds a screen — but inside a text box it stays "select all".
-      final el = html.document.activeElement;
-      final tag = (el?.tagName ?? '').toLowerCase();
-      if (tag == 'input' || tag == 'textarea' || tag == 'select' || el?.isContentEditable == true) return;
+    } else if (key == 'm') {
+      // Ctrl+M (Cmd+M is taken by macOS to minimise the window, so on a Mac use Ctrl+M): find a screen in any module.
       e.preventDefault();
       e.stopPropagation();
       _openScreenSearch();
