@@ -2925,13 +2925,18 @@ class _ErpAdminSettingsScreenState
                     _FiscalYearPanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                     const SizedBox(height: 16),
+                    _DashboardPasswordPanel(
+                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
+                  ],
+                  // Voucher code and "GRN without PO": any admin of the organisation.
+                  if (ref.read(currentUserProvider)?.role == WebUserRole.admin ||
+                      ref.read(currentUserProvider)?.role == WebUserRole.masterAdmin ||
+                      ref.read(currentUserProvider)?.role == WebUserRole.superAdmin) ...[
+                    const SizedBox(height: 16),
                     _VoucherCodePanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                     const SizedBox(height: 16),
                     _GrnDirectPanel(
-                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
-                    const SizedBox(height: 16),
-                    _DashboardPasswordPanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                   ],
                   const SizedBox(height: 16),
