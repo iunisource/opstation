@@ -634,6 +634,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
   // inline add row
   String? _addProductId;
   PackInfo _pack = PackInfo.none; // branch's optional Master Pack columns (org.so_print_cols)
+  bool _showPrices = false; // org.so_show_prices: show the product profile's sale price on the order
+  Map<String, double> _prices = {}; // product id -> selling price from the product profile
+  double _rateOf(Map it) => _prices['${it['product_id']}'] ?? 0;
+  double _valueOf(Map it) => _rateOf(it) * ((_soLiveQtyOf(it))?.toDouble() ?? 0);
   String? _addUomId;
   final _addQtyCtrl = TextEditingController(text: '1');
   final _addQtyFocus = FocusNode();
@@ -826,7 +830,23 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       }
       final packInfo = await PackInfo.load(orgId: orgId, branchId: order['branch_id'] as String?, cfgKey: 'org.so_print_cols',
           productIds: [for (final it in items) it['product_id']]);
+      var showPrices = false;
+      final prices = <String, double>{};
+      try {
+        final pc = await Supabase.instance.client.from('app_config').select('value, branch_id')
+            .eq('org_id', orgId).eq('key', 'org.so_show_prices');
+        for (final r in pc as List) {
+          if (r['branch_id'] == null || '${r['branch_id']}'.isEmpty) showPrices = '${r['value']}'.trim() == 'true';
+        }
+        if (showPrices && items.isNotEmpty) {
+          final pr = await Supabase.instance.client.from('products').select('id, selling_price')
+              .inFilter('id', [for (final it in items) it['product_id'] as String]);
+          for (final r in pr as List) { prices['${r['id']}'] = (r['selling_price'] as num?)?.toDouble() ?? 0; }
+        }
+      } catch (_) {}
       setState(() {
+        _showPrices = showPrices;
+        _prices = prices;
         _pack = packInfo;
         _linkedSoSiId = linkedSiId;
         _detail = Map<String,dynamic>.from(order);
@@ -953,8 +973,11 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       showPackQty: _pack.qty,
       packSize: _pack.packSizeOf(it['product_id']),
       packQty: _pack.packQtyOf(it['product_id'], it['quantity'] as num?),
+      unitPrice: _showPrices && it['is_foc'] != true ? _rateOf(it) : null,
+      lineTotal: _showPrices && it['is_foc'] != true ? _rateOf(it) * ((it['quantity'] as num?)?.toDouble() ?? 0) : null,
     );
     final lines = _items.where((it) => it['is_foc'] != true).map(soLine).toList();
+    final orderValue = lines.fold<double>(0, (a, l) => a + (l.lineTotal ?? 0));
     final focLines = _items.where((it) => it['is_foc'] == true).map(soLine).toList();
     final date = _detail['voucher_date'] != null
         ? DateFormat('d MMM yyyy').format(DateTime.parse(_detail['voucher_date'] as String)) : null;
@@ -978,6 +1001,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       remarks: _detail['remarks'] as String?,
       lines: lines,
       focLines: focLines.isEmpty ? null : focLines,
+      grandTotal: _showPrices ? orderValue : null,
       preparedBy: _meta.preparedBy,
       createdAt: createdAt,
       footerNote: _meta.soFooter,
@@ -2121,6 +2145,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                     if (_pack.qty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
                     if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap(_pack.size || _pack.qty ? 'Unit Qty' : 'Qty Ordered'), style: ErpLook.th())),
+                    if (_showPrices) Expanded(flex: 2, child: Text(ErpLook.cap('Rate'), style: ErpLook.th())),
+                    if (_showPrices) Expanded(flex: 2, child: Text(ErpLook.cap('Amount'), style: ErpLook.th())),
                     SizedBox(width: _canEditLines ? 40 : 0),
                   ]),
                 ),
@@ -2151,6 +2177,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                                 onTapOutside: (_) => _soSaveQty(item['id'] as String, reload: false),
                               ))
                             : Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
+                        if (_showPrices) Expanded(flex: 2, child: Text(_n4(_rateOf(item)), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_showPrices) Expanded(flex: 2, child: Text(_n4(_valueOf(item)), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
                         if (_canEditLines) SizedBox(width: 40, child: IconButton(
                           icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.danger),
                           onPressed: () => _deleteItem(item['id'] as String),
@@ -2169,11 +2197,14 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       decoration: ErpLook.footRow(),
                       child: Row(children: [
-                        const Expanded(flex: 5, child: Text('Total Quantity', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                        Expanded(flex: 5 + _pack.extraFlex, child: const Text('Total Quantity', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
                         Expanded(flex: 2, child: Text(
                             _n4(totalQty),
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
-                        if (_pack.extraFlex > 0) Expanded(flex: _pack.extraFlex, child: const SizedBox.shrink()),
+                        if (_showPrices) const Expanded(flex: 2, child: SizedBox.shrink()),
+                        if (_showPrices) Expanded(flex: 2, child: Text(
+                            _n4(_items.where((it) => it['is_foc'] != true).fold<double>(0, (a, it) => a + _valueOf(it))),
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
                         if (_canEditLines) const SizedBox(width: 40),
                       ]),
                     );

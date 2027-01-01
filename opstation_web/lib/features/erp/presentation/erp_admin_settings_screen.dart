@@ -752,6 +752,13 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.do_supervisor_users', 'Extra users allowed to supervise Delivery Orders'),
   ),
   _AdminToggle(
+    'org.so_show_prices',
+    'Sales Order: show prices (sale price from the product profile)',
+    'When ON, the Sales Order screen and its print show a Rate column (the product\'s sale price from its profile) '
+        'and an Amount column with the order value. The prices are for display only; the invoice still prices from the product profile when it is created. '
+        'When OFF, a Sales Order shows quantities only.',
+  ),
+  _AdminToggle(
     'org.si_aging_footer',
     'Sales Invoice print: customer aging and balance in the footer',
     'When ON, a printed Sales Invoice ends with the customer\'s aging grid (current, 1-30, 31-60, 61-90 and '
@@ -1383,6 +1390,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.sri_supervise_flow',
     'org.si_print_choice',
     'org.si_aging_footer',
+    'org.so_show_prices',
     'org.sri_reason_required',
     'org.customer_supervise_flow',
     'org.customer_edit_supervise_flow',

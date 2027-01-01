@@ -41,7 +41,7 @@ const Map<String, _ScreenSettings> _screenSettings = {
   // ── Sales ──
   '/erp/quotation': _ScreenSettings('Quotation', ['org.quotation_custom_company']),
   '/erp/sales': _ScreenSettings('Sales Order', [
-    'org.foc_enabled', 'org.schemes_enabled', ..._salesPrint,
+    'org.foc_enabled', 'org.schemes_enabled', 'org.so_show_prices', ..._salesPrint,
   ], ['footer.org.footer_note_so', 'footer.org.voucher_footer_note', 'so_print_cols', 'remark_templates']),
   '/erp/delivery-orders': _ScreenSettings('Delivery Order', [
     'org.credit_limit_alert', 'org.aging_alert', 'org.delivery_flow_enabled', 'org.do_allow_no_stock',
