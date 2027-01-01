@@ -2117,9 +2117,9 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                   child: Row(children: [
                     Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                     Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
-                    Expanded(flex: 2, child: Text(ErpLook.cap('Qty Ordered'), style: ErpLook.th())),
-                    if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                     if (_pack.qty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
+                    if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
+                    Expanded(flex: 2, child: Text(ErpLook.cap(_pack.size || _pack.qty ? 'Unit Qty' : 'Qty Ordered'), style: ErpLook.th())),
                     SizedBox(width: _canEditLines ? 40 : 0),
                   ]),
                 ),
@@ -2137,6 +2137,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                             Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_pack.qty) Expanded(flex: 2, child: Text(_pack.qtyText(item['product_id'], (_soLiveQtyOf(item))), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_pack.size) Expanded(flex: 2, child: Text(_pack.sizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: _canEditLines
                             ? SizedBox(height: 32, child: TextField(
                                 controller: _qtyControllers[item['id'] as String],
@@ -2148,8 +2150,6 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                                 onTapOutside: (_) => _soSaveQty(item['id'] as String, reload: false),
                               ))
                             : Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
-                        if (_pack.size) Expanded(flex: 2, child: Text(_pack.sizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
-                        if (_pack.qty) Expanded(flex: 2, child: Text(_pack.qtyText(item['product_id'], (_soLiveQtyOf(item))), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         if (_canEditLines) SizedBox(width: 40, child: IconButton(
                           icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.danger),
                           onPressed: () => _deleteItem(item['id'] as String),
@@ -4167,10 +4167,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                     child: Row(children: [
                       Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                       Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
+                      if (_showPackQty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
+                      if (_showPackSize) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('SO Qty'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Available'), style: ErpLook.th())),
-                      if (_showPackSize) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
-                      if (_showPackQty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Delivered'), style: ErpLook.th())),
                     ]),
                   ),
@@ -4194,11 +4194,11 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                           if (item['products']?['sku'] != null) Text(item['products']['sku'] as String, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_showPackQty) Expanded(flex: 2, child: Text(_packQtyText(item['product_id'], item['qty_delivered'] as num?), style: const TextStyle(color: AppTheme.textSecondary))),
+                        if (_showPackSize) Expanded(flex: 2, child: Text(_packSizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary))),
                         Expanded(flex: 2, child: Text(item['qty_ordered'] != null ? _n4(item['qty_ordered'] as num) : '-', style: const TextStyle(fontWeight: FontWeight.w600))),
                         Expanded(flex: 2, child: Text(item['qty_available'] != null ? _n4(item['qty_available'] as num) : '-',
                             style: TextStyle(color: ((item['qty_available'] as num?)?.toDouble() ?? 0) > 0 ? AppTheme.success : AppTheme.danger, fontWeight: FontWeight.w600))),
-                        if (_showPackSize) Expanded(flex: 2, child: Text(_packSizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary))),
-                        if (_showPackQty) Expanded(flex: 2, child: Text(_packQtyText(item['product_id'], item['qty_delivered'] as num?), style: const TextStyle(color: AppTheme.textSecondary))),
                         Expanded(flex: 2, child: Text(item['qty_delivered'] != null ? _n4(item['qty_delivered'] as num) : '-',
                             style: const TextStyle(fontWeight: FontWeight.w700, color: AppTheme.primary))),
                       ]),
@@ -4286,10 +4286,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                     child: Row(children: [
                       Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                       Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
+                      if (_showPackQty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
+                      if (_showPackSize) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Pending'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Available'), style: ErpLook.th())),
-                      if (_showPackSize) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
-                      if (_showPackQty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text('Deliver Qty *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.primary))),
                     ]),
                   ),
@@ -4332,11 +4332,11 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                               const Text('No barcode — type the quantity', style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),
                           ])),
                           Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                          if (_showPackQty) Expanded(flex: 2, child: Text(_packQtyText(item['product_id'], double.tryParse(ctrl?.text.trim() ?? '')), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                          if (_showPackSize) Expanded(flex: 2, child: Text(_packSizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                           Expanded(flex: 2, child: Text(_n4(pending), style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.w600))),
                           Expanded(flex: 2, child: Text(_n4(available),
                               style: TextStyle(color: available >= totalPending ? AppTheme.success : AppTheme.danger, fontWeight: FontWeight.w600))),
-                          if (_showPackSize) Expanded(flex: 2, child: Text(_packSizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
-                          if (_showPackQty) Expanded(flex: 2, child: Text(_packQtyText(item['product_id'], double.tryParse(ctrl?.text.trim() ?? '')), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                           Expanded(flex: 2, child: ctrl != null ? SizedBox(height: 32, child: Focus(
                             onFocusChange: (has) {
                               if (has) _scannedBefore[item['id'] as String] = double.tryParse(ctrl.text) ?? 0;
@@ -6062,9 +6062,9 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                   child: Row(children: [
                     Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                     Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
-                    Expanded(flex: 2, child: Text(ErpLook.cap('Qty'), style: ErpLook.th())),
-                    if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                     if (_pack.qty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
+                    if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
+                    Expanded(flex: 2, child: Text(ErpLook.cap(_pack.size || _pack.qty ? 'Unit Qty' : 'Qty'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Unit Price'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Discount %'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Disc. Price/Unit'), style: ErpLook.th())),
@@ -6171,9 +6171,9 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                           if (_showIncentive && schemeTagChip(item) != null) schemeTagChip(item)!,
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
-                        Expanded(flex: 2, child: Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
-                        if (_pack.size) Expanded(flex: 2, child: Text(_pack.sizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         if (_pack.qty) Expanded(flex: 2, child: Text(_pack.qtyText(item['product_id'], qty), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_pack.size) Expanded(flex: 2, child: Text(_pack.sizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        Expanded(flex: 2, child: Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
                         Expanded(flex: 2, child: item['is_foc'] == true
                             ? const Text('Free', style: TextStyle(color: Colors.teal, fontWeight: FontWeight.w600))
                             : (_priceEditable && !_isLocked)
