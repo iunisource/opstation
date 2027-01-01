@@ -2699,8 +2699,19 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       uom: it['uoms']?['abbreviation'] as String?,
       qty: (it['qty_delivered'] as num?)?.toDouble() ?? 0,
     );
-    final lines = _items.where((it) => it['is_foc'] != true).map(doLine).toList();
-    final focLines = _items.where((it) => it['is_foc'] == true).map(doLine).toList();
+    // A DO that is not saved yet has no lines in the database: print what is on screen
+    // (the quantities about to be delivered) under a DRAFT mark instead of an empty page.
+    final unsaved = _items.isEmpty && _deliverQtyCtrl.isNotEmpty;
+    final List<Map> src = unsaved
+        ? [for (final e in _deliverQtyCtrl.entries)
+            if ((double.tryParse(e.value.text.trim()) ?? 0) > 0)
+              () {
+                final so = _soItems.firstWhere((i) => i['id'] == e.key, orElse: () => <String, dynamic>{});
+                return <String, dynamic>{...so, 'qty_delivered': double.tryParse(e.value.text.trim()) ?? 0};
+              }()]
+        : _items;
+    final lines = src.where((it) => it['is_foc'] != true && it['products'] != null).map(doLine).toList();
+    final focLines = src.where((it) => it['is_foc'] == true && it['products'] != null).map(doLine).toList();
     final date = _detail['voucher_date'] != null
         ? DateFormat('d MMM yyyy').format(DateTime.parse(_detail['voucher_date'] as String)) : null;
     final cust = _linkedSo['customers'] as Map?;
@@ -2717,7 +2728,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       if (_vt(_detail['vehicle_number']) != null) 'Vehicle #': _vt(_detail['vehicle_number'])!,
     };
     await VoucherPdf.printVoucher(
-      watermark: VoucherPdf.docMark(_detail),
+      watermark: VoucherPdf.voidMark(_detail) ?? (unsaved ? 'DRAFT' : null),
       voucherNumber: _detail['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Delivery Order',
       checkedByLabel: 'Received By',
@@ -2730,7 +2741,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       customerContact: cust?['contact_person'] as String?,
       customerPhone: cust?['phone'] as String?,
       salespersonName: _meta.salespersonName,
-      status: (_detail['status'] as String? ?? '').replaceAll('_', ' '),
+      status: unsaved ? 'draft' : (_detail['status'] as String? ?? '').replaceAll('_', ' '),
       lines: lines,
       focLines: focLines.isEmpty ? null : focLines,
       preparedBy: _meta.preparedBy,
