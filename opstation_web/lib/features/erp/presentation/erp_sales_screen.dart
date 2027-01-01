@@ -2452,7 +2452,9 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         final delivered = (soItem['qty_delivered'] as num?)?.toDouble() ?? 0;
         final pending = ordered - delivered;
         if (!existingSoItemIds.contains(soItem['id'] as String) && pending > 0) {
-          _deliverQtyCtrl[soItem['id'] as String] = TextEditingController(text: _plain4(pending));
+          final pre = _editPrefill[do_['id']]?[soItem['id'] as String];
+          _deliverQtyCtrl[soItem['id'] as String] = TextEditingController(
+              text: _plain4(pre != null && pre > 0 && pre < pending ? pre : pending));
         }
       }
 
@@ -2750,6 +2752,88 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       final on = m['org.do_void_users_enabled'] == 'true' && ids.contains(uid);
       if (mounted && on != _extraVoider) setState(() => _extraVoider = on);
     } catch (e) { debugPrint('void right: $e'); }
+  }
+
+  /// "Edit delivery": old quantities carried to the replacement draft (new DO id -> SO item id -> qty).
+  static final Map<String, Map<String, double>> _editPrefill = {};
+
+  /// Can reopen a saved delivery: admins, users chosen to void, and anyone while the DO is unlocked.
+  bool get _canEditDelivery => _canDelete || !_isLocked;
+
+  /// Saved Delivery Orders cannot be changed in place (stock and accounting are already posted).
+  /// This reverses the delivery with the same routine as Void, then opens a fresh draft Delivery Order
+  /// for the same Sales Order with the old quantities, vehicle, date and remarks filled in.
+  Future<void> _editDelivery() async {
+    final db = Supabase.instance.client;
+    try {
+      final sis = await db.from('sales_invoices').select('voucher_number, is_voided').eq('do_id', _detail['id']);
+      final active = (sis as List).where((x) => x['is_voided'] != true).toList();
+      if (active.isNotEmpty) {
+        _showSnack('Cannot edit: Sales Invoice ${active.first['voucher_number']} exists. Void it first.');
+        return;
+      }
+    } catch (e) { _showSnack(friendlyError('Could not check', e)); return; }
+
+    final confirm = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Edit this delivery?'),
+      content: Text('${_detail['voucher_number']} will be reversed (stock added back, accounting reversed) and kept as voided for the audit trail. '
+          'A new draft Delivery Order opens with the same quantities, vehicle, date and remarks, ready for you to correct and save.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(false), child: const Text('Cancel')),
+        ElevatedButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(true), child: const Text('Reverse and edit')),
+      ],
+    ));
+    if (confirm != true || !mounted) return;
+
+    final orgId = _orgId;
+    final branchId = _detail['branch_id'] as String;
+    final user = ref.read(currentUserProvider);
+    final old = Map<String, dynamic>.from(_detail);
+    final oldId = old['id'] as String;
+    final oldNum = old['voucher_number'] as String? ?? '';
+    final qtys = <String, double>{};
+    for (final it in _items) {
+      final sid = it['so_item_id'] as String?;
+      if (sid != null) qtys[sid] = (qtys[sid] ?? 0) + ((it['qty_delivered'] as num?)?.toDouble() ?? 0);
+    }
+    SavingOverlay.show(context, label: 'Reversing delivery…');
+    try {
+      await db.rpc('void_delivery_order', params: {
+        'p_do_id': oldId, 'p_user_id': user?.id,
+        'p_moved_at': movedAtForVoucher(old['voucher_date'] as String?),
+      });
+      try { await db.rpc('carton_release_marks', params: {'p_org': orgId, 'p_doc_id': oldId}); } catch (_) {}
+      final bankErr = await _bankCancelledVoucherNumber(orgId: orgId, branchId: branchId, voucherNumber: oldNum);
+      if (bankErr != null) _showSnack('Bank # failed: $bankErr');
+      await _logAudit(oldId, 'DO', 'voided', 'Voucher $oldNum reversed for editing -- GL & stock reversed');
+
+      final year = DateTime.now().year;
+      final num = await VoucherPrefix.apply(orgId, await db.rpc('next_voucher_number',
+          params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'DO', 'p_year': year}), type: 'DO', year: year);
+      final newId = 'do_${DateTime.now().millisecondsSinceEpoch}';
+      await db.from('delivery_orders').insert({
+        'id': newId, 'org_id': orgId, 'branch_id': branchId,
+        'voucher_number': num,
+        'voucher_date': old['voucher_date'],
+        'so_id': old['so_id'], 'customer_id': old['customer_id'],
+        'remarks': old['remarks'],
+        'vehicle_driver_name': old['vehicle_driver_name'],
+        'vehicle_driver_contact': old['vehicle_driver_contact'],
+        'vehicle_number': old['vehicle_number'],
+        'status': 'saved', 'is_locked': false,
+        'created_by': user?.id,
+      });
+      await _logAudit(newId, 'DO', 'created', 'Replaces $oldNum (edited delivery)');
+      _editPrefill[newId] = qtys;
+      await _loadList();
+      if (!mounted) return;
+      SavingOverlay.hide();
+      _showSnack('$oldNum reversed. Correct the quantities on $num and save.');
+      _openDoc(context, ref, '/erp/delivery-orders', 'Delivery Orders', newId);
+    } catch (e) {
+      if (mounted) SavingOverlay.hide();
+      _showSnack(friendlyError('Could not edit the delivery', e));
+    }
   }
 
   Future<void> _deleteDO() async {
@@ -4026,6 +4110,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       IconButton(icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary), tooltip: 'Print / PDF', onPressed: _printDO),
       if (_btOn && _items.isNotEmpty)
         IconButton(icon: const Icon(Icons.qr_code_2_outlined, color: AppTheme.textSecondary), tooltip: 'Serial numbers', onPressed: _doSerials),
+      if (_canEditDelivery && !isVoided && _items.isNotEmpty)
+        IconButton(icon: const Icon(Icons.edit_note_rounded, color: AppTheme.textSecondary), tooltip: 'Edit delivery (reverse and redo)', onPressed: _editDelivery),
       if (_canDelete && !isVoided)
         IconButton(icon: const Icon(Icons.block, color: AppTheme.danger), tooltip: 'Void', onPressed: _deleteDO),
     ];
