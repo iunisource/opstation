@@ -730,6 +730,14 @@ const List<_AdminToggle> _toggles = [
         'will still refuse negative stock.',
   ),
   _AdminToggle(
+    'org.do_void_users_enabled',
+    'Let chosen users void Delivery Orders',
+    'Admins and master admins can always void a Delivery Order. Turn this ON to also let the '
+        'users you pick below void them. A DO that already has a live Sales Invoice still has to '
+        'have that invoice voided first. When OFF, only admins can void.',
+    users: _UsersField('org.do_void_users', 'Users allowed to void Delivery Orders'),
+  ),
+  _AdminToggle(
     'org.do_supervise_flow',
     'Supervision for Delivery Orders',
     'When ON, a "Supervise" action appears on each Delivery Order as an extra '
@@ -1356,6 +1364,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.collections_approval',
     'org.delivery_flow_enabled',
     'org.do_allow_no_stock',
+    'org.do_void_users_enabled',
     'org.foc_enabled',
     'org.customer_targets_enabled',
     'org.npl_enabled',
@@ -2550,6 +2559,7 @@ class _ErpAdminSettingsScreenState
       if (_isMasterRole) ('dashboard privacy password protect numbers', _DashboardPasswordPanel(orgId: org)),
       if (_isAdminRole) ('voucher code prefix numbering company short code invoice number TTC UTC', _VoucherCodePanel(orgId: org)),
       if (_isAdminRole) ('receive goods without po grn purchase order direct receiving branch', _GrnDirectPanel(orgId: org)),
+      if (_isAdminRole) ('delivery order print columns master pack size qty carton branch', _DoPrintColsPanel(orgId: org)),
       ('signatures company stamp user signature approver', SignatureStampSettings(orgId: org, userId: ref.read(currentUserProvider)?.id)),
       ('company logo letterhead print header', CompanyLogoSettings(orgId: org)),
       ('footer notes print documents terms', _FooterNotesPanel(orgId: org)),
@@ -2792,6 +2802,10 @@ class _ErpAdminSettingsScreenState
     if (ledger != null) {
       gap();
       children.add(_LedgerMessagesPanel(orgId: orgId, only: ledger));
+    }
+    if (ex.contains('do_print_cols')) {
+      gap();
+      children.add(_DoPrintColsPanel(orgId: orgId));
     }
     if (ex.contains('collection_approvers') && (_values['org.collections_approval'] ?? false)) {
       gap();
@@ -5381,6 +5395,103 @@ class _GrnDirectPanelState extends State<_GrnDirectPanel> {
                   value: _on.contains('${b['id']}'),
                   onChanged: (v) => _set('${b['id']}', v),
                 ),
+            ]),
+    );
+  }
+}
+
+
+/// Delivery Order print: optional columns, chosen per branch (app_config 'org.do_print_cols',
+/// value = comma list of 'size' and/or 'qty'). Nothing ticked = the usual print.
+class _DoPrintColsPanel extends StatefulWidget {
+  final String orgId;
+  const _DoPrintColsPanel({required this.orgId});
+  @override
+  State<_DoPrintColsPanel> createState() => _DoPrintColsPanelState();
+}
+
+class _DoPrintColsPanelState extends State<_DoPrintColsPanel> {
+  static const _key = 'org.do_print_cols';
+  List<Map<String, dynamic>> _branches = [];
+  final Map<String, Set<String>> _cols = {};
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.orgId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final c = Supabase.instance.client;
+      final b = await c.from('branches').select('id,name,is_active').eq('org_id', widget.orgId).order('name');
+      final cfg = await c.from('app_config').select('branch_id,value').eq('org_id', widget.orgId).eq('key', _key);
+      if (!mounted) return;
+      setState(() {
+        _branches = [for (final r in b as List) if (r['is_active'] != false) Map<String, dynamic>.from(r as Map)];
+        _cols.clear();
+        for (final r in cfg as List) {
+          if (r['branch_id'] == null) continue;
+          _cols['${r['branch_id']}'] = '${r['value'] ?? ''}'.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+        }
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _set(String branchId, String col, bool on) async {
+    final cur = Set<String>.from(_cols[branchId] ?? {});
+    on ? cur.add(col) : cur.remove(col);
+    setState(() => _cols[branchId] = cur);
+    try {
+      await Supabase.instance.client.from('app_config').upsert(
+          {'key': _key, 'value': (cur.toList()..sort()).join(','), 'org_id': widget.orgId, 'branch_id': branchId},
+          onConflict: 'key,org_id,branch_id');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('That did not save', e))));
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppTheme.border)),
+      child: _loading
+          ? const LinearProgressIndicator()
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Delivery Order print: extra columns', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              const Text(
+                  'Tick the columns each branch wants on its printed Delivery Orders. Master Pack Size is the pieces per master pack '
+                  'from the product profile; Master Pack Qty is the delivered quantity divided by that size. Unticked columns stay off the print.',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+              const SizedBox(height: 6),
+              if (_branches.isEmpty) const Text('No branches.', style: TextStyle(fontSize: 12.5)),
+              for (final b in _branches) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('${b['name'] ?? b['id']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                Wrap(spacing: 18, children: [
+                  for (final c in const [('size', 'Master Pack Size'), ('qty', 'Master Pack Qty')])
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Checkbox(
+                        value: (_cols['${b['id']}'] ?? {}).contains(c.$1),
+                        onChanged: (v) => _set('${b['id']}', c.$1, v == true),
+                      ),
+                      Text(c.$2),
+                    ]),
+                ]),
+              ],
             ]),
     );
   }

@@ -2277,6 +2277,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   void initState() {
     super.initState();
     _loadList();
+    _loadVoidRight();
     if (widget.focusId != null) _loadDetail(widget.focusId!);
   }
 
@@ -2558,9 +2559,25 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   bool get _isSaved => (_detail['status'] as String? ?? 'saved') == 'saved';
   bool get _isAdmin { final r = ref.read(currentUserProvider)?.role; return r == WebUserRole.masterAdmin || r == WebUserRole.admin; }
   bool get _canEditDate => (_datesEditable || _isAdmin) && !_isLocked && !(_detail['is_voided'] as bool? ?? false);
+  bool _extraVoider = false; // org.do_void_users_enabled + listed in org.do_void_users
   bool get _canDelete {
     final role = ref.read(currentUserProvider)?.role;
-    return role == WebUserRole.masterAdmin || role == WebUserRole.admin;
+    return role == WebUserRole.masterAdmin || role == WebUserRole.admin || _extraVoider;
+  }
+
+  Future<void> _loadVoidRight() async {
+    try {
+      final oid = _orgId;
+      final uid = ref.read(currentUserProvider)?.id;
+      if (oid == null || uid == null) return;
+      final cfg = await Supabase.instance.client.from('app_config').select('key, value')
+          .eq('org_id', oid).isFilter('branch_id', null)
+          .inFilter('key', ['org.do_void_users_enabled', 'org.do_void_users']);
+      final m = {for (final r in cfg as List) '${r['key']}': '${r['value'] ?? ''}'.trim()};
+      final ids = (m['org.do_void_users'] ?? '').split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+      final on = m['org.do_void_users_enabled'] == 'true' && ids.contains(uid);
+      if (mounted && on != _extraVoider) setState(() => _extraVoider = on);
+    } catch (_) {}
   }
 
   Future<void> _deleteDO() async {
@@ -2693,12 +2710,44 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
 
   Future<void> _printDO() async {
     final user = ref.read(currentUserProvider);
-    VoucherLine doLine(Map it) => VoucherLine(
-      product: it['products']?['name'] as String? ?? '-',
-      sku: it['products']?['sku'] as String?,
-      uom: it['uoms']?['abbreviation'] as String?,
-      qty: (it['qty_delivered'] as num?)?.toDouble() ?? 0,
-    );
+    // Optional master-pack columns, chosen per branch in Admin Settings (blank = usual print).
+    var packCols = <String>{};
+    final packOf = <String, double>{};
+    try {
+      final bid = _detail['branch_id'] as String?;
+      final oid = _orgId;
+      if (bid != null && oid != null) {
+        final cfg = await Supabase.instance.client.from('app_config').select('value')
+            .eq('org_id', oid).eq('key', 'org.do_print_cols').eq('branch_id', bid).maybeSingle();
+        packCols = '${cfg?['value'] ?? ''}'.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+        if (packCols.isNotEmpty) {
+          final pids = <String>{
+            for (final it in [..._items, ..._soItems]) if (it['product_id'] != null) '${it['product_id']}'
+          };
+          if (pids.isNotEmpty) {
+            final pr = await Supabase.instance.client.from('products').select('id, units_per_carton').inFilter('id', pids.toList());
+            for (final r in pr as List) {
+              final u = (r['units_per_carton'] as num?)?.toDouble();
+              if (u != null && u > 0) packOf['${r['id']}'] = u;
+            }
+          }
+        }
+      }
+    } catch (_) { packCols = <String>{}; }
+    VoucherLine doLine(Map it) {
+      final qty = (it['qty_delivered'] as num?)?.toDouble() ?? 0;
+      final ps = packOf['${it['product_id']}'];
+      return VoucherLine(
+        product: it['products']?['name'] as String? ?? '-',
+        sku: it['products']?['sku'] as String?,
+        uom: it['uoms']?['abbreviation'] as String?,
+        qty: qty,
+        showPackSize: packCols.contains('size'),
+        showPackQty: packCols.contains('qty'),
+        packSize: ps,
+        packQty: ps == null ? null : (qty / ps * 100).round() / 100,
+      );
+    }
     // A DO that is not saved yet has no lines in the database: print what is on screen
     // (the quantities about to be delivered) under a DRAFT mark instead of an empty page.
     final unsaved = _items.isEmpty && _deliverQtyCtrl.isNotEmpty;

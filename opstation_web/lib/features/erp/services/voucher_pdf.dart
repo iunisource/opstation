@@ -1064,12 +1064,16 @@ class VoucherPdf {
     // dropped when no line has a discount.
     final hasDisc = hasMoney && lines.any((l) => (l.discountPct ?? 0) != 0);
     final hasGst = hasMoney && lines.any((l) => (l.gstPct ?? 0) > 0);
+    final hasPackSize = lines.any((l) => l.showPackSize);
+    final hasPackQty = lines.any((l) => l.showPackQty);
     // (header, width or null for flex, right-aligned)
     final cols = <(String, double?, bool)>[
       ('#', 20.0, false),
       ('Product', null, false),
       ('UOM', 34.0, false),
       ('Qty', 42.0, true),
+      if (hasPackSize) ('Pack Size', 46.0, true),
+      if (hasPackQty) ('Pack Qty', 46.0, true),
       if (hasMoney) ('Rate', 56.0, true),
       if (hasDisc) ('Disc %', 38.0, true),
       if (hasDisc) ('Net Rate', 56.0, true),
@@ -1129,6 +1133,8 @@ class VoucherPdf {
                 productCell(l),
                 cell(l.uom ?? '-', false),
                 cell(_n4(l.qty), true),
+                if (hasPackSize) cell(l.packSize != null ? _n4(l.packSize) : '-', true),
+                if (hasPackQty) cell(l.packQty != null ? _n4(l.packQty) : '-', true),
                 if (hasMoney) cell(l.unitPrice != null ? _n4(l.unitPrice) : '-', true),
                 if (hasDisc) cell((l.discountPct ?? 0) != 0 ? '${_n4(l.discountPct)}%' : '-', true),
                 if (hasDisc) cell(net != null ? _n4(net) : '-', true),
@@ -1152,6 +1158,10 @@ class VoucherLine {
   final double? discountPct;
   final double? lineTotal;
   final double? gstPct, gstAmt; // quotations only
+  // Optional master-pack columns (Delivery Order, per-branch setting). A column shows when any
+  // line asks for it; the value is blank when the product has no pack size.
+  final bool showPackSize, showPackQty;
+  final double? packSize, packQty;
 
   VoucherLine({
     required this.product,
@@ -1163,5 +1173,9 @@ class VoucherLine {
     this.lineTotal,
     this.gstPct,
     this.gstAmt,
+    this.showPackSize = false,
+    this.showPackQty = false,
+    this.packSize,
+    this.packQty,
   });
 }
