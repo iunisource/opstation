@@ -1126,6 +1126,21 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     try { await db.from('sales_invoices').update({'remarks': text}).eq('so_id', id).eq('is_locked', false); } catch (_) {}
   }
 
+  /// Pack sizes and profile prices are read when the order opens; products added afterwards need them too.
+  Future<void> _refreshItemInfo() async {
+    try {
+      final oid = _orgId; if (oid == null) return;
+      final pids = [for (final it in _items) it['product_id']];
+      final pack = await PackInfo.load(orgId: oid, branchId: _detail['branch_id'] as String?, cfgKey: 'org.so_print_cols', productIds: pids);
+      final prices = <String, double>{};
+      if (_showPrices && pids.isNotEmpty) {
+        final pr = await Supabase.instance.client.from('products').select('id, selling_price').inFilter('id', [for (final x in pids) '$x']);
+        for (final r in pr as List) { prices['${r['id']}'] = (r['selling_price'] as num?)?.toDouble() ?? 0; }
+      }
+      if (mounted) setState(() { _pack = pack; if (_showPrices) _prices = prices; });
+    } catch (_) {}
+  }
+
   num? _soLiveQtyOf(Map item) => double.tryParse(_qtyControllers[item['id']]?.text.trim() ?? '') ?? (item['quantity'] as num?);
 
   Future<bool> _addItem() async {
@@ -1165,6 +1180,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
         });
         _addProductId = null; _addUomId = null; _addQtyCtrl.text = '1';
       });
+      _refreshItemInfo();
       return true;
     } catch (e) { _showSnack(friendlyError('That did not save', e)); return false; }
   }
@@ -1401,6 +1417,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
         });
         _focProductId = null; _focUomId = null; _focQtyCtrl.text = '1';
       });
+      _refreshItemInfo();
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
 
