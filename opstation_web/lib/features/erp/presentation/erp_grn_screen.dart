@@ -782,6 +782,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
   }
 
   Future<void> _toggleLock() async {
+    if (!_isLocked && _items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (_isLocked && !_canUnlock) { _showSnack('Only admins can unlock'); return; }
     // A draft GRN must be CONFIRMED, not locked: locking alone posts the cost
     // and the ledger but never adds the stock (GRN-2026-0137, Oct 2026).

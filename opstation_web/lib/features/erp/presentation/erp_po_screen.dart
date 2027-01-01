@@ -868,6 +868,7 @@ class _ErpPurchaseScreenState extends ConsumerState<ErpPurchaseScreen> {
   }
 
   Future<void> _toggleLock() async {
+    if (!_isLocked && _items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (_isLocked && !_canUnlock) { _showSnack('Only admins can unlock'); return; }
     final newLocked = !_isLocked;
     final userId = ref.read(currentUserProvider)?.id;
@@ -1017,6 +1018,7 @@ class _ErpPurchaseScreenState extends ConsumerState<ErpPurchaseScreen> {
   }
 
   Future<void> _approve() async {
+    if (_items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (!_canApprove) { _showSnack('You do not have permission to approve.'); return; }
     final u = ref.read(currentUserProvider);
     SavingOverlay.show(context, label: 'Approving…');

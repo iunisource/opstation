@@ -475,6 +475,7 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
   // The actual post: lock the invoice, mark the GRN invoiced, save header text.
   // When [approved] is true it also stamps the reviewer (Checked By).
   Future<void> _postCore({bool approved = false}) async {
+    if (_items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (_postingCore) return;
     // Already posted? (Covers stacked confirm dialogs from rapid clicks — each
     // resolves sequentially, so the in-flight flag alone can't catch them.)
@@ -530,6 +531,7 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
 
   // Direct save+lock (used when the review flow is OFF).
   Future<void> _saveInvoice() async {
+    if (_items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (!await _prepAndValidate()) return;
     final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
       title: const Text('Save & Lock Invoice?'),
@@ -567,6 +569,7 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
 
   // Review flow: admin approves a pending invoice, which posts it.
   Future<void> _approveAndPost() async {
+    if (_items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (!_isAdmin) { _showSnack('Only admins can approve'); return; }
     if (!await _prepAndValidate()) return;
     final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
@@ -615,6 +618,7 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
   }
 
   Future<void> _toggleLock() async {
+    if (!_isLocked && _items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (_isLocked && !_canUnlock) { _showSnack('Only admins can unlock'); return; }
     final newLocked = !_isLocked;
     final userId = ref.read(currentUserProvider)?.id;

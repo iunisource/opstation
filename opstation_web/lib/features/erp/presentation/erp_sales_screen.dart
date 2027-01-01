@@ -1656,6 +1656,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
   }
 
   Future<void> _toggleLock() async {
+    if (!_isLocked && _items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     final newLocked = !_isLocked;
     try {
       await Supabase.instance.client.from('sales_orders').update({
@@ -3371,6 +3372,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   }
 
   Future<void> _saveDeliveryOrder() async {
+    if (!_deliverQtyCtrl.values.any((c) => (double.tryParse(c.text.trim()) ?? 0) > 0)) { _showSnack('Enter a delivery quantity for at least one product first.'); return; }
     // Batch tracking: scan the serial units going out (Admin Settings decides
     // off / optional / mandatory). Cancel stops the save.
     _pendingSerials = null;
@@ -3831,6 +3833,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   }
 
   Future<void> _toggleLock() async {
+    if (!_isLocked && _items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     final newLocked = !_isLocked;
     try {
       await Supabase.instance.client.from('delivery_orders').update({
@@ -5215,6 +5218,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
   }
 
   Future<void> _toggleLock() async {
+    if (!_isLocked && _items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     final newLocked = !_isLocked;
     try {
       await Supabase.instance.client.from('sales_invoices').update({
@@ -5499,6 +5503,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
   // Review flow: admin approves a pending invoice, which locks (posts) it and
   // records the reviewer + snapshots their signature and the org stamp.
   Future<void> _approveAndPost() async {
+    if (_items.isEmpty) { _showSnack('This voucher has no products. Add at least one product first.'); return; }
     if (!_isAdmin) { _showSnack('Only admins can approve'); return; }
     if (!await _preOpeningOk()) return;
     if (!mounted) return;
