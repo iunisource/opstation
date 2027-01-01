@@ -2928,6 +2928,9 @@ class _ErpAdminSettingsScreenState
                     _VoucherCodePanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                     const SizedBox(height: 16),
+                    _GrnDirectPanel(
+                        orgId: ref.read(currentUserProvider)?.orgId ?? ''),
+                    const SizedBox(height: 16),
                     _DashboardPasswordPanel(
                         orgId: ref.read(currentUserProvider)?.orgId ?? ''),
                   ],
@@ -5312,6 +5315,87 @@ class _VoucherCodePanelState extends State<_VoucherCodePanel> {
                     child: const Text('Save and lock'),
                   ),
                 ]),
+            ]),
+    );
+  }
+}
+
+
+/// Branches that may receive goods without a purchase order (GRN without PO).
+class _GrnDirectPanel extends StatefulWidget {
+  final String orgId;
+  const _GrnDirectPanel({required this.orgId});
+  @override
+  State<_GrnDirectPanel> createState() => _GrnDirectPanelState();
+}
+
+class _GrnDirectPanelState extends State<_GrnDirectPanel> {
+  static const _key = 'org.grn_direct';
+  List<Map<String, dynamic>> _branches = [];
+  Set<String> _on = {};
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.orgId.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final c = Supabase.instance.client;
+      final b = await c.from('branches').select('id,name,is_active').eq('org_id', widget.orgId).order('name');
+      final cfg = await c.from('app_config').select('branch_id,value').eq('org_id', widget.orgId).eq('key', _key);
+      if (!mounted) return;
+      setState(() {
+        _branches = [for (final r in b as List) if (r['is_active'] != false) Map<String, dynamic>.from(r as Map)];
+        _on = {for (final r in cfg as List) if (r['value'] == 'true' && r['branch_id'] != null) '${r['branch_id']}'};
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _set(String branchId, bool on) async {
+    setState(() => on ? _on.add(branchId) : _on.remove(branchId));
+    try {
+      await Supabase.instance.client.from('app_config').upsert(
+          {'key': _key, 'value': on ? 'true' : 'false', 'org_id': widget.orgId, 'branch_id': branchId},
+          onConflict: 'key,org_id,branch_id');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('That did not save', e))));
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppTheme.border)),
+      child: _loading
+          ? const LinearProgressIndicator()
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Receive goods without a PO', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              const Text('Branches ticked here can start a GRN without a purchase order (pick the supplier, add the products received). From the GRN onwards everything works as usual.',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+              const SizedBox(height: 6),
+              if (_branches.isEmpty) const Text('No branches.', style: TextStyle(fontSize: 12.5)),
+              for (final b in _branches)
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: AppTheme.primary,
+                  title: Text('${b['name'] ?? b['id']}'),
+                  value: _on.contains('${b['id']}'),
+                  onChanged: (v) => _set('${b['id']}', v),
+                ),
             ]),
     );
   }

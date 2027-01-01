@@ -25,6 +25,7 @@ import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/widgets/adaptive_header_row.dart';
 import '../services/voucher_prefix.dart';
+import '../../../core/widgets/product_picker.dart';
 
 /// GRN — Goods Receipt Note.
 /// Acts like DO but in reverse: receives stock from supplier against a confirmed PO.
@@ -46,6 +47,9 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
   bool _adjustBusy = false;
   List<Map<String, dynamic>> _items = [];
   final _remarksCtrl = TextEditingController();
+  // "Receive without PO" (per branch, Admin Settings): a GRN can start without a purchase order.
+  bool _directOn = false;
+  final _challanCtrl = TextEditingController();
   // Optional Vehicle Details (SQL 399) — shown on screen/print only when filled.
   final _drvNameCtrl = TextEditingController();
   final _drvContactCtrl = TextEditingController();
@@ -188,6 +192,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
   Future<void> _loadList() async {
     final orgId = _orgId; final branchId = _branchId; if (orgId == null) return;
     setState(() => _listLoading = true);
+    await _loadDirectSetting();
     // Keep the org toggle fresh so the list badge + supervision filter appear.
     try { final c = await Supabase.instance.client.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.grn_supervise_flow').maybeSingle(); _superviseEnabled = (c?['value'] as String?) == 'true'; } catch (_) {}
     try {
@@ -234,6 +239,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
         _linkedPis = pis;
         _btProducts = bt;
         _remarksCtrl.text = (grn['remarks'] as String?) ?? '';
+        _challanCtrl.text = (grn['challan_no'] as String?) ?? '';
         _drvNameCtrl.text = (grn['vehicle_driver_name'] as String?) ?? '';
         _drvContactCtrl.text = (grn['vehicle_driver_contact'] as String?) ?? '';
         _vehicleNoCtrl.text = (grn['vehicle_number'] as String?) ?? '';
@@ -336,6 +342,19 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
   Future<void> _createNew() async {
     final orgId = _orgId; final branchId = _branchId;
     if (orgId == null || branchId == null) { _showSnack('Select a branch first'); return; }
+    if (_directOn) {
+      final how = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+        title: const Text('New GRN'),
+        children: [
+          SimpleDialogOption(onPressed: () => Navigator.pop(ctx, 'po'),
+              child: const ListTile(dense: true, leading: Icon(Icons.assignment_outlined), title: Text('From a purchase order'), subtitle: Text('Receive against an open PO'))),
+          SimpleDialogOption(onPressed: () => Navigator.pop(ctx, 'direct'),
+              child: const ListTile(dense: true, leading: Icon(Icons.local_shipping_outlined), title: Text('Without a PO'), subtitle: Text('Pick the supplier and add products yourself'))),
+        ],
+      ));
+      if (how == null) return;
+      if (how == 'direct') { await _createDirect(); return; }
+    }
     // Fetch confirmed POs not yet fully received
     try {
       final approvalRequired = await _isPoApprovalRequired(orgId);
@@ -420,6 +439,118 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
       _loadDetail(grnId);
     } catch (e) { setState(() => _detailLoading = false); _showSnack(friendlyError('That did not save', e)); }
     finally { SavingOverlay.hide(); }
+  }
+
+  Future<void> _loadDirectSetting() async {
+    final orgId = _orgId; final branchId = _branchId;
+    if (orgId == null || branchId == null) { _directOn = false; return; }
+    try {
+      final r = await Supabase.instance.client.from('app_config').select('value')
+          .eq('org_id', orgId).eq('key', 'org.grn_direct').eq('branch_id', branchId).maybeSingle();
+      _directOn = (r?['value'] as String?) == 'true';
+    } catch (_) { _directOn = false; }
+  }
+
+  /// A GRN with no purchase order: supplier first, then products are added on the GRN itself.
+  Future<void> _createDirect() async {
+    final orgId = _orgId; final branchId = _branchId;
+    if (orgId == null || branchId == null) return;
+    try {
+      final client = Supabase.instance.client;
+      final sup = <Map<String, dynamic>>[];
+      var off = 0;
+      while (true) {
+        final p = await client.from('suppliers').select('id,name').eq('org_id', orgId).order('name').range(off, off + 999);
+        sup.addAll(List<Map<String, dynamic>>.from(p));
+        if (p.length < 1000) break;
+        off += 1000;
+      }
+      if (sup.isEmpty) { _showSnack('No suppliers yet. Add a supplier first.'); return; }
+      if (!mounted) return;
+      final picked = await showDialog<Map<String, dynamic>?>(context: context, builder: (_) => _GrnSupplierPickDialog(suppliers: sup));
+      if (picked == null) return;
+      setState(() => _detailLoading = true);
+      SavingOverlay.show(context, label: 'Creating…');
+      final year = DateTime.now().year;
+      final nextNum = await client.rpc('next_voucher_number', params: {'p_org_id': orgId, 'p_branch_id': branchId, 'p_type': 'GRN', 'p_year': year});
+      final vNum = '${await VoucherPrefix.of(orgId)}GRN-$year-${nextNum.toString().padLeft(4, '0')}';
+      final grnId = 'grn_${DateTime.now().millisecondsSinceEpoch}';
+      await client.from('purchase_grns').insert({
+        'id': grnId, 'org_id': orgId, 'branch_id': branchId,
+        'voucher_number': vNum, 'voucher_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        'po_id': null, 'supplier_id': picked['id'],
+        'status': 'draft', 'is_locked': false,
+        'created_by': ref.read(currentUserProvider)?.id,
+      });
+      await _logAudit(grnId, 'created', 'GRN $vNum created without a PO (${picked['name'] ?? ''})');
+      _showSnack('$vNum created. Add the products received, then confirm.');
+      await _loadList();
+      _loadDetail(grnId);
+    } catch (e) { setState(() => _detailLoading = false); _showSnack(friendlyError('That did not save', e)); }
+    finally { SavingOverlay.hide(); }
+  }
+
+  bool get _isDirect => _detail['po_id'] == null && _detail.isNotEmpty;
+
+  Future<void> _addDirectLine() async {
+    final orgId = _orgId; final gid = _detail['id'] as String?;
+    if (orgId == null || gid == null) return;
+    try {
+      final client = Supabase.instance.client;
+      final prods = <Map<String, dynamic>>[];
+      var off = 0;
+      while (true) {
+        final p = await client.from('products').select('id,name,sku,base_uom_id')
+            .eq('org_id', orgId).neq('is_active', false).order('name').range(off, off + 999);
+        prods.addAll(List<Map<String, dynamic>>.from(p));
+        if (p.length < 1000) break;
+        off += 1000;
+      }
+      if (!mounted) return;
+      final p = await pickProduct(context, prods, title: 'Add product received');
+      if (p == null || p.isEmpty) return;
+      if (_items.any((i) => i['product_id'] == p['id'])) { _showSnack('Already on this GRN'); return; }
+      final qtyCtrl = TextEditingController(text: '1');
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: Text('${p['name']}'),
+        content: TextField(controller: qtyCtrl, autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Quantity received', isDense: true),
+            onSubmitted: (_) => Navigator.pop(ctx, true)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+        ],
+      ));
+      final qty = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+      if (ok != true) return;
+      if (qty <= 0) { _showSnack('Quantity must be more than 0'); return; }
+      await client.from('purchase_grn_items').insert({
+        'id': 'grni_${DateTime.now().microsecondsSinceEpoch}',
+        'grn_id': gid, 'po_item_id': null,
+        'product_id': p['id'], 'uom_id': p['base_uom_id'],
+        'qty_ordered': 0, 'qty_received': qty,
+      });
+      await _logAudit(gid, 'edited', 'Added ${p['name']} x ${qty.toStringAsFixed(qty % 1 == 0 ? 0 : 2)}');
+      await _loadDetail(gid);
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  Future<void> _deleteDirectLine(Map<String, dynamic> it) async {
+    try {
+      await Supabase.instance.client.from('purchase_grn_items').delete().eq('id', it['id']);
+      await _logAudit(_detail['id'] as String, 'edited', 'Removed ${it['products']?['name'] ?? 'item'}');
+      await _loadDetail(_detail['id'] as String);
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  Future<void> _saveChallan() async {
+    final v = _challanCtrl.text.trim();
+    try {
+      await Supabase.instance.client.from('purchase_grns').update({'challan_no': v.isEmpty ? null : v}).eq('id', _detail['id']);
+      setState(() => _detail['challan_no'] = v.isEmpty ? null : v);
+      _showSnack('Saved');
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
 
   Future<void> _saveReceivedQty(String itemId) async {
@@ -850,6 +981,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
       preparedBy: _meta.preparedBy, footerNote: _meta.purchaseFooterNote ?? _meta.footerNote,
       relatedRefs: {
         if (_detail['purchase_orders']?['voucher_number'] != null) 'PO #': _detail['purchase_orders']['voucher_number'] as String,
+        if (_t(_detail['challan_no']) != null) 'Challan #': _t(_detail['challan_no'])!,
         // Vehicle Details — only the ones filled in.
         if (_t(_detail['vehicle_driver_name']) != null) 'Driver': _t(_detail['vehicle_driver_name'])!,
         if (_t(_detail['vehicle_driver_contact']) != null) 'Driver contact': _t(_detail['vehicle_driver_contact'])!,
@@ -1017,6 +1149,8 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
           _GrnChip(label: 'Date', value: _detail['voucher_date'] != null ? DateFormat('d MMM yyyy').format(DateTime.parse(_detail['voucher_date'] as String)) : '-'),
           _GrnChip(label: 'Branch', value: _detail['branches']?['name'] as String? ?? '-'),
           if (poVoucher != null) _GrnChip(label: 'PO #', value: poVoucher),
+          if (_isDirect) const _GrnChip(label: 'Receipt', value: 'Without PO'),
+          if (_isDirect && _t(_detail['challan_no']) != null) _GrnChip(label: 'Challan #', value: _t(_detail['challan_no'])!),
           _GrnChip(label: 'Status', value: _statusDetail(_grnStatus, _items) ?? _prettyStatus(_detail['status'] as String?)),
           // Clickable invoice chip(s): jump straight to the PI raised on this GRN.
           for (final pi in _linkedPis)
@@ -1077,7 +1211,27 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
         ),
         const SizedBox(height: 10),
         _vehicleSection(),
+        if (_isDirect) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
+            child: Row(children: [
+              const Icon(Icons.description_outlined, size: 16, color: AppTheme.textSecondary),
+              const SizedBox(width: 6),
+              const Text('Supplier challan no.', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              const SizedBox(width: 12),
+              Expanded(child: TextField(controller: _challanCtrl, enabled: !_isVoided,
+                  decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Optional'),
+                  onSubmitted: (_) => _saveChallan())),
+              TextButton.icon(onPressed: _isVoided ? null : _saveChallan, icon: const Icon(Icons.save_outlined, size: 15), label: const Text('Save', style: TextStyle(fontSize: 12))),
+            ]),
+          ),
+        ],
         const SizedBox(height: 16),
+        if (_isDirect && _isDraft)
+          Padding(padding: const EdgeInsets.only(bottom: 10), child: Align(alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(onPressed: _addDirectLine, icon: const Icon(Icons.add, size: 16), label: const Text('Add product')))),
         // Items table
         Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
           child: Column(children: [
@@ -1112,7 +1266,7 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
                     if (note != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(note, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: noteColor))),
                   ])),
                   Expanded(flex: 1, child: Text(it['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
-                  Expanded(flex: 2, child: Text(ordered.toStringAsFixed(ordered % 1 == 0 ? 0 : 2), textAlign: TextAlign.right, style: const TextStyle(color: AppTheme.textSecondary))),
+                  Expanded(flex: 2, child: Text(_isDirect ? '—' : ordered.toStringAsFixed(ordered % 1 == 0 ? 0 : 2), textAlign: TextAlign.right, style: const TextStyle(color: AppTheme.textSecondary))),
                   Expanded(flex: 2, child: (_isDraft || _adjustMode)
                       ? TextField(controller: _receivedCtrl[id],
                           decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 4)),
@@ -1127,6 +1281,8 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
                           } : null,
                           onSubmitted: _isDraft ? (_) => _saveReceivedQty(id) : null)
                       : Text(received.toStringAsFixed(received % 1 == 0 ? 0 : 2), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700, color: AppTheme.primary))),
+                  if (_isDirect && _isDraft)
+                    SizedBox(width: 36, child: IconButton(padding: EdgeInsets.zero, iconSize: 18, tooltip: 'Remove', icon: const Icon(Icons.close, color: AppTheme.textSecondary), onPressed: () => _deleteDirectLine(it))),
                 ])));
             }),
           ])),
@@ -1212,5 +1368,35 @@ class _GrnAuditTrail extends StatelessWidget {
             ...entries.map((e) { final action = e['action'] as String? ?? '-'; final who = (e['users']?['name'] as String?) ?? ''; final ts = e['created_at'] != null ? DateFormat(orgTime('d MMM yyyy HH:mm')).format(DateTime.parse(e['created_at'] as String).toLocal()) : ''; final details = e['details'] as String? ?? ''; Color color; switch (action) { case 'created': color = AppTheme.primary; break; case 'confirmed': color = AppTheme.success; break; case 'deleted': color = AppTheme.danger; break; case 'locked': color = Colors.orange; break; case 'unlocked': color = Colors.orange; break; case 'edited': color = AppTheme.warning; break; case 'supervised': color = AppTheme.success; break; case 'unsupervised': color = AppTheme.textSecondary; break; default: color = AppTheme.textSecondary; } return Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(Icons.history, size: 13, color: color), const SizedBox(width: 8), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [Text(auditActionLabel(action), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: color)), if (who.isNotEmpty) Text('  by $who', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)), const Spacer(), Text(ts, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary))]), if (details.isNotEmpty) Text(details, style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary))]))])); }),
           ]));
       });
+  }
+}
+
+
+class _GrnSupplierPickDialog extends StatefulWidget {
+  final List<Map<String, dynamic>> suppliers;
+  const _GrnSupplierPickDialog({required this.suppliers});
+  @override
+  State<_GrnSupplierPickDialog> createState() => _GrnSupplierPickDialogState();
+}
+
+class _GrnSupplierPickDialogState extends State<_GrnSupplierPickDialog> {
+  String _q = '';
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.suppliers.where((s) => matchesQuery('${s['name'] ?? ''}', _q.toLowerCase())).toList();
+    return AlertDialog(
+      title: const Text('Select supplier'),
+      content: SizedBox(width: 460, height: 420, child: Column(children: [
+        TextField(decoration: const InputDecoration(hintText: 'Search supplier…', prefixIcon: Icon(Icons.search, size: 18), isDense: true),
+            onChanged: (v) => setState(() => _q = v), autofocus: true),
+        const SizedBox(height: 10),
+        Expanded(child: ListView.separated(
+          itemCount: filtered.length, separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (_, i) => ListTile(dense: true,
+              title: Text('${filtered[i]['name'] ?? '-'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () => Navigator.pop(context, filtered[i])))),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('Cancel'))],
+    );
   }
 }
