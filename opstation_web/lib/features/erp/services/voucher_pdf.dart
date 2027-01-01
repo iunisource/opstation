@@ -91,6 +91,7 @@ class VoucherPdf {
   static const _muted = PdfColor.fromInt(0xFF64748B);
   static const _border = PdfColor.fromInt(0xFF334155); // dark slate: outlines stay clear on photocopies and b/w printers
   static const _bg = PdfColor.fromInt(0xFFF8FAFC);
+  static const _label = PdfColor.fromInt(0xFF1E293B); // row names: dark and bold so they survive printing
 
   static bool _isPurchaseType(String voucherTypeLabel) =>
       voucherTypeLabel.toLowerCase().contains('purchase') ||
@@ -258,6 +259,7 @@ class VoucherPdf {
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
     // Delivery Order, flow ON: every driver attempt (see DoDelivery.pdfAttempts).
     List<Map<String, dynamic>>? deliveryAttempts,
+    VoucherAging? aging, // customer aging + balance grid in the footer (Sales Invoice setting)
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
     // Quotations keep their own per-print "Show company name" control, so the
@@ -283,7 +285,7 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
-      deliveryAttempts: deliveryAttempts,
+      deliveryAttempts: deliveryAttempts, aging: aging,
     );
     await _output(await doc.save(), fileBase, share: share);
   }
@@ -468,6 +470,7 @@ class VoucherPdf {
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
     // Delivery Order, flow ON: every driver attempt (see DoDelivery.pdfAttempts).
     List<Map<String, dynamic>>? deliveryAttempts,
+    VoucherAging? aging,
     pw.Document? into, // bulk print: append to this document; the returned bytes are then empty
   }) async {
     final isPurchase = _isPurchaseType(voucherTypeLabel);
@@ -492,7 +495,7 @@ class VoucherPdf {
       checkedBySignatureUrl: checkedBySignatureUrl, checkedByStampUrl: checkedByStampUrl,
       footerNote: footerNote, relatedRefs: relatedRefs,
       watermark: watermark, docTitle: fileBase, logoImage: logoImage,
-      deliveryAttempts: deliveryAttempts, into: into,
+      deliveryAttempts: deliveryAttempts, aging: aging, into: into,
     );
     if (into != null) return Uint8List(0);
     return doc.save();
@@ -536,6 +539,7 @@ class VoucherPdf {
     Map<String, String>? relatedRefs,
     String? watermark, // optional diagonal page watermark, e.g. 'VOIDED'
     List<Map<String, dynamic>>? deliveryAttempts,
+    VoucherAging? aging,
     String? docTitle,
     pw.ImageProvider? logoImage, // optional company logo in the header band
     pw.Document? into, // append the pages to this document instead of starting a new one (bulk print)
@@ -824,10 +828,47 @@ class VoucherPdf {
             ]),
           ),
         ],
+
+        // ── Customer aging + balance (Sales Invoice, when the setting is ON) ──
+        if (aging != null) ...[
+          pw.SizedBox(height: 10),
+          _agingGrid(aging),
+        ],
       ],
     ));
 
     return doc;
+  }
+
+  /// Customer aging buckets and current balance, as a bordered grid.
+  static pw.Widget _agingGrid(VoucherAging a) {
+    pw.Widget head(String t) => pw.Container(
+          color: _bg,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          alignment: pw.Alignment.center,
+          child: pw.Text(t, style: pw.TextStyle(fontSize: 8, color: _label, fontWeight: pw.FontWeight.bold, letterSpacing: 0.3)),
+        );
+    pw.Widget val(double v, {bool strong = false}) => pw.Container(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+          alignment: pw.Alignment.center,
+          child: pw.Text(_n4(v), style: pw.TextStyle(fontSize: strong ? 11 : 10, fontWeight: pw.FontWeight.bold)),
+        );
+    return pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+      pw.Text('CUSTOMER AGING  ·  as of ${a.asOf}',
+          style: pw.TextStyle(fontSize: 8, color: _label, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
+      pw.SizedBox(height: 3),
+      pw.Table(
+        border: pw.TableBorder.all(color: _border, width: 0.9),
+        children: [
+          pw.TableRow(children: [
+            head('CURRENT (0-30)'), head('31-60 DAYS'), head('61-90 DAYS'), head('91-120 DAYS'), head('120+ DAYS'), head('CURRENT BALANCE'),
+          ]),
+          pw.TableRow(children: [
+            val(a.cur), val(a.b1), val(a.b2), val(a.b3), val(a.b4), val(a.balance, strong: true),
+          ]),
+        ],
+      ),
+    ]);
   }
 
   /// A sign-off column: underlined label, the signer's name, and an optional
@@ -963,7 +1004,7 @@ class VoucherPdf {
               ? null
               : const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: _border, width: 1.0))),
           child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            pw.SizedBox(width: 78, child: pw.Text(details[i].key, style: pw.TextStyle(fontSize: 9, color: _muted))),
+            pw.SizedBox(width: 78, child: pw.Text(details[i].key, style: pw.TextStyle(fontSize: 9.5, color: _label, fontWeight: pw.FontWeight.bold))),
             pw.Expanded(
               child: details[i].key == 'Location'
                   // Coordinates open in Google Maps when the PDF is viewed.
@@ -1014,7 +1055,7 @@ class VoucherPdf {
                 color: _bg,
                 padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3.5),
                 child: pw.Text(partyRows[i].key.toUpperCase(),
-                    style: pw.TextStyle(fontSize: 7, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.5)),
+                    style: pw.TextStyle(fontSize: 7.5, color: _label, fontWeight: pw.FontWeight.bold, letterSpacing: 0.5)),
               ),
               pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
@@ -1162,6 +1203,13 @@ class VoucherPdf {
       ],
     );
   }
+}
+
+/// Customer aging at print time (the same five buckets as the Customer Aging report).
+class VoucherAging {
+  final double cur, b1, b2, b3, b4, balance;
+  final String asOf;
+  const VoucherAging({required this.cur, required this.b1, required this.b2, required this.b3, required this.b4, required this.balance, required this.asOf});
 }
 
 class VoucherLine {

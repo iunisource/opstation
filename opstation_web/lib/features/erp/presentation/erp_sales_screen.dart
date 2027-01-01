@@ -13,6 +13,9 @@ import '../../../core/widgets/audit_label.dart';
 import '../widgets/schemes_banner.dart';
 import '../widgets/bulk_print_invoices.dart';
 import '../widgets/erp_look.dart';
+import '../widgets/remarks_field.dart';
+import '../services/pack_cols.dart';
+import '../services/customer_aging.dart';
 import '../../../core/permissions/access_control.dart';
 import '../../../core/widgets/pulse_attention.dart';
 import '../../../core/search/text_search.dart';
@@ -630,6 +633,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
 
   // inline add row
   String? _addProductId;
+  PackInfo _pack = PackInfo.none; // branch's optional Master Pack columns (org.so_print_cols)
   String? _addUomId;
   final _addQtyCtrl = TextEditingController(text: '1');
   final _addQtyFocus = FocusNode();
@@ -637,6 +641,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
   String? _focProductId;
   String? _focUomId;
   final _focQtyCtrl = TextEditingController(text: '1');
+  final _focQtyFocus = FocusNode();
   Timer? _searchDebounce;
   bool _focEnabled = false;
   bool _schemesEnabled = false; // org.schemes_enabled — FOC schemes on the SO
@@ -669,6 +674,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     _addQtyCtrl.dispose();
     _addQtyFocus.dispose();
     _focQtyCtrl.dispose();
+    _focQtyFocus.dispose();
     for (final c in _qtyControllers.values) {
       c.dispose();
     }
@@ -818,7 +824,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
           if (live.isNotEmpty) linkedSiId = live.first['id'] as String?;
         } catch (_) {}
       }
+      final packInfo = await PackInfo.load(orgId: orgId, branchId: order['branch_id'] as String?, cfgKey: 'org.so_print_cols',
+          productIds: [for (final it in items) it['product_id']]);
       setState(() {
+        _pack = packInfo;
         _linkedSoSiId = linkedSiId;
         _detail = Map<String,dynamic>.from(order);
         _items = List<Map<String,dynamic>>.from(items);
@@ -940,6 +949,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       sku: it['products']?['sku'] as String?,
       uom: it['uoms']?['abbreviation'] as String?,
       qty: (it['quantity'] as num?)?.toDouble() ?? 0,
+      showPackSize: _pack.size,
+      showPackQty: _pack.qty,
+      packSize: _pack.packSizeOf(it['product_id']),
+      packQty: _pack.packQtyOf(it['product_id'], it['quantity'] as num?),
     );
     final lines = _items.where((it) => it['is_foc'] != true).map(soLine).toList();
     final focLines = _items.where((it) => it['is_foc'] == true).map(soLine).toList();
@@ -1078,20 +1091,18 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
 
-  Future<void> _saveHeader() async {
-    if (_detail.isEmpty) return;
-    SavingOverlay.show(context, label: 'Saving…');
-    try {
-      await Supabase.instance.client.from('sales_orders').update({
-        'customer_id': _detail['customer_id'],
-        'remarks': _detail['remarks'],
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', _detail['id']);
-      _showSnack('Saved');
-      _loadList();
-    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
-    finally { SavingOverlay.hide(); }
+  /// Remarks autosave: the order itself, plus its Delivery Orders and Invoices that are not locked yet.
+  Future<void> _saveSoRemarks(String? text) async {
+    final id = _detail['id'] as String?;
+    if (id == null) return;
+    final db = Supabase.instance.client;
+    await db.from('sales_orders').update({'remarks': text, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', id);
+    _detail['remarks'] = text;
+    try { await db.from('delivery_orders').update({'remarks': text}).eq('so_id', id).eq('is_locked', false); } catch (_) {}
+    try { await db.from('sales_invoices').update({'remarks': text}).eq('so_id', id).eq('is_locked', false); } catch (_) {}
   }
+
+  num? _soLiveQtyOf(Map item) => double.tryParse(_qtyControllers[item['id']]?.text.trim() ?? '') ?? (item['quantity'] as num?);
 
   Future<bool> _addItem() async {
     if (!_canEditLines) { _showSnack('Cannot add: $_doMsg'); return false; }
@@ -1264,20 +1275,12 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
               final sel = _focProductId == null ? null : _products.firstWhere((x) => x['id'] == _focProductId, orElse: () => <String, dynamic>{});
               final name = (sel == null || sel.isEmpty) ? null : sel['name'] as String?;
               return InkWell(
-                onTap: () async {
-                  final p = await pickProduct(ctx, _visibleProducts, title: 'Select free product');
-                  if (p != null && p.isNotEmpty) {
-                    setState(() {
-                    _focProductId = p['id'] as String?;
-                    _focUomId = p['base_uom_id'] as String?;
-                  });
-                  }
-                },
+                onTap: () => _pickFocProduct(),
                 child: InputDecorator(
                   decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10), border: OutlineInputBorder()),
                   child: Row(children: [
                     Expanded(child: Text(name ?? '+ Add free product', maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: name == null ? Colors.teal : Colors.black87))),
+                        style: TextStyle(fontSize: 13, color: name == null ? AppTheme.primary : Colors.black87))),
                     const Icon(Icons.arrow_drop_down, size: 20, color: AppTheme.textSecondary),
                   ]),
                 ),
@@ -1293,14 +1296,16 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
             const SizedBox(width: 8),
             Expanded(flex: 2, child: TextField(
               controller: _focQtyCtrl,
+              focusNode: _focQtyFocus,
               decoration: const InputDecoration(hintText: 'Qty', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6), border: OutlineInputBorder()),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onSubmitted: (_) => _addFocItem(),
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _addFocItemAndPickNext(),
             )),
             const SizedBox(width: 8),
             const Expanded(flex: 2, child: SizedBox.shrink()),
             SizedBox(width: 40, child: IconButton(
-              icon: const Icon(Icons.add_circle, color: Colors.teal, size: 20),
+              icon: const Icon(Icons.add_circle, color: AppTheme.primary, size: 20),
               onPressed: _addFocItem,
               tooltip: 'Add free item',
             )),
@@ -1308,6 +1313,32 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
         ),
       ]),
     );
+  }
+
+  // Same flow as the paid items: pick, focus Qty, Enter adds and reopens the picker.
+  Future<bool> _pickFocProduct() async {
+    if (!_canEditLines) { _showSnack('Cannot add: $_doMsg'); return false; }
+    final p = await pickProduct(context, _visibleProducts, title: 'Add free product');
+    if (p == null || p.isEmpty) return false;
+    setState(() {
+      _focProductId = p['id'] as String?;
+      _focUomId = p['base_uom_id'] as String?;
+      _focQtyCtrl.text = '1';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focQtyCtrl.selection = TextSelection(baseOffset: 0, extentOffset: _focQtyCtrl.text.length);
+      _focQtyFocus.requestFocus();
+    });
+    return true;
+  }
+
+  Future<void> _addFocItemAndPickNext() async {
+    final before = _items.length;
+    await _addFocItem();
+    if (!mounted || _items.length <= before) return;
+    await Future.delayed(const Duration(milliseconds: 50));
+    if (!mounted) return;
+    await _pickFocProduct();
   }
 
   Future<void> _addFocItem() async {
@@ -2059,17 +2090,16 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                     return (code != null && code.isNotEmpty) ? code : '-';
                   }())),
                   const SizedBox(width: 16),
-                  Expanded(child: _canEdit
-                      ? TextField(
-                          controller: TextEditingController(text: _detail['remarks'] as String? ?? ''),
-                          decoration: const InputDecoration(labelText: 'Remarks', isDense: true),
+                  Expanded(flex: 2, child: _canEdit
+                      ? RemarksField(
+                          key: ValueKey('so-remarks-${_detail['id']}'),
+                          orgId: _orgId ?? '',
+                          initial: _detail['remarks'] as String? ?? '',
+                          hint: 'Remarks (saved as you type, copied to the DO and Invoice)',
                           onChanged: (v) => _detail['remarks'] = v,
+                          onSave: _saveSoRemarks,
                         )
                       : _InfoRow(label: 'Remarks', value: _detail['remarks'] as String? ?? '-')),
-                  if (_canEdit) ...[
-                    const SizedBox(width: 12),
-                    ElevatedButton(onPressed: _saveHeader, child: const Text('Save')),
-                  ],
                 ]),
               ]),
             ),
@@ -2088,6 +2118,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                     Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                     Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Qty Ordered'), style: ErpLook.th())),
+                    if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
+                    if (_pack.qty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
                     SizedBox(width: _canEditLines ? 40 : 0),
                   ]),
                 ),
@@ -2116,6 +2148,8 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                                 onTapOutside: (_) => _soSaveQty(item['id'] as String, reload: false),
                               ))
                             : Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
+                        if (_pack.size) Expanded(flex: 2, child: Text(_pack.sizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_pack.qty) Expanded(flex: 2, child: Text(_pack.qtyText(item['product_id'], (_soLiveQtyOf(item))), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         if (_canEditLines) SizedBox(width: 40, child: IconButton(
                           icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.danger),
                           onPressed: () => _deleteItem(item['id'] as String),
@@ -2138,6 +2172,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                         Expanded(flex: 2, child: Text(
                             _n4(totalQty),
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
+                        if (_pack.extraFlex > 0) Expanded(flex: _pack.extraFlex, child: const SizedBox.shrink()),
                         if (_canEditLines) const SizedBox(width: 40),
                       ]),
                     );
@@ -2485,6 +2520,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         if (mounted) setState(() { _deliveryFlow = flow; _datesEditable = datesEd; _doSuperviseFlow = supFlow; _canSupervise = canSup; _btOn = btOn; });
       } catch (_) {}
       await _refreshPackInfo();
+      _loadVoidRight(); // re-read on every open, so a change in Admin Settings shows without a relogin
     } catch (_) { setState(() => _detailLoading = false); }
   }
 
@@ -2704,14 +2740,16 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       final oid = _orgId;
       final uid = ref.read(currentUserProvider)?.id;
       if (oid == null || uid == null) return;
-      final cfg = await Supabase.instance.client.from('app_config').select('key, value')
-          .eq('org_id', oid).isFilter('branch_id', null)
+      // Org-wide rows only (branch_id NULL or empty); no branch filter, because the user's branch
+      // does not matter here: the list of users is what decides.
+      final cfg = await Supabase.instance.client.from('app_config').select('key, value, branch_id')
+          .eq('org_id', oid)
           .inFilter('key', ['org.do_void_users_enabled', 'org.do_void_users']);
-      final m = {for (final r in cfg as List) '${r['key']}': '${r['value'] ?? ''}'.trim()};
-      final ids = (m['org.do_void_users'] ?? '').split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+      final m = {for (final r in cfg as List) if (r['branch_id'] == null || '${r['branch_id']}'.isEmpty) '${r['key']}': '${r['value'] ?? ''}'.trim()};
+      final ids = (m['org.do_void_users'] ?? '').split(RegExp(r'[,\s;]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
       final on = m['org.do_void_users_enabled'] == 'true' && ids.contains(uid);
       if (mounted && on != _extraVoider) setState(() => _extraVoider = on);
-    } catch (_) {}
+    } catch (e) { debugPrint('void right: $e'); }
   }
 
   Future<void> _deleteDO() async {
@@ -3978,6 +4016,13 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             onPressed: () => _openDoc(context, ref, '/erp/sales-invoices', 'Sales Invoices', _linkedSiId)),
       if (_deliveryFlow && !isVoided && _detail['delivered_at'] == null)
         IconButton(icon: const Icon(Icons.check_circle_outline, color: AppTheme.success), tooltip: 'Mark Delivered (self-pickup / manual)', onPressed: _markDelivered),
+      IconButton(
+        icon: const Icon(Icons.hourglass_bottom_rounded, color: AppTheme.textSecondary),
+        tooltip: 'Customer aging',
+        onPressed: () => showCustomerAgingDialog(context, orgId: _orgId ?? '',
+            customerId: _detail['customer_id'] as String?,
+            customerName: _detail['customers']?['shop_name'] as String? ?? 'Customer'),
+      ),
       IconButton(icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary), tooltip: 'Print / PDF', onPressed: _printDO),
       if (_btOn && _items.isNotEmpty)
         IconButton(icon: const Icon(Icons.qr_code_2_outlined, color: AppTheme.textSecondary), tooltip: 'Serial numbers', onPressed: _doSerials),
@@ -4088,6 +4133,24 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             if (_detail['id'] != null) ...[
               const SizedBox(height: 10),
               _vehicleSection(),
+              const SizedBox(height: 10),
+              Text('REMARKS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.5)),
+              const SizedBox(height: 4),
+              RemarksField(
+                key: ValueKey('do-remarks-${_detail['id']}'),
+                orgId: _orgId ?? '',
+                initial: _detail['remarks'] as String? ?? '',
+                enabled: !_isLocked && !(_detail['is_voided'] as bool? ?? false),
+                hint: 'Remarks (carried from the order; saved as you type, copied to the Invoice)',
+                onChanged: (v) => _detail['remarks'] = v,
+                onSave: (t) async {
+                  final id = _detail['id'];
+                  final db = Supabase.instance.client;
+                  await db.from('delivery_orders').update({'remarks': t}).eq('id', id);
+                  _detail['remarks'] = t;
+                  try { await db.from('sales_invoices').update({'remarks': t}).eq('do_id', id).eq('is_locked', false); } catch (_) {}
+                },
+              ),
             ],
             const SizedBox(height: 16),
 
@@ -4424,6 +4487,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
   List<Map<String, dynamic>> _appliedSchemes = []; // scheme_redemptions on this SI
   List<Map<String, dynamic>> _soSchemes = []; // schemes applied on the Sales Order this invoice came from
   final TextEditingController _remarksCtrl = TextEditingController();
+  PackInfo _pack = PackInfo.none; // branch's optional Master Pack columns (org.si_print_cols)
 
   @override
   void initState() {
@@ -4563,6 +4627,8 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
       final core = await Future.wait<dynamic>([invF, itemsF]);
       final inv = core[0] as Map<String, dynamic>;
       final items = core[1] as List;
+      final packInfo = await PackInfo.load(orgId: _orgId, branchId: inv['branch_id'] as String?, cfgKey: 'org.si_print_cols',
+          productIds: [for (final it in items) it['product_id']]);
       // Resolve customer id (direct on SI or via SO)
       final custId = (inv['customer_id'] as String?) ?? (inv['sales_orders']?['customer_id'] as String?);
       // Pull the customer's agreed price list (if opted in) so any UNPRICED
@@ -4621,6 +4687,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
         _schemesEnabled = schemesOn;
         _appliedSchemes = appliedSchemes;
         _loadLiveProgram();
+        _pack = packInfo;
         _detail = Map<String,dynamic>.from(inv);
         _items = List<Map<String,dynamic>>.from(items);
         _meta = meta;
@@ -4710,18 +4777,6 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
       _loadDetail(_detail['id'] as String);
     } catch (e) {
       _showSnack(friendlyError('Could not void', e));
-    }
-  }
-
-  Future<void> _saveRemarks() async {
-    try {
-      await Supabase.instance.client.from('sales_invoices').update({
-        'remarks': _remarksCtrl.text.trim().isEmpty ? null : _remarksCtrl.text.trim(),
-      }).eq('id', _detail['id']);
-      _detail['remarks'] = _remarksCtrl.text.trim();
-      if (mounted) _showSnack('Remarks saved');
-    } catch (e) {
-      if (mounted) _showSnack(friendlyError('Could not save remarks', e));
     }
   }
 
@@ -4993,6 +5048,10 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
         unitPrice: price,
         discountPct: discPct,
         lineTotal: lineTotal,
+        showPackSize: _pack.size,
+        showPackQty: _pack.qty,
+        packSize: _pack.packSizeOf(it['product_id']),
+        packQty: _pack.packQtyOf(it['product_id'], qty),
       );
     }).toList();
     final focLines = _items.where((it) => it['is_foc'] == true).map((it) => VoucherLine(
@@ -5020,8 +5079,24 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
     if (soVoucher != null) refs['SO #'] = soVoucher;
     if (doVoucher != null) refs['DO #'] = doVoucher;
 
+    // Admin toggle org.si_aging_footer: customer aging grid and current balance at the end of the page.
+    VoucherAging? agingFooter;
+    try {
+      final oid = _orgId;
+      final cid = (_detail['customer_id'] as String?) ?? (_detail['sales_orders']?['customer_id'] as String?);
+      if (oid != null && cid != null) {
+        final c = await Supabase.instance.client.from('app_config').select('value')
+            .eq('org_id', oid).eq('key', 'org.si_aging_footer').maybeSingle();
+        if ((c?['value'] as String?) == 'true') {
+          final d = await CustomerAgingData.fetch(oid, cid, withDetail: false);
+          if (d.error == null) agingFooter = d.toVoucherAging();
+        }
+      }
+    } catch (_) {}
+
     await VoucherPdf.printVoucher(
       share: share,
+      aging: agingFooter,
       watermark: VoucherPdf.docMark(_detail),
       voucherNumber: _detail['voucher_number'] as String? ?? '-',
       voucherTypeLabel: 'Sales Invoice',
@@ -5749,6 +5824,13 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
             const SizedBox(width: 8),
           ],
           IconButton(
+            icon: const Icon(Icons.hourglass_bottom_rounded, color: AppTheme.textSecondary),
+            tooltip: 'Customer aging',
+            onPressed: () => showCustomerAgingDialog(context, orgId: _orgId ?? '',
+                customerId: (_detail['customer_id'] as String?) ?? (_detail['sales_orders']?['customer_id'] as String?),
+                customerName: ((_detail['customers'] ?? _detail['sales_orders']?['customers']) as Map?)?['shop_name'] as String? ?? 'Customer'),
+          ),
+          IconButton(
             icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary),
             tooltip: 'Print preview',
             onPressed: _printSI,
@@ -5875,6 +5957,13 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
             const SizedBox(width: 8),
           ],
           IconButton(
+            icon: const Icon(Icons.hourglass_bottom_rounded, color: AppTheme.textSecondary),
+            tooltip: 'Customer aging',
+            onPressed: () => showCustomerAgingDialog(context, orgId: _orgId ?? '',
+                customerId: (_detail['customer_id'] as String?) ?? (_detail['sales_orders']?['customer_id'] as String?),
+                customerName: ((_detail['customers'] ?? _detail['sales_orders']?['customers']) as Map?)?['shop_name'] as String? ?? 'Customer'),
+          ),
+          IconButton(
             icon: const Icon(Icons.print_outlined, color: AppTheme.textSecondary),
             tooltip: 'Print preview',
             onPressed: _printSI,
@@ -5946,19 +6035,17 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                     Text((_detail['remarks'] as String?)?.trim().isNotEmpty == true ? _detail['remarks'] as String : '—',
                         style: const TextStyle(fontSize: 13))
                   else
-                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(child: TextField(
-                        controller: _remarksCtrl,
-                        minLines: 1, maxLines: 3,
-                        decoration: const InputDecoration(
-                          hintText: 'Remarks (carried from the order; editable)',
-                          isDense: true, border: OutlineInputBorder(),
-                        ),
-                        style: const TextStyle(fontSize: 13),
-                      )),
-                      const SizedBox(width: 8),
-                      OutlinedButton(onPressed: _saveRemarks, child: const Text('Save')),
-                    ]),
+                    RemarksField(
+                      key: ValueKey('si-remarks-${_detail['id']}'),
+                      orgId: _orgId ?? '',
+                      initial: _remarksCtrl.text,
+                      hint: 'Remarks (carried from the order; saved as you type)',
+                      onChanged: (v) => _remarksCtrl.text = v,
+                      onSave: (t) async {
+                        await Supabase.instance.client.from('sales_invoices').update({'remarks': t}).eq('id', _detail['id']);
+                        _detail['remarks'] = t ?? '';
+                      },
+                    ),
                 ]),
               ]),
             ),
@@ -5976,6 +6063,8 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                     Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                     Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Qty'), style: ErpLook.th())),
+                    if (_pack.size) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
+                    if (_pack.qty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Unit Price'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Discount %'), style: ErpLook.th())),
                     Expanded(flex: 2, child: Text(ErpLook.cap('Disc. Price/Unit'), style: ErpLook.th())),
@@ -6083,6 +6172,8 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: Text(_n4(qty), style: const TextStyle(fontWeight: FontWeight.w600))),
+                        if (_pack.size) Expanded(flex: 2, child: Text(_pack.sizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                        if (_pack.qty) Expanded(flex: 2, child: Text(_pack.qtyText(item['product_id'], qty), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         Expanded(flex: 2, child: item['is_foc'] == true
                             ? const Text('Free', style: TextStyle(color: Colors.teal, fontWeight: FontWeight.w600))
                             : (_priceEditable && !_isLocked)
@@ -6448,7 +6539,7 @@ class _CustomerSelect extends StatelessWidget {
           isDense: true,
           suffixIcon: Icon(Icons.search, size: 18, color: AppTheme.textSecondary),
         ),
-        child: Text(_displayName(), style: const TextStyle(fontSize: 13)),
+        child: Text(_displayName(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
       ),
     );
   }

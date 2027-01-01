@@ -16,6 +16,7 @@ import '../../../core/layout/main_layout.dart';
 import '../../auth/auth_controller.dart';
 import '../widgets/signature_stamp_settings.dart';
 import '../widgets/erp_look.dart';
+import '../widgets/remarks_field.dart';
 import '../widgets/company_logo_settings.dart';
 import '../widgets/org_beneficiaries_panel.dart';
 import 'notification_rules_screen.dart';
@@ -751,6 +752,12 @@ const List<_AdminToggle> _toggles = [
     users: _UsersField('org.do_supervisor_users', 'Extra users allowed to supervise Delivery Orders'),
   ),
   _AdminToggle(
+    'org.si_aging_footer',
+    'Sales Invoice print: customer aging and balance in the footer',
+    'When ON, a printed Sales Invoice ends with the customer\'s aging grid (current, 1-30, 31-60, 61-90 and '
+        'over 90 days) and their current balance, as of the time of printing. When OFF, invoices print as before.',
+  ),
+  _AdminToggle(
     'org.si_print_choice',
     'Sales Invoice print: ask Standard or Internal',
     'When ON, printing or sharing a saved Sales Invoice first asks which version you want. '
@@ -1375,6 +1382,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.do_supervise_flow',
     'org.sri_supervise_flow',
     'org.si_print_choice',
+    'org.si_aging_footer',
     'org.sri_reason_required',
     'org.customer_supervise_flow',
     'org.customer_edit_supervise_flow',
@@ -2559,7 +2567,10 @@ class _ErpAdminSettingsScreenState
       if (_isMasterRole) ('dashboard privacy password protect numbers', _DashboardPasswordPanel(orgId: org)),
       if (_isAdminRole) ('voucher code prefix numbering company short code invoice number TTC UTC', _VoucherCodePanel(orgId: org)),
       if (_isAdminRole) ('receive goods without po grn purchase order direct receiving branch', _GrnDirectPanel(orgId: org)),
-      if (_isAdminRole) ('delivery order print columns master pack size qty carton branch', _DoPrintColsPanel(orgId: org)),
+      if (_isAdminRole) ('delivery order print columns master pack size qty carton branch', _DoPrintColsPanel(orgId: org, title: 'Delivery Order: extra columns')),
+      if (_isAdminRole) ('sales order print columns master pack size qty carton branch', _DoPrintColsPanel(orgId: org, cfgKey: 'org.so_print_cols', title: 'Sales Order: extra columns')),
+      if (_isAdminRole) ('sales invoice print columns master pack size qty carton branch', _DoPrintColsPanel(orgId: org, cfgKey: 'org.si_print_cols', title: 'Sales Invoice: extra columns')),
+      if (_isAdminRole) ('remarks templates remark standard text sales order delivery invoice', _RemarkTemplatesPanel(orgId: org)),
       ('signatures company stamp user signature approver', SignatureStampSettings(orgId: org, userId: ref.read(currentUserProvider)?.id)),
       ('company logo letterhead print header', CompanyLogoSettings(orgId: org)),
       ('footer notes print documents terms', _FooterNotesPanel(orgId: org)),
@@ -2803,9 +2814,21 @@ class _ErpAdminSettingsScreenState
       gap();
       children.add(_LedgerMessagesPanel(orgId: orgId, only: ledger));
     }
+    if (ex.contains('remark_templates')) {
+      gap();
+      children.add(_RemarkTemplatesPanel(orgId: orgId));
+    }
     if (ex.contains('do_print_cols')) {
       gap();
-      children.add(_DoPrintColsPanel(orgId: orgId));
+      children.add(_DoPrintColsPanel(orgId: orgId, title: 'Delivery Order: extra columns'));
+    }
+    if (ex.contains('so_print_cols')) {
+      gap();
+      children.add(_DoPrintColsPanel(orgId: orgId, cfgKey: 'org.so_print_cols', title: 'Sales Order: extra columns'));
+    }
+    if (ex.contains('si_print_cols')) {
+      gap();
+      children.add(_DoPrintColsPanel(orgId: orgId, cfgKey: 'org.si_print_cols', title: 'Sales Invoice: extra columns'));
     }
     if (ex.contains('collection_approvers') && (_values['org.collections_approval'] ?? false)) {
       gap();
@@ -5409,13 +5432,15 @@ class _GrnDirectPanelState extends State<_GrnDirectPanel> {
 /// value = comma list of 'size' and/or 'qty'). Nothing ticked = the usual print.
 class _DoPrintColsPanel extends StatefulWidget {
   final String orgId;
-  const _DoPrintColsPanel({required this.orgId});
+  final String cfgKey; // 'org.do_print_cols', 'org.so_print_cols' or 'org.si_print_cols'
+  final String title;
+  const _DoPrintColsPanel({required this.orgId, this.cfgKey = 'org.do_print_cols', this.title = 'Delivery Order print: extra columns'});
   @override
   State<_DoPrintColsPanel> createState() => _DoPrintColsPanelState();
 }
 
 class _DoPrintColsPanelState extends State<_DoPrintColsPanel> {
-  static const _key = 'org.do_print_cols';
+  String get _key => widget.cfgKey;
   List<Map<String, dynamic>> _branches = [];
   final Map<String, Set<String>> _cols = {};
   bool _loading = true;
@@ -5472,10 +5497,10 @@ class _DoPrintColsPanelState extends State<_DoPrintColsPanel> {
       child: _loading
           ? const LinearProgressIndicator()
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Delivery Order print: extra columns', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              Text(widget.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
               const Text(
-                  'Tick the columns each branch wants on its printed Delivery Orders. Master Pack Size is the pieces per master pack '
+                  'Tick the extra columns each branch wants on the screen and on the printout. Master Pack Size is the pieces per master pack '
                   'from the product profile; Master Pack Qty is the delivered quantity divided by that size. Unticked columns stay off the print.',
                   style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
               const SizedBox(height: 6),
@@ -5498,5 +5523,88 @@ class _DoPrintColsPanelState extends State<_DoPrintColsPanel> {
               ],
             ]),
     );
+  }
+}
+
+
+/// Remark templates: ready-made remarks offered in the Remarks box of Sales Orders, Delivery Orders
+/// and Sales Invoices.
+class _RemarkTemplatesPanel extends StatefulWidget {
+  final String orgId;
+  const _RemarkTemplatesPanel({required this.orgId});
+  @override
+  State<_RemarkTemplatesPanel> createState() => _RemarkTemplatesPanelState();
+}
+
+class _RemarkTemplatesPanelState extends State<_RemarkTemplatesPanel> {
+  List<String> _list = [];
+  bool _loading = true;
+  final _ctrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    RemarkTemplates.load(widget.orgId).then((t) { if (mounted) setState(() { _list = t; _loading = false; }); });
+  }
+
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  Future<void> _set(List<String> next) async {
+    final old = _list;
+    setState(() => _list = next);
+    try {
+      await RemarkTemplates.save(widget.orgId, next);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _list = old);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError('That did not save', e))));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppTheme.border)),
+      child: _loading
+          ? const LinearProgressIndicator()
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Remark templates', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              const Text('Ready-made remarks. They appear under the bookmark icon in the Remarks box of Sales Orders, Delivery Orders and Invoices.',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+              const SizedBox(height: 8),
+              for (var i = 0; i < _list.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(children: [
+                    Expanded(child: Text(_list[i], style: const TextStyle(fontSize: 13))),
+                    IconButton(
+                      tooltip: 'Remove',
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () => _set([..._list]..removeAt(i)),
+                    ),
+                  ]),
+                ),
+              Row(children: [
+                Expanded(child: TextField(
+                  controller: _ctrl,
+                  decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'New template, e.g. Goods once sold will not be returned'),
+                  onSubmitted: (_) => _add(),
+                )),
+                const SizedBox(width: 8),
+                ElevatedButton(onPressed: _add, child: const Text('Add')),
+              ]),
+            ]),
+    );
+  }
+
+  void _add() {
+    final t = _ctrl.text.trim();
+    if (t.isEmpty || _list.contains(t)) return;
+    _ctrl.clear();
+    _set([..._list, t]);
   }
 }
