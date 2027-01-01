@@ -2045,11 +2045,19 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                       : _InfoRow(
                           label: 'Customer',
                           value: _detail['customers']?['shop_name'] as String? ?? 'Walk-in',
-                          sub: () {
-                            final code = _detail['customers']?['code'] as String?;
-                            return (code != null && code.isNotEmpty) ? 'Code: $code' : null;
-                          }(),
                         )),
+                  const SizedBox(width: 16),
+                  // Customer code, fetched from the customer record (follows a change of customer).
+                  Expanded(child: _InfoRow(label: 'Customer code', value: () {
+                    String? code;
+                    if (custId != null) {
+                      for (final c in _customers) {
+                        if (c['id'] == custId) { code = c['code'] as String?; break; }
+                      }
+                    }
+                    code ??= _detail['customers']?['code'] as String?;
+                    return (code != null && code.isNotEmpty) ? code : '-';
+                  }())),
                   const SizedBox(width: 16),
                   Expanded(child: _canEdit
                       ? TextField(
@@ -2497,6 +2505,89 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     } catch (e) { _showSnack(friendlyError('Could not save vehicle details', e)); }
   }
 
+  /// Fill the vehicle details from a company vehicle (Fleet). Everything stays editable, and
+  /// a hired van is simply typed in by hand.
+  Future<void> _pickCompanyVehicle() async {
+    final oid = _orgId;
+    if (oid == null) return;
+    final db = Supabase.instance.client;
+    List<Map<String, dynamic>> vehicles;
+    try {
+      vehicles = List<Map<String, dynamic>>.from(await db.from('fleet_vehicles')
+          .select('id, reg_no, vehicle_type, make, model, branch_id, driver_ids')
+          .eq('org_id', oid).eq('is_active', true).order('reg_no'));
+    } catch (e) { _showSnack(friendlyError('Could not load company vehicles', e)); return; }
+    if (!mounted) return;
+    if (vehicles.isEmpty) { _showSnack('No company vehicles yet. Add them under Fleet, or type the details by hand.'); return; }
+    final v = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) {
+      var q = '';
+      return StatefulBuilder(builder: (ctx, setD) {
+        final shown = vehicles.where((x) {
+          final t = '${x['reg_no']} ${x['make'] ?? ''} ${x['model'] ?? ''} ${x['vehicle_type'] ?? ''}'.toLowerCase();
+          return t.contains(q.toLowerCase());
+        }).toList();
+        return AlertDialog(
+          title: const Text('Company vehicles'),
+          content: SizedBox(width: 420, height: 380, child: Column(children: [
+            TextField(autofocus: true, decoration: const InputDecoration(isDense: true, prefixIcon: Icon(Icons.search, size: 18),
+                hintText: 'Search vehicle', border: OutlineInputBorder()), onChanged: (t) => setD(() => q = t)),
+            const SizedBox(height: 8),
+            Expanded(child: ListView(children: [
+              for (final x in shown) ListTile(
+                dense: true,
+                leading: const Icon(Icons.local_shipping_outlined),
+                title: Text('${x['reg_no']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text([x['make'], x['model'], x['vehicle_type']].where((e) => '${e ?? ''}'.trim().isNotEmpty).join(' · ')),
+                onTap: () => Navigator.of(ctx, rootNavigator: true).pop(x),
+              ),
+              if (shown.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No match')),
+            ])),
+          ])),
+          actions: [TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(), child: const Text('Cancel'))],
+        );
+      });
+    });
+    if (v == null || !mounted) return;
+    _vehicleNoCtrl.text = '${v['reg_no'] ?? ''}';
+    // Drivers assigned to the vehicle: name from users, phone from the employee record when there is one.
+    final ids = [for (final d in (v['driver_ids'] as List? ?? const [])) '$d'];
+    if (ids.isNotEmpty) {
+      try {
+        final us = List<Map<String, dynamic>>.from(await db.from('users').select('id, name').inFilter('id', ids));
+        final phones = <String, String>{};
+        try {
+          final em = await db.from('employees').select('login_user_id, phone').inFilter('login_user_id', ids);
+          for (final r in em as List) {
+            final ph = '${r['phone'] ?? ''}'.trim();
+            if (ph.isNotEmpty) phones['${r['login_user_id']}'] = ph;
+          }
+        } catch (_) {}
+        Map<String, dynamic>? pick;
+        if (us.length == 1) {
+          pick = us.first;
+        } else if (us.length > 1 && mounted) {
+          pick = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => SimpleDialog(
+            title: const Text('Which driver?'),
+            children: [
+              for (final u in us) SimpleDialogOption(
+                onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(u),
+                child: Text('${u['name']}${phones['${u['id']}'] != null ? '  ·  ${phones['${u['id']}']}' : ''}')),
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(),
+                child: const Text('Leave driver blank', style: TextStyle(color: AppTheme.textSecondary))),
+            ],
+          ));
+        }
+        if (pick != null) {
+          _drvNameCtrl.text = '${pick['name'] ?? ''}';
+          _drvContactCtrl.text = phones['${pick['id']}'] ?? '';
+        }
+      } catch (_) {}
+    }
+    if (mounted) setState(() {});
+    await _saveVehicle();
+  }
+
   Widget _vehicleSection() {
     if (!_vehicleOpen) {
       return Align(alignment: Alignment.centerLeft, child: TextButton.icon(
@@ -2516,6 +2607,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
           const SizedBox(width: 6),
           const Text('(optional)', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
           const Spacer(),
+          TextButton.icon(onPressed: _pickCompanyVehicle, icon: const Icon(Icons.directions_car_outlined, size: 15),
+              label: const Text('Company vehicle', style: TextStyle(fontSize: 12))),
           TextButton.icon(onPressed: _saveVehicle, icon: const Icon(Icons.save_outlined, size: 15), label: const Text('Save', style: TextStyle(fontSize: 12))),
         ]),
         const SizedBox(height: 6),

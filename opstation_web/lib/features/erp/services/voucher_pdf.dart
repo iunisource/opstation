@@ -89,7 +89,7 @@ class VoucherPdf {
 
   static const _accent = PdfColor.fromInt(0xFF2563EB);
   static const _muted = PdfColor.fromInt(0xFF64748B);
-  static const _border = PdfColor.fromInt(0xFFE2E8F0);
+  static const _border = PdfColor.fromInt(0xFF334155); // dark slate: outlines stay clear on photocopies and b/w printers
   static const _bg = PdfColor.fromInt(0xFFF8FAFC);
 
   static bool _isPurchaseType(String voucherTypeLabel) =>
@@ -372,7 +372,7 @@ class VoucherPdf {
         ),
         pw.SizedBox(height: 14),
         pw.Table(
-          border: pw.TableBorder.all(color: _border, width: 0.5),
+          border: pw.TableBorder.all(color: _border, width: 0.9),
           columnWidths: {0: const pw.FlexColumnWidth(5), 1: const pw.FlexColumnWidth(2), 2: const pw.FlexColumnWidth(2)},
           children: [
             pw.TableRow(decoration: const pw.BoxDecoration(color: _bg), children: [
@@ -401,7 +401,7 @@ class VoucherPdf {
         pw.Container(
           width: double.infinity,
           padding: const pw.EdgeInsets.all(10),
-          decoration: pw.BoxDecoration(border: pw.Border.all(color: _border, width: 0.5), borderRadius: pw.BorderRadius.circular(6)),
+          decoration: pw.BoxDecoration(border: pw.Border.all(color: _border, width: 0.9), borderRadius: pw.BorderRadius.circular(6)),
           child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
             pw.Text('AUDIT TRAIL', style: pw.TextStyle(fontSize: 9, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.5)),
             pw.SizedBox(height: 6),
@@ -725,7 +725,7 @@ class VoucherPdf {
           pw.SizedBox(height: 6),
           pw.Container(
             padding: const pw.EdgeInsets.all(8),
-            decoration: pw.BoxDecoration(border: pw.Border.all(color: _border), borderRadius: pw.BorderRadius.circular(6)),
+            decoration: pw.BoxDecoration(border: pw.Border.all(color: _border, width: 1.1), borderRadius: pw.BorderRadius.circular(6)),
             child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
               pw.Text('REMARKS', style: pw.TextStyle(fontSize: 8, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
               pw.SizedBox(height: 4),
@@ -769,7 +769,7 @@ class VoucherPdf {
             child: pw.Container(
               width: 220,
               padding: const pw.EdgeInsets.all(8),
-              decoration: pw.BoxDecoration(border: pw.Border.all(color: _border), borderRadius: pw.BorderRadius.circular(6)),
+              decoration: pw.BoxDecoration(border: pw.Border.all(color: _border, width: 1.1), borderRadius: pw.BorderRadius.circular(6)),
               child: pw.Column(children: [
                 if (subtotal != null) _totalRow('Subtotal', _n4(subtotal)),
                 if (discountTotal != null && discountTotal > 0)
@@ -808,7 +808,7 @@ class VoucherPdf {
             padding: const pw.EdgeInsets.all(9),
             decoration: pw.BoxDecoration(
               color: _bg,
-              border: pw.Border.all(color: _border),
+              border: pw.Border.all(color: _border, width: 1.1),
               borderRadius: pw.BorderRadius.circular(6),
             ),
             child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -890,7 +890,7 @@ class VoucherPdf {
       margin: const pw.EdgeInsets.only(top: 5),
       padding: const pw.EdgeInsets.fromLTRB(9, 6, 9, 3),
       decoration: pw.BoxDecoration(
-        border: pw.Border(left: pw.BorderSide(color: accent, width: 2.5), top: pw.BorderSide(color: _border, width: 0.6), right: pw.BorderSide(color: _border, width: 0.6), bottom: pw.BorderSide(color: _border, width: 0.6)),
+        border: pw.Border(left: pw.BorderSide(color: accent, width: 2.5), top: pw.BorderSide(color: _border, width: 1.0), right: pw.BorderSide(color: _border, width: 1.0), bottom: pw.BorderSide(color: _border, width: 1.0)),
       ),
       child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Text('${a['title'] ?? ''}${(a['when'] ?? '').toString().isEmpty ? '' : '   ·   ${a['when']}'}',
@@ -961,7 +961,7 @@ class VoucherPdf {
           padding: const pw.EdgeInsets.symmetric(vertical: 3.5),
           decoration: i == details.length - 1
               ? null
-              : const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: _border, width: 0.6))),
+              : const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: _border, width: 1.0))),
           child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
             pw.SizedBox(width: 78, child: pw.Text(details[i].key, style: pw.TextStyle(fontSize: 9, color: _muted))),
             pw.Expanded(
@@ -983,11 +983,20 @@ class VoucherPdf {
       if (details.isEmpty) return pw.SizedBox.shrink();
       return pw.Container(
         padding: const pw.EdgeInsets.all(9),
-        decoration: pw.BoxDecoration(border: pw.Border.all(color: _border), borderRadius: pw.BorderRadius.circular(6)),
+        decoration: pw.BoxDecoration(border: pw.Border.all(color: _border, width: 1.1), borderRadius: pw.BorderRadius.circular(6)),
         child: pw.Row(children: [for (final e in details) _metaCell(e.key, e.value)]),
       );
     }
 
+    // Party details as a labelled grid, values in bold.
+    final partyWord = isPurchase ? 'Supplier' : 'Customer';
+    final partyRows = <MapEntry<String, String>>[
+      MapEntry(partyWord, party!),
+      if (has(partyCode)) MapEntry('$partyWord code', partyCode!),
+      if (has(address)) MapEntry('Address', address!),
+      if (has(contact)) MapEntry('Attn', contact!),
+      if (has(phone)) MapEntry('Phone', phone!),
+    ];
     final partyCol = pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
       caption(isPurchase
           ? 'SUPPLIER'
@@ -995,26 +1004,32 @@ class VoucherPdf {
               ? 'PREPARED FOR'
               : 'BILL TO')),
       pw.SizedBox(height: 6),
-      pw.Text(party!, style: pw.TextStyle(fontSize: 13.5, fontWeight: pw.FontWeight.bold)),
-      if (has(partyCode)) ...[
-        pw.SizedBox(height: 2),
-        pw.Text('${isPurchase ? 'Supplier' : 'Customer'} code: $partyCode', style: pw.TextStyle(fontSize: 9, color: _muted)),
-      ],
-      if (has(address)) ...[
-        pw.SizedBox(height: 5),
-        pw.Text(address!, style: const pw.TextStyle(fontSize: 10, lineSpacing: 1.5)),
-      ],
-      if (has(contact) || has(phone)) ...[
-        pw.SizedBox(height: 4),
-        pw.Text([if (has(contact)) 'Attn: $contact', if (has(phone)) 'Ph: $phone'].join('   ·   '),
-            style: pw.TextStyle(fontSize: 9.5, color: _muted)),
-      ],
+      pw.Table(
+        border: pw.TableBorder.all(color: _border, width: 0.9),
+        columnWidths: {0: const pw.FixedColumnWidth(66), 1: const pw.FlexColumnWidth(1)},
+        children: [
+          for (var i = 0; i < partyRows.length; i++)
+            pw.TableRow(children: [
+              pw.Container(
+                color: _bg,
+                padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3.5),
+                child: pw.Text(partyRows[i].key.toUpperCase(),
+                    style: pw.TextStyle(fontSize: 7, color: _muted, fontWeight: pw.FontWeight.bold, letterSpacing: 0.5)),
+              ),
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+                child: pw.Text(partyRows[i].value,
+                    style: pw.TextStyle(fontSize: i == 0 ? 12 : 10, fontWeight: pw.FontWeight.bold, lineSpacing: 1.3)),
+              ),
+            ]),
+        ],
+      ),
     ]);
 
     return pw.Container(
-      decoration: pw.BoxDecoration(border: pw.Border.all(color: _border), borderRadius: pw.BorderRadius.circular(6)),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: _border, width: 1.1), borderRadius: pw.BorderRadius.circular(6)),
       child: pw.Table(
-        border: const pw.TableBorder(verticalInside: pw.BorderSide(color: _border, width: 0.8)),
+        border: const pw.TableBorder(verticalInside: pw.BorderSide(color: _border, width: 1.0)),
         columnWidths: details.isEmpty
             ? {0: const pw.FlexColumnWidth(1)}
             : {0: const pw.FlexColumnWidth(11), 1: const pw.FlexColumnWidth(9)},
@@ -1103,12 +1118,12 @@ class VoucherPdf {
 
     return pw.Table(
       border: const pw.TableBorder(
-        top: pw.BorderSide(color: _border, width: 0.6),
-        bottom: pw.BorderSide(color: _border, width: 0.6),
-        left: pw.BorderSide(color: _border, width: 0.6),
-        right: pw.BorderSide(color: _border, width: 0.6),
-        horizontalInside: pw.BorderSide(color: _border, width: 0.4),
-        verticalInside: pw.BorderSide(color: _border, width: 0.4),
+        top: pw.BorderSide(color: _border, width: 1.0),
+        bottom: pw.BorderSide(color: _border, width: 1.0),
+        left: pw.BorderSide(color: _border, width: 1.0),
+        right: pw.BorderSide(color: _border, width: 1.0),
+        horizontalInside: pw.BorderSide(color: _border, width: 0.7),
+        verticalInside: pw.BorderSide(color: _border, width: 0.7),
       ),
       columnWidths: {
         for (var i = 0; i < cols.length; i++)
