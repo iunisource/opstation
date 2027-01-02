@@ -41,6 +41,7 @@ import '../../../core/format/time_format.dart';
 import '../../../core/widgets/adaptive_header_row.dart';
 import '../../../core/widgets/voucher_filter_pill.dart';
 import '../../../core/utils/do_list_filter.dart';
+import '../../../core/utils/line_order.dart';
 import '../services/voucher_prefix.dart';
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
@@ -803,7 +804,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
 
       final core = await Future.wait<dynamic>([orderF, itemsF]);
       final order = core[0] as Map<String, dynamic>;
-      final items = core[1] as List;
+      final items = LineOrder.byEntry(List<Map<String, dynamic>>.from(core[1] as List)); // lines stay in the order they were entered
       for (final t in _soQtyTimers.values) { t.cancel(); }
       _soQtyTimers.clear(); _soPersistedQty.clear();
       _qtyControllers.clear();
@@ -2468,8 +2469,9 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         client.from('sales_order_items').select('*, products(name, sku, barcode), uoms(abbreviation)').eq('sales_order_id', soId),
         client.from('sales_orders').select('*, customers(shop_name, code, address, contact_person, phone), branches(name)').eq('id', soId).single(),
       ]);
-      final items = core[0] as List;
-      final soItems = core[1] as List;
+      // Lines follow the Sales Order's entry order, so the DO reads the same as the order it came from.
+      final soItems = LineOrder.byEntry(List<Map<String, dynamic>>.from(core[1] as List));
+      final items = LineOrder.followingLines(List<Map<String, dynamic>>.from(core[0] as List), soItems, 'so_item_id');
       final so = core[2] as Map<String, dynamic>;
       // Saved DO lines carry no scheme tags of their own: read them from the order lines they came from.
       {
@@ -4774,7 +4776,7 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
 
       final core = await Future.wait<dynamic>([invF, itemsF]);
       final inv = core[0] as Map<String, dynamic>;
-      final items = core[1] as List;
+      final items = LineOrder.byEntry(List<Map<String, dynamic>>.from(core[1] as List)); // created from the DO in its order
       final packInfo = await PackInfo.load(orgId: _orgId, branchId: inv['branch_id'] as String?, cfgKey: 'org.si_print_cols',
           productIds: [for (final it in items) it['product_id']]);
       // Resolve customer id (direct on SI or via SO)
