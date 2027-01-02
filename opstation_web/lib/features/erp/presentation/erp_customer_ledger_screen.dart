@@ -613,7 +613,15 @@ class _ErpCustomerLedgerScreenState extends ConsumerState<ErpCustomerLedgerScree
           return 0;
       }
     }
+    // An opening balance is the starting point of the account: on the same day it
+    // always sorts before every other entry, whatever time the others carry.
+    String dayOf(Map<String, dynamic> e) { final d = e['date'] as String; return d.length > 10 ? d.substring(0, 10) : d; }
+    int openRank(Map<String, dynamic> e) => (e['type'] as String? ?? '') == 'Opening Balance' ? 0 : 1;
     entries.sort((a, b) {
+      final day = dayOf(a).compareTo(dayOf(b));
+      if (day != 0) return day;
+      final o = openRank(a).compareTo(openRank(b));
+      if (o != 0) return o;
       final d = (a['date'] as String).compareTo(b['date'] as String);
       if (d != 0) return d;
       return seqOf(a).compareTo(seqOf(b));

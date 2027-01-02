@@ -454,7 +454,16 @@ class _ErpSupplierLedgerScreenState extends ConsumerState<ErpSupplierLedgerScree
     await Future.wait([secPI(), secPR(), secCRV(), secCPV(), secJV()]);
     if (!mounted || seq != _ledgerSeq) return; // a newer selection took over
 
-    entries.sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+    // Opening balance first on its day, then the rest by date.
+    String dayOf(Map<String, dynamic> e) { final d = e['date'] as String; return d.length > 10 ? d.substring(0, 10) : d; }
+    entries.sort((a, b) {
+      final day = dayOf(a).compareTo(dayOf(b));
+      if (day != 0) return day;
+      final oa = (a['type'] as String? ?? '') == 'Opening Balance' ? 0 : 1;
+      final ob = (b['type'] as String? ?? '') == 'Opening Balance' ? 0 : 1;
+      if (oa != ob) return oa.compareTo(ob);
+      return (a['date'] as String).compareTo(b['date'] as String);
+    });
     double bal = 0;
     // Sign convention: balance = debit - credit, so a PAYABLE (we owe the
     // supplier) shows NEGATIVE and an ADVANCE (we prepaid) shows POSITIVE —
