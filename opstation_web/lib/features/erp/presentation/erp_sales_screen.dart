@@ -899,8 +899,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       : 'Delivery Order ${_doRefs.join(', ')} exists against this SO. Delete it first.';
   bool get _canDelete {
     if (_isLocked) return false; // locked/delivered SOs cannot be deleted
-    final role = ref.read(currentUserProvider)?.role;
-    return role == WebUserRole.masterAdmin || role == WebUserRole.admin;
+    return _isAdmin; // permanent delete is admin-only; everyone else uses Cancel
   }
 
   Future<void> _deleteSO() async {
@@ -919,7 +918,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
 
     final confirm = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
       title: const Text('Delete Sales Order?'),
-      content: Text('Permanently delete ${_detail['voucher_number']}? This cannot be undone.'),
+      content: Text('Permanently delete ${(_detail['voucher_number'] as String? ?? '').isEmpty ? 'this cancelled order' : _detail['voucher_number']}? This cannot be undone.'),
       actions: [
         TextButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(false), child: const Text('Cancel')),
         ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
@@ -1842,7 +1841,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Row(children: [
                                     Text(o['voucher_number'] as String? ?? '-',
-                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: isSelected ? AppTheme.primary : Colors.black87)),
+                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13,
+                                            color: status == 'cancelled' ? AppTheme.textSecondary : (isSelected ? AppTheme.primary : Colors.black87),
+                                            decoration: status == 'cancelled' ? TextDecoration.lineThrough : null,
+                                            decorationColor: AppTheme.danger, decorationThickness: 2)),
                                     const Spacer(),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -2011,6 +2013,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
           if (_canEdit) ...[
             ElevatedButton(onPressed: _confirmOrder, child: const Text('Confirm Order')),
             const SizedBox(width: 8),
+            OutlinedButton(onPressed: _cancelOrder, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger), child: const Text('Cancel')),
+            const SizedBox(width: 8),
+          ],
+          if (!_isDraft && !isLocked && !_hasDo && status != 'cancelled') ...[
             OutlinedButton(onPressed: _cancelOrder, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger), child: const Text('Cancel')),
             const SizedBox(width: 8),
           ],
