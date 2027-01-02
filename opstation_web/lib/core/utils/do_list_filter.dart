@@ -6,7 +6,7 @@ import '../search/text_search.dart';
 class DoListFilter {
   const DoListFilter({this.status = 'all', this.search = '', this.supFlow = false, this.sup = 'all'});
 
-  /// all | saved | partially_delivered | invoiced | voided
+  /// all | draft | saved (shown as "Invoice pending") | partially_delivered | invoiced | voided
   final String status;
   final String search;
 
@@ -31,10 +31,28 @@ class DoListFilter {
   /// A voided DO keeps its old status (usually 'saved') and is marked is_voided, so it is told apart here.
   static bool isVoided(Map<String, dynamic> o) => o['is_voided'] == true || o['status'] == 'cancelled';
 
+  /// A DO that was created but not processed yet: status 'saved' and still unlocked (processing locks it).
+  static bool isDraft(Map<String, dynamic> o) =>
+      !isVoided(o) && (o['status'] ?? 'saved') == 'saved' && o['is_locked'] != true;
+
+  /// The words shown on the DO's status chip.
+  static String label(Map<String, dynamic> o) {
+    if (isVoided(o)) return 'Voided';
+    if (isDraft(o)) return 'Draft';
+    switch (o['status'] as String? ?? 'saved') {
+      case 'saved': return 'Invoice pending';
+      case 'partially_delivered': return 'Partial';
+      case 'invoiced': return 'Invoiced';
+      default: return '${o['status']}';
+    }
+  }
+
   static bool _inPill(Map<String, dynamic> o, String pill) {
     if (pill == 'all') return true;
     if (pill == 'voided') return isVoided(o);
-    return !isVoided(o) && o['status'] == pill; // voided DOs no longer count under Saved / Partial / Invoiced
+    if (pill == 'draft') return isDraft(o);
+    if (pill == 'saved') return !isVoided(o) && !isDraft(o) && (o['status'] ?? 'saved') == 'saved';
+    return !isVoided(o) && o['status'] == pill; // voided DOs no longer count under Partial / Invoiced
   }
 
   bool matches(Map<String, dynamic> o) => passesBase(o) && _inPill(o, status);

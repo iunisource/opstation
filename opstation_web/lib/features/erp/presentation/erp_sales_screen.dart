@@ -3959,6 +3959,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                   child: Wrap(spacing: 5, runSpacing: 6, children: [
                     for (final p in const [
                       ('all', 'All', false),
+                      ('draft', 'Draft', false),
                       ('saved', 'Invoice pending', true),
                       ('partially_delivered', 'Partial', true),
                       ('invoiced', 'Invoiced', false),
@@ -4040,7 +4041,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                         decoration: BoxDecoration(color: _statusColor(status).withOpacity(0.1), borderRadius: BorderRadius.circular(ErpLook.pill(4))),
-                                        child: Text(status, style: TextStyle(color: _statusColor(status), fontSize: 10, fontWeight: FontWeight.w600)),
+                                        child: Text(DoListFilter.label(o), style: TextStyle(color: DoListFilter.isDraft(o) ? AppTheme.textSecondary : _statusColor(status), fontSize: 10, fontWeight: FontWeight.w600)),
                                       ),
                                   ]),
                                   Text('SO: ${o['sales_orders']?['voucher_number'] ?? '-'}', style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
@@ -4105,10 +4106,11 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     String joinNn(List<String?> p) => p.where((s) => s != null && s.trim().isNotEmpty && s != '-').join(' · ');
     final statusChildren = <Widget>[
       if (_deliveryFlow) ...[
-        _StatusChip(status: status == 'invoiced' ? 'Invoiced' : 'Invoice Pending', color: status == 'invoiced' ? AppTheme.success : Colors.orange),
+        _StatusChip(status: DoListFilter.isDraft(_detail) ? 'Draft' : (status == 'invoiced' ? 'Invoiced' : 'Invoice Pending'),
+            color: DoListFilter.isDraft(_detail) ? Colors.blueGrey : (status == 'invoiced' ? AppTheme.success : Colors.orange)),
         if (_detail['delivered_at'] != null) const _StatusChip(status: 'Delivered', color: AppTheme.success),
       ] else
-        _StatusChip(status: status, color: status == 'invoiced' ? AppTheme.success : Colors.blue),
+        _StatusChip(status: DoListFilter.label(_detail), color: status == 'invoiced' ? AppTheme.success : Colors.blue),
       if (_isLocked) const _LockedBadge(),
       if ((_detail['collect_amount'] as num?) != null)
         Container(
