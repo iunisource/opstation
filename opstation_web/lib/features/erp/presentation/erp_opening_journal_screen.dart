@@ -42,6 +42,9 @@ class _State extends ConsumerState<ErpOpeningJournalScreen> {
   Map<String,dynamic>? _current; DateTime _date = DateTime.now();
   final _dateCtrl = TextEditingController(); final _narCtrl = TextEditingController();
   String _status = 'draft'; List<_JvLine> _lines = [];
+  // Long vouchers (e.g. customer openings, 1,500+ lines) are shown 50 lines at a time, with a search.
+  static const int _linePageSize = 50; static const int _pagedAbove = 60;
+  int _linePage = 0; String _lineQuery = ''; final _lineQueryCtrl = TextEditingController();
   List<Map<String,dynamic>> _coaList = [];
   List<Map<String,dynamic>> _supplierList = [];
   List<Map<String,dynamic>> _customerList = [];
@@ -67,7 +70,7 @@ class _State extends ConsumerState<ErpOpeningJournalScreen> {
     _lines = [_JvLine(), _JvLine()];
     WidgetsBinding.instance.addPostFrameCallback((_) { _loadMaster(); _loadVouchersAndAutoSelect(); _ensureAccessReady(); });
   }
-  @override void dispose() { _ctxOverlay?.remove(); _dateCtrl.dispose(); _narCtrl.dispose(); for (final l in _lines) {
+  @override void dispose() { _lineQueryCtrl.dispose(); _ctxOverlay?.remove(); _dateCtrl.dispose(); _narCtrl.dispose(); for (final l in _lines) {
     l.dispose();
   } super.dispose(); }
   void _snack(String m) { if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating)); }
@@ -191,15 +194,60 @@ class _State extends ConsumerState<ErpOpeningJournalScreen> {
 
   void _addLine() {
     final nl = _JvLine();
-    setState(() { _lines.add(nl); _pendingFocusId = nl.id; });
+    setState(() { if (_lines.length > _pagedAbove) { _lineQuery = ''; _lineQueryCtrl.clear(); _linePage = 1 << 20; } _lines.add(nl); _pendingFocusId = nl.id; });
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _pendingFocusId = null); });
   }
+
+  // Lines shown on screen. Short vouchers show every line; long ones are paged + searchable
+  // so the page stays fast (each line is a heavy widget).
+  List<Widget> _lineRows(bool editable) {
+    final q = _lineQuery.trim().toLowerCase();
+    final idx = <int>[];
+    for (var i = 0; i < _lines.length; i++) {
+      if (q.isEmpty || _lines[i].accountName.toLowerCase().contains(q) || _lines[i].descCtrl.text.toLowerCase().contains(q)) idx.add(i);
+    }
+    final paged = _lines.length > _pagedAbove;
+    final pages = paged ? ((idx.length + _linePageSize - 1) ~/ _linePageSize).clamp(1, 1 << 30).toInt() : 1;
+    final page = _linePage.clamp(0, pages - 1).toInt();
+    final slice = paged ? idx.skip(page * _linePageSize).take(_linePageSize).toList() : idx;
+    final from = idx.isEmpty ? 0 : page * _linePageSize + 1;
+    final to = paged ? (page * _linePageSize + slice.length) : idx.length;
+    return [
+      if (paged) Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border))),
+        child: Row(children: [
+          SizedBox(width: 300, child: TextField(controller: _lineQueryCtrl, style: const TextStyle(fontSize: 12),
+            onChanged: (v) => setState(() { _lineQuery = v; _linePage = 0; }),
+            decoration: InputDecoration(hintText: 'Search this voucher\'s lines (name or note)...', isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 16),
+              suffixIcon: _lineQuery.isEmpty ? null : IconButton(icon: const Icon(Icons.close, size: 14), onPressed: () => setState(() { _lineQuery = ''; _lineQueryCtrl.clear(); _linePage = 0; })),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Color(0xFFBDBDBD)))))),
+          const Spacer(),
+          Text(idx.isEmpty ? 'No matching lines' : 'Lines $from-$to of ${idx.length}${q.isEmpty ? '' : ' (filtered from ${_lines.length})'}',
+            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+          IconButton(icon: const Icon(Icons.chevron_left), tooltip: 'Previous', onPressed: page > 0 ? () => setState(() => _linePage = page - 1) : null),
+          IconButton(icon: const Icon(Icons.chevron_right), tooltip: 'Next', onPressed: page < pages - 1 ? () => setState(() => _linePage = page + 1) : null),
+        ])),
+      for (final i in slice) _JvLineWidget(
+        key: ValueKey('jvline_${_lines[i].id}'),
+        line: _lines[i], lineNum: i + 1,
+        filterFn: _filterAccounts, locked: !editable,
+        autoFocus: _lines[i].id == _pendingFocusId,
+        onRemove: () => _removeLine(i),
+        onNextLine: i == _lines.length - 1 ? _addLine : () {},
+        onChanged: () => setState(() {}),
+      ),
+    ];
+  }
+
   void _removeLine(int i) { setState(() { _lines[i].dispose(); _lines.removeAt(i); }); if (_lines.length < 2) _addLine(); }
   void _newVoucher() {
     for (final l in _lines) {
       l.dispose();
     }
-    setState(() { _current = null; _status = 'draft'; _lines = [_JvLine(), _JvLine()];
+    setState(() { _linePage = 0; _lineQuery = ''; _lineQueryCtrl.clear(); _current = null; _status = 'draft'; _lines = [_JvLine(), _JvLine()];
       _auditTrail = []; _lineHistory = []; _curLines = []; _date = DateTime.now(); _dateCtrl.text = DateFormat('dd MMM yyyy').format(_date); _narCtrl.clear(); });
   }
 
@@ -247,7 +295,7 @@ class _State extends ConsumerState<ErpOpeningJournalScreen> {
       }).toList();
       final d = DateTime.tryParse(v['entry_date'] as String? ?? '') ?? DateTime.now();
       if (mounted) {
-        setState(() { _current = v; _status = v['status'] as String? ?? 'draft';
+        setState(() { _linePage = 0; _lineQuery = ''; _lineQueryCtrl.clear(); _current = v; _status = v['status'] as String? ?? 'draft';
         _lines = newLines.isEmpty ? [_JvLine(), _JvLine()] : newLines;
         _date = d; _dateCtrl.text = DateFormat('dd MMM yyyy').format(d);
         _narCtrl.text = v['description'] as String? ?? ''; });
@@ -726,15 +774,7 @@ class _State extends ConsumerState<ErpOpeningJournalScreen> {
                 SizedBox(width: 120, child: Text('Credit (Cr)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600))),
                 SizedBox(width: 30),
               ])),
-            for (var i = 0; i < _lines.length; i++) _JvLineWidget(
-              key: ValueKey('jvline_${_lines[i].id}'),
-              line: _lines[i], lineNum: i + 1,
-              filterFn: _filterAccounts, locked: !editable,
-              autoFocus: _lines[i].id == _pendingFocusId,
-              onRemove: () => _removeLine(i),
-              onNextLine: i == _lines.length - 1 ? _addLine : () {},
-              onChanged: () => setState(() {}),
-            ),
+            ..._lineRows(editable),
             if (editable) Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: TextButton.icon(icon: const Icon(Icons.add, size: 14), label: const Text('Add Line', style: TextStyle(fontSize: 12)), onPressed: _addLine)),
             Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
