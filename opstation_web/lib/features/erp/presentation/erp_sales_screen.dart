@@ -2883,9 +2883,12 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   bool get _canEditDate => (_datesEditable || _isAdmin) && !_isLocked && !(_detail['is_voided'] as bool? ?? false);
   Set<String> _packCols = {}; // 'size' / 'qty': branch setting org.do_print_cols
   Map<String, double> _packOf = {}; // product id -> pieces per master pack
+  Map<String, String> _packNameOf = {}; // product id -> pack name (Ctn, Bundle ...)
   bool get _showPackSize => _packCols.contains('size');
   bool get _showPackQty => _packCols.contains('qty');
-  int get _packExtraFlex => (_showPackSize ? 2 : 0) + (_showPackQty ? 2 : 0);
+  bool get _showPackUnit => _packCols.contains('unit');
+  int get _packExtraFlex => (_showPackSize ? 2 : 0) + (_showPackQty ? 2 : 0) + (_showPackUnit ? 2 : 0);
+  String _packUnitText(Object? pid) { final v = _packNameOf['$pid']; return (v == null || v.isEmpty) ? '-' : v; }
   String _packSizeText(Object? pid) { final v = _packOf['$pid']; return v == null ? '-' : _n4(v); }
   String _packQtyText(Object? pid, num? qty) {
     final v = _packOf['$pid'];
@@ -2897,6 +2900,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
   Future<void> _refreshPackInfo() async {
     var cols = <String>{};
     final packs = <String, double>{};
+    final names = <String, String>{};
     try {
       final bid = _detail['branch_id'] as String?;
       final oid = _orgId;
@@ -2909,16 +2913,18 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
             for (final it in [..._items, ..._soItems]) if (it['product_id'] != null) '${it['product_id']}'
           };
           if (pids.isNotEmpty) {
-            final pr = await Supabase.instance.client.from('products').select('id, units_per_carton').inFilter('id', pids.toList());
+            final pr = await Supabase.instance.client.from('products').select('id, units_per_carton, pack_name').inFilter('id', pids.toList());
             for (final r in pr as List) {
               final u = (r['units_per_carton'] as num?)?.toDouble();
               if (u != null && u > 0) packs['${r['id']}'] = u;
+              final pn = '${r['pack_name'] ?? ''}'.trim();
+              if (pn.isNotEmpty) names['${r['id']}'] = pn;
             }
           }
         }
       }
     } catch (_) { cols = <String>{}; }
-    if (mounted) setState(() { _packCols = cols; _packOf = packs; });
+    if (mounted) setState(() { _packCols = cols; _packOf = packs; _packNameOf = names; });
   }
 
   bool _extraVoider = false; // org.do_void_users_enabled + listed in org.do_void_users
@@ -3205,6 +3211,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     await _refreshPackInfo();
     final packCols = _packCols;
     final packOf = _packOf;
+    final packNameOf = _packNameOf;
     VoucherLine doLine(Map it) {
       final qty = (it['qty_delivered'] as num?)?.toDouble() ?? 0;
       final ps = packOf['${it['product_id']}'];
@@ -3215,6 +3222,8 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         qty: qty,
         showPackSize: packCols.contains('size'),
         showPackQty: packCols.contains('qty'),
+        showPackUnit: packCols.contains('unit'),
+        packUnit: packNameOf['${it['product_id']}'],
         packSize: ps,
         packQty: ps == null ? null : (qty / ps * 100).round() / 100,
       );
@@ -4498,6 +4507,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                       Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
                       if (_showPackQty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
+                      if (_showPackUnit) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Unit'), style: ErpLook.th())),
                       if (_showPackSize) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('SO Qty'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Available'), style: ErpLook.th())),
@@ -4525,6 +4535,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                         ])),
                         Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                         if (_showPackQty) Expanded(flex: 2, child: Text(_packQtyText(item['product_id'], item['qty_delivered'] as num?), style: const TextStyle(color: AppTheme.textSecondary))),
+                        if (_showPackUnit) Expanded(flex: 2, child: Text(_packUnitText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary))),
                         if (_showPackSize) Expanded(flex: 2, child: Text(_packSizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary))),
                         Expanded(flex: 2, child: Text(item['qty_ordered'] != null ? _n4(item['qty_ordered'] as num) : '-', style: const TextStyle(fontWeight: FontWeight.w600))),
                         Expanded(flex: 2, child: Text(item['qty_available'] != null ? _n4(item['qty_available'] as num) : '-',
@@ -4617,6 +4628,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       Expanded(flex: 4, child: Text(ErpLook.cap('Product'), style: ErpLook.th())),
                       Expanded(flex: 1, child: Text(ErpLook.cap('UOM'), style: ErpLook.th())),
                       if (_showPackQty) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Qty'), style: ErpLook.th())),
+                      if (_showPackUnit) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Unit'), style: ErpLook.th())),
                       if (_showPackSize) Expanded(flex: 2, child: Text(ErpLook.cap('Pack Size'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Pending'), style: ErpLook.th())),
                       Expanded(flex: 2, child: Text(ErpLook.cap('Available'), style: ErpLook.th())),
@@ -4663,6 +4675,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                           ])),
                           Expanded(flex: 1, child: Text(item['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                           if (_showPackQty) Expanded(flex: 2, child: Text(_packQtyText(item['product_id'], double.tryParse(ctrl?.text.trim() ?? '')), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
+                          if (_showPackUnit) Expanded(flex: 2, child: Text(_packUnitText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                           if (_showPackSize) Expanded(flex: 2, child: Text(_packSizeText(item['product_id']), style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13))),
                           Expanded(flex: 2, child: Text(_n4(pending), style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.w600))),
                           Expanded(flex: 2, child: Text(_n4(available),

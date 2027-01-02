@@ -5462,6 +5462,7 @@ class _DoPrintColsPanel extends StatefulWidget {
   final String cfgKey; // 'org.do_print_cols', 'org.so_print_cols' or 'org.si_print_cols'
   final String title;
   const _DoPrintColsPanel({required this.orgId, this.cfgKey = 'org.do_print_cols', this.title = 'Delivery Order print: extra columns'});
+  bool get isDo => cfgKey == 'org.do_print_cols';
   @override
   State<_DoPrintColsPanel> createState() => _DoPrintColsPanelState();
 }
@@ -5538,7 +5539,10 @@ class _DoPrintColsPanelState extends State<_DoPrintColsPanel> {
                   child: Text('${b['name'] ?? b['id']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
                 Wrap(spacing: 18, children: [
-                  for (final c in const [('size', 'Master Pack Size'), ('qty', 'Master Pack Qty')])
+                  for (final c in [
+                    if (widget.isDo) ('unit', 'Pack Unit'),
+                    ('size', 'Master Pack Size'), ('qty', 'Master Pack Qty'),
+                  ])
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       Checkbox(
                         value: (_cols['${b['id']}'] ?? {}).contains(c.$1),

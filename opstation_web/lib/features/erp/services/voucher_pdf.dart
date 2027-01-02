@@ -746,7 +746,7 @@ class VoucherPdf {
         pw.SizedBox(height: 9),
 
         // ── Line items ─────────────────────────────────────────────────
-        _itemsTable(lines, hasMoney),
+        _itemsTable(lines, hasMoney, challanOrder: voucherTypeLabel == 'Delivery Order'),
 
         // ── Free of Cost items (qty only, no value) ────────────────────
         if (focLines != null && focLines.isNotEmpty) ...[
@@ -757,7 +757,7 @@ class VoucherPdf {
             pw.Text('(FOC)', style: pw.TextStyle(fontSize: 9, color: _muted)),
           ]),
           pw.SizedBox(height: 4),
-          _itemsTable(focLines, false),
+          _itemsTable(focLines, false, challanOrder: voucherTypeLabel == 'Delivery Order'),
         ],
 
         // ── Total quantity (all lines, paid + FOC) ─────────────────────
@@ -1118,7 +1118,7 @@ class VoucherPdf {
     );
   }
 
-  static pw.Widget _itemsTable(List<VoucherLine> lines, bool hasMoney) {
+  static pw.Widget _itemsTable(List<VoucherLine> lines, bool hasMoney, {bool challanOrder = false}) {
     // Calibrated for A4 (≈547pt usable): numbers get fixed, snug columns and
     // the product name takes everything left, so a usual name fits on ONE
     // line. SKU sits on the same line in small grey text. Discount columns are
@@ -1127,14 +1127,20 @@ class VoucherPdf {
     final hasGst = hasMoney && lines.any((l) => (l.gstPct ?? 0) > 0);
     final hasPackSize = lines.any((l) => l.showPackSize);
     final hasPackQty = lines.any((l) => l.showPackQty);
+    final hasPackUnit = lines.any((l) => l.showPackUnit);
     // (header, width or null for flex, right-aligned)
+    // Delivery Order: UOM goes last, after the quantity (Product | Pack Qty | Pack Unit |
+    // Pack Size | Qty | UOM). Other vouchers keep UOM right after the product.
+    final uomLast = challanOrder;
     final cols = <(String, double?, bool)>[
       ('#', 20.0, false),
       ('Product', null, false),
-      ('UOM', 34.0, false),
+      if (!uomLast) ('UOM', 34.0, false),
       if (hasPackQty) ('Pack Qty', 46.0, true),
+      if (hasPackUnit) ('Pack Unit', 54.0, false),
       if (hasPackSize) ('Pack Size', 46.0, true),
-      ((hasPackSize || hasPackQty) ? 'Unit Qty' : 'Qty', 42.0, true),
+      ((hasPackSize || hasPackQty || hasPackUnit) ? 'Unit Qty' : 'Qty', 42.0, true),
+      if (uomLast) ('UOM', 34.0, false),
       if (hasMoney) ('Rate', 56.0, true),
       if (hasDisc) ('Disc %', 38.0, true),
       if (hasDisc) ('Net Rate', 56.0, true),
@@ -1192,10 +1198,12 @@ class VoucherPdf {
               children: [
                 cell('${i + 1}', false),
                 productCell(l),
-                cell(l.uom ?? '-', false),
+                if (!uomLast) cell(l.uom ?? '-', false),
                 if (hasPackQty) cell(l.packQty != null ? _n4(l.packQty) : '-', true),
+                if (hasPackUnit) cell((l.packUnit ?? '').isEmpty ? '-' : l.packUnit!, false),
                 if (hasPackSize) cell(l.packSize != null ? _n4(l.packSize) : '-', true),
                 cell(_n4(l.qty), true),
+                if (uomLast) cell(l.uom ?? '-', false),
                 if (hasMoney) cell(l.unitPrice != null ? _n4(l.unitPrice) : '-', true),
                 if (hasDisc) cell((l.discountPct ?? 0) != 0 ? '${_n4(l.discountPct)}%' : '-', true),
                 if (hasDisc) cell(net != null ? _n4(net) : '-', true),
@@ -1228,8 +1236,9 @@ class VoucherLine {
   final double? gstPct, gstAmt; // quotations only
   // Optional master-pack columns (Delivery Order, per-branch setting). A column shows when any
   // line asks for it; the value is blank when the product has no pack size.
-  final bool showPackSize, showPackQty;
+  final bool showPackSize, showPackQty, showPackUnit;
   final double? packSize, packQty;
+  final String? packUnit; // Ctn / Bundle ... (product pack name)
 
   VoucherLine({
     required this.product,
@@ -1243,6 +1252,8 @@ class VoucherLine {
     this.gstAmt,
     this.showPackSize = false,
     this.showPackQty = false,
+    this.showPackUnit = false,
+    this.packUnit,
     this.packSize,
     this.packQty,
   });
