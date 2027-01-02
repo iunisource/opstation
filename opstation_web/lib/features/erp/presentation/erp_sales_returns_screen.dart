@@ -15,6 +15,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../services/voucher_prefix.dart';
+import '../../../core/widgets/voucher_filter_pill.dart';
 
 /// Sales Return Note (SRN) — Intent only, like SO.
 /// Items: Product | UOM | Qty ONLY. No prices, no stock movement.
@@ -49,6 +50,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
   String? _focUomId;
   final _focQtyCtrl = TextEditingController(text: '1');
   final _focQtyFocus = FocusNode();
+  String _statusFilter = 'all';
   bool _focEnabled = false; // org.foc_enabled — the same toggle as the Sales Order
 
   // ── Remarks ────────────────────────────────────────────────────────────────
@@ -735,9 +737,19 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
     ));
   }
 
+  /// draft | confirmed (stock returned, waiting for its return invoice) | invoiced | voided
+  static String _srnState(Map<String, dynamic> r) {
+    if (r['is_voided'] == true) return 'voided';
+    if (r['status'] == 'invoiced') return 'invoiced';
+    if (r['is_locked'] == true) return 'confirmed';
+    return 'draft';
+  }
+
   Widget _buildList() {
     final q = _search.toLowerCase().trim();
-    final filtered = _returns.where((r) => matchesQuery('${r['voucher_number'] ?? ''} ${r['customers']?['shop_name'] ?? ''}', q)).toList();
+    final searched = _returns.where((r) => matchesQuery('${r['voucher_number'] ?? ''} ${r['customers']?['shop_name'] ?? ''}', q)).toList();
+    final filtered = searched.where((r) => _statusFilter == 'all' || _srnState(r) == _statusFilter).toList();
+    int countOf(String v) => v == 'all' ? searched.length : searched.where((r) => _srnState(r) == v).length;
     return Container(decoration: const BoxDecoration(border: Border(right: BorderSide(color: AppTheme.border))), child: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(20, 24, 20, 12), child: Row(children: [
         const Expanded(child: Text('Sales Return Notes', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
@@ -746,19 +758,35 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
       Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: TextField(
         decoration: const InputDecoration(hintText: 'Search SRN / customer…', prefixIcon: Icon(Icons.search, size: 18), isDense: true),
         onChanged: (v) => setState(() => _search = v))),
+      const SizedBox(height: 8),
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(spacing: 5, runSpacing: 6, children: [
+          for (final p in const [
+            ('all', 'All', false),
+            ('draft', 'Draft', false),
+            ('confirmed', 'Confirmed', true),
+            ('invoiced', 'Invoiced', false),
+            ('voided', 'Voided', false),
+          ])
+            VoucherFilterPill(
+              label: p.$2, value: p.$1, current: _statusFilter,
+              count: countOf(p.$1), urgent: p.$3,
+              onTap: (v) => setState(() => _statusFilter = v),
+            ),
+        ]),
+      )),
       const SizedBox(height: 12),
       Expanded(child: _listLoading ? const Center(child: CircularProgressIndicator())
           : filtered.isEmpty ? const Center(child: BranchEmptyHint('No SRNs yet.', style: TextStyle(color: AppTheme.textSecondary)))
           : VoucherSortedList(items: filtered, builder: (vsRows) => ListView.separated(itemCount: vsRows.length, separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) {
                 final r = vsRows[i]; final sel = r['id'] == _selectedId;
-                final locked = r['is_locked'] as bool? ?? false;
-                final status = r['status'] as String? ?? 'draft';
                 final voided = r['is_voided'] as bool? ?? false;
                 return ListTile(dense: true, selected: sel, selectedTileColor: AppTheme.primary.withOpacity(0.06),
                   title: Row(children: [
                     Expanded(child: Text(r['voucher_number'] as String? ?? '-', style: TextStyle(fontWeight: FontWeight.w700, color: sel ? AppTheme.primary : null, decoration: voided ? TextDecoration.lineThrough : null))),
-                    _SrnBadge(status: voided ? 'voided' : (locked ? 'confirmed' : status)),
+                    _SrnBadge(status: _srnState(r)),
                   ]),
                   subtitle: Text(r['customers']?['shop_name'] as String? ?? 'Walk-in', style: const TextStyle(fontSize: 11)),
                   onTap: () => _loadDetail(r['id'] as String));
