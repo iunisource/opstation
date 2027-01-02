@@ -3951,7 +3951,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                   child: Wrap(spacing: 5, runSpacing: 6, children: [
                     for (final p in const [
                       ('all', 'All', false),
-                      ('saved', 'Saved', true),
+                      ('saved', 'Invoice pending', true),
                       ('partially_delivered', 'Partial', true),
                       ('invoiced', 'Invoiced', false),
                       ('voided', 'Voided', false),
