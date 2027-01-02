@@ -1501,6 +1501,7 @@ ${_noteHtml(_slipNote)}
           '<td style="text-align:right">${_nf.format(col(it, 'allowances'))}</td>'
           '<td style="text-align:right">${_nf.format(col(it, 'bonus') + col(it, 'leave_bonus'))}</td>'
           '<td style="text-align:right;color:#b91c1c">${_neg(col(it, 'other_deduction') + col(it, 'advance'), _nf)}</td>'
+          '<td style="text-align:right">${it['advance_balance'] == null ? '-' : _nf.format(col(it, 'advance_balance') - col(it, 'advance'))}</td>'
           '<td style="text-align:right;font-weight:700">${_nf.format(col(it, 'net'))}</td>'
           '</tr>';
     }).join();
@@ -1522,7 +1523,7 @@ ${_printWatermark(run)}
 <h1>Payroll Register — ${_esc(_periodLabel(run['period'] as String))}</h1>
 <div class="sub">${_items.length} employees · Status: ${_esc((run['status'] as String? ?? 'draft'))}</div>
 <table>
-<thead><tr><th>Code</th><th>Employee</th><th style="text-align:right">Basic</th><th style="text-align:right">Absents</th><th style="text-align:right">Not employed</th><th style="text-align:right">Absence deduction</th><th style="text-align:right">Allow.</th><th style="text-align:right">Bonus (incl. paid leave)</th><th style="text-align:right">Other / advance</th><th style="text-align:right">Net</th></tr></thead>
+<thead><tr><th>Code</th><th>Employee</th><th style="text-align:right">Basic</th><th style="text-align:right">Absents</th><th style="text-align:right">Not employed</th><th style="text-align:right">Absence deduction</th><th style="text-align:right">Allow.</th><th style="text-align:right">Bonus (incl. paid leave)</th><th style="text-align:right">Other / advance</th><th style="text-align:right">Advance bal.</th><th style="text-align:right">Net</th></tr></thead>
 <tbody>$rows</tbody>
 <tfoot><tr><td colspan="2">Total</td>
 <td style="text-align:right">${_nf.format(_sum('basic'))}</td><td></td><td></td>
@@ -1530,6 +1531,7 @@ ${_printWatermark(run)}
 <td style="text-align:right">${_nf.format(_sum('allowances'))}</td>
 <td style="text-align:right">${_nf.format(_sum('bonus') + _sum('leave_bonus'))}</td>
 <td style="text-align:right;color:#b91c1c">${_neg(_sum('other_deduction') + _sum('advance'), _nf)}</td>
+<td style="text-align:right">${_nf.format(_items.fold<double>(0, (a, it) => a + (it['advance_balance'] == null ? 0 : col(it, 'advance_balance') - col(it, 'advance'))))}</td>
 <td style="text-align:right">${_nf.format(_sum('net'))}</td></tr></tfoot>
 </table>
 ${_printFootprints(run)}
