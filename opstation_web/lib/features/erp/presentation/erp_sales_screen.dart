@@ -135,15 +135,17 @@ Future<String?> _bankCancelledVoucherNumber({
   if (orgId == null || orgId.isEmpty) return 'org missing';
   if (voucherNumber.isEmpty) return null; // nothing to bank
   final parts = voucherNumber.split('-');
-  if (parts.length != 3) {
+  if (parts.length < 3) {
     // Legacy format (e.g. plain "11") — not tracked in voucher_sequences,
     // nothing to reuse against. Skip silently.
     // ignore: avoid_print
     print('[VoucherBank] $voucherNumber is legacy format, skipping');
     return null;
   }
-  final year = int.tryParse(parts[1]);
-  final number = int.tryParse(parts[2]);
+  // Only Sales Order numbers are reused. DO and SI numbers stay reserved (a gap = a voided document).
+  if (parts[parts.length - 3] != 'SO') return null;
+  final year = int.tryParse(parts[parts.length - 2]);
+  final number = int.tryParse(parts[parts.length - 1]);
   if (year == null || number == null) {
     // ignore: avoid_print
     print('[VoucherBank] $voucherNumber not numeric, skipping');
@@ -154,7 +156,7 @@ Future<String?> _bankCancelledVoucherNumber({
       'id': 'cancel_${DateTime.now().millisecondsSinceEpoch}',
       'org_id': orgId,
       'branch_id': branchId,
-      'voucher_type': parts[0],
+      'voucher_type': 'SO',
       'year': year,
       'number': number,
     });
@@ -4019,7 +4021,10 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Row(children: [
                                     Text(o['voucher_number'] as String? ?? '-',
-                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: isSelected ? AppTheme.primary : Colors.black87)),
+                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13,
+                                            color: o['is_voided'] == true ? AppTheme.textSecondary : (isSelected ? AppTheme.primary : Colors.black87),
+                                            decoration: o['is_voided'] == true ? TextDecoration.lineThrough : null,
+                                            decorationColor: AppTheme.danger, decorationThickness: 2)),
                                     const Spacer(),
                                     if (_doSuperviseFlow && _canSupervise && o['supervised_at'] == null && o['is_voided'] != true) ...[
                                       const Tooltip(message: 'Awaiting supervision', child: Icon(Icons.verified_user_outlined, size: 14, color: Colors.orange)),
@@ -5836,7 +5841,10 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Row(children: [
                                     Text(inv['voucher_number'] as String? ?? '-',
-                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: isSelected ? AppTheme.primary : Colors.black87)),
+                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13,
+                                            color: inv['is_voided'] == true ? AppTheme.textSecondary : (isSelected ? AppTheme.primary : Colors.black87),
+                                            decoration: inv['is_voided'] == true ? TextDecoration.lineThrough : null,
+                                            decorationColor: AppTheme.danger, decorationThickness: 2)),
                                     const Spacer(),
                                     if (_superviseFlow && _canSupervise && inv['supervised_at'] == null && inv['is_voided'] != true) ...[
                                       InkWell(
