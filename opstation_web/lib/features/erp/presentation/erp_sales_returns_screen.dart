@@ -16,6 +16,7 @@ import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../services/voucher_prefix.dart';
 import '../../../core/widgets/voucher_filter_pill.dart';
+import '../widgets/remarks_field.dart';
 
 /// Sales Return Note (SRN) — Intent only, like SO.
 /// Items: Product | UOM | Qty ONLY. No prices, no stock movement.
@@ -83,30 +84,32 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
     return r.isEmpty ? null : r;
   }
 
+  /// Autosaved remark: the note, and any return invoice made from it that is still open.
+  Future<void> _autoSaveRemarks(String? text) async {
+    final id = _detail['id'] as String?;
+    if (id == null) return;
+    final db = Supabase.instance.client;
+    await db.from('sales_returns').update({'remarks': text}).eq('id', id);
+    _detail['remarks'] = text;
+    try { await db.from('sales_return_invoices').update({'remarks': text}).eq('srn_id', id).eq('is_locked', false); } catch (_) {}
+  }
+
   Widget _remarksCard() {
     final shown = ((_detail['remarks'] as String?) ?? '').trim();
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Expanded(child: Text('Remarks', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
-          if (_canEditRemarks)
-            TextButton.icon(
-              onPressed: _remarksSaving ? null : () => _saveRemarks(),
-              icon: _remarksSaving
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.save_outlined, size: 15),
-              label: const Text('Save'),
-            ),
-        ]),
+        const Text('Remarks', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         if (_canEditRemarks)
-          TextField(
-            controller: _remarksCtrl,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Remarks (shown on the printed note)'),
+          RemarksField(
+            key: ValueKey('srn-remarks-${_detail['id']}'),
+            orgId: _orgId ?? '',
+            initial: (_detail['remarks'] as String?) ?? '',
+            hint: 'Remarks (saved as you type, copied to the return invoice)',
+            onChanged: (v) => _remarksCtrl.text = v,
+            onSave: _autoSaveRemarks,
           )
         else
           Text(shown.isEmpty ? '—' : shown, style: const TextStyle(fontSize: 13)),
@@ -585,6 +588,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
         'voucher_number': vNum, 'voucher_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
         'srn_id': srnId, 'customer_id': _detail['customer_id'],
         'subtotal': 0, 'discount_total': 0, 'grand_total': 0,
+        'remarks': ((_detail['remarks'] as String?) ?? '').trim().isEmpty ? null : (_detail['remarks'] as String).trim(),
         'status': 'draft', 'is_locked': false, 'created_by': userId,
       });
       // Read the SRN lines fresh from the database (not the on-screen list) and

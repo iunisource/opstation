@@ -16,6 +16,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../services/voucher_prefix.dart';
+import '../widgets/remarks_field.dart';
 
 /// Sales Return Invoice (SRI) — Stage 2 of sales return flow.
 /// Created from a confirmed SRN. User sets price + discount per item.
@@ -402,7 +403,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
     if (orgId == null || branchId == null) { _showSnack('Select a branch first'); return; }
     try {
       final srns = await Supabase.instance.client.from('sales_returns')
-          .select('id,voucher_number,voucher_date,customer_id,customers(shop_name)')
+          .select('id,voucher_number,voucher_date,customer_id,remarks,customers(shop_name)')
           .eq('org_id', orgId).eq('branch_id', branchId)
           .eq('is_locked', true).neq('status', 'invoiced')
           .order('voucher_date', ascending: false);
@@ -435,6 +436,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
         'voucher_number': vNum, 'voucher_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
         'srn_id': srn['id'], 'customer_id': srn['customer_id'],
         'subtotal': 0, 'discount_total': 0, 'grand_total': 0,
+        'remarks': ((srn['remarks'] as String?) ?? '').trim().isEmpty ? null : (srn['remarks'] as String).trim(),
         'status': 'draft', 'is_locked': false, 'created_by': ref.read(currentUserProvider)?.id,
       });
       // All lines in ONE insert: either every SRN line lands on the SRI or none
@@ -965,7 +967,8 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
               const Icon(Icons.notes, size: 16, color: AppTheme.textSecondary),
               const SizedBox(width: 6),
               Expanded(child: Text(_reasonRequired ? 'Reason for return *' : 'Remarks', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
-              if (_canEditRemarks)
+              // Manual Save only for the one-time reason on an issued invoice; everything else saves as you type.
+              if (_canEditRemarks && !_isDraft && _isLocked)
                 TextButton.icon(
                   onPressed: _remarksSaving ? null : () => _saveRemarks(),
                   icon: _remarksSaving
@@ -975,7 +978,20 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
                 ),
             ]),
             const SizedBox(height: 6),
-            if (_canEditRemarks)
+            if (_canEditRemarks && (_isDraft || !_isLocked))
+              RemarksField(
+                key: ValueKey('sri-remarks-${_detail['id']}'),
+                orgId: _orgId ?? '',
+                initial: (_detail['remarks'] as String?) ?? '',
+                hint: _reasonRequired ? 'Reason for the return (required) — saved as you type; shown on the print and in the customer ledger' : 'Remarks — saved as you type; shown on the print and in the customer ledger',
+                onChanged: (v) => _remarksCtrl.text = v,
+                onSave: (t) async {
+                  await Supabase.instance.client.from('sales_return_invoices')
+                      .update({'remarks': t, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', _detail['id']);
+                  _detail['remarks'] = t;
+                },
+              )
+            else if (_canEditRemarks)
               TextField(
                 controller: _remarksCtrl,
                 minLines: 1, maxLines: 3,

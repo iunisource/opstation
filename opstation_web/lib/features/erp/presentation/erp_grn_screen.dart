@@ -25,6 +25,7 @@ import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../../../core/widgets/adaptive_header_row.dart';
 import '../services/voucher_prefix.dart';
+import '../widgets/remarks_field.dart';
 import '../../../core/widgets/product_picker.dart';
 
 /// GRN — Goods Receipt Note.
@@ -308,6 +309,18 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
         }),
       ]),
     );
+  }
+
+  /// Autosaved remark; invoices of this GRN that are still open follow it when the chain copies remarks.
+  Future<void> _autoSaveRemarks(String? text) async {
+    final id = _detail['id'] as String?;
+    if (id == null) return;
+    final db = Supabase.instance.client;
+    await db.from('purchase_grns').update({'remarks': text}).eq('id', id);
+    _detail['remarks'] = text ?? '';
+    if (_detail['copy_remarks'] == true) {
+      try { await db.from('purchase_invoices').update({'remarks': text}).eq('grn_id', id).eq('is_locked', false); } catch (_) {}
+    }
   }
 
   Future<void> _saveRemarks() async {
@@ -1196,17 +1209,20 @@ class _ErpGrnScreenState extends ConsumerState<ErpGrnScreen> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.sticky_note_2_outlined, size: 16, color: AppTheme.textSecondary),
-              const SizedBox(width: 6),
-              const Text('Remarks', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              const Spacer(),
-              TextButton.icon(onPressed: _saveRemarks, icon: const Icon(Icons.save_outlined, size: 15), label: const Text('Save', style: TextStyle(fontSize: 12))),
+            const Row(children: [
+              Icon(Icons.sticky_note_2_outlined, size: 16, color: AppTheme.textSecondary),
+              SizedBox(width: 6),
+              Text('Remarks', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             ]),
-            TextField(
-              controller: _remarksCtrl,
-              minLines: 1, maxLines: 3,
-              decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Remarks (shown in the Inventory Ledger)'),
+            const SizedBox(height: 6),
+            RemarksField(
+              key: ValueKey('grn-remarks-${_detail['id']}'),
+              orgId: _orgId ?? '',
+              initial: (_detail['remarks'] as String?) ?? '',
+              enabled: !_isVoided,
+              hint: 'Remarks (saved as you type; shown in the Inventory Ledger)',
+              onChanged: (v) => _remarksCtrl.text = v,
+              onSave: _autoSaveRemarks,
             ),
           ]),
         ),

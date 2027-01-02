@@ -19,6 +19,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../services/voucher_prefix.dart';
+import '../widgets/remarks_field.dart';
 
 /// Purchase Invoice (PI) — Stage 3 of purchase flow.
 /// Created from a saved GRN. User enters unit cost + discount per line.
@@ -1002,15 +1003,19 @@ class _ErpPurchaseInvoicesScreenState extends ConsumerState<ErpPurchaseInvoicesS
               ),
               style: const TextStyle(fontSize: 13),
             );
-            final remarksField = TextField(
-              controller: _remarksCtrl,
-              decoration: InputDecoration(
-                labelText: 'Remarks (optional)',
-                hintText: 'Carried from the PO when enabled; shown in the supplier ledger',
-                isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              style: const TextStyle(fontSize: 13),
+            final remarksField = RemarksField(
+              key: ValueKey('pi-remarks-${_detail['id']}'),
+              orgId: _orgId ?? '',
+              initial: _remarksCtrl.text,
+              hint: 'Remarks (optional) — carried from the PO/GRN when enabled; saved as you type; shown in the supplier ledger',
+              onChanged: (v) => _remarksCtrl.text = v,
+              onSave: (t) async {
+                // A brand-new invoice has no record yet: its remarks are saved with the invoice.
+                final id = _detail['id'] as String?;
+                if (id == null || _isLocked) return;
+                await Supabase.instance.client.from('purchase_invoices').update({'remarks': t}).eq('id', id);
+                _detail['remarks'] = t ?? '';
+              },
             );
             if (context.isMobile) {
               return Column(children: [

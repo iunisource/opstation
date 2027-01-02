@@ -28,6 +28,10 @@ class DoListFilter {
     return true;
   }
 
+  /// Voided with a reason that no admin has looked at yet (voids made before this existed carry no reason and are not flagged).
+  static bool needsReview(Map<String, dynamic> o) =>
+      o['is_voided'] == true && o['void_reason'] != null && o['void_reviewed_at'] == null;
+
   /// A voided DO keeps its old status (usually 'saved') and is marked is_voided, so it is told apart here.
   static bool isVoided(Map<String, dynamic> o) => o['is_voided'] == true || o['status'] == 'cancelled';
 
@@ -51,6 +55,7 @@ class DoListFilter {
     if (pill == 'all') return true;
     if (pill == 'voided') return isVoided(o);
     if (pill == 'draft') return isDraft(o);
+    if (pill == 'review') return needsReview(o);
     if (pill == 'saved') return !isVoided(o) && !isDraft(o) && (o['status'] ?? 'saved') == 'saved';
     return !isVoided(o) && o['status'] == pill; // voided DOs no longer count under Partial / Invoiced
   }

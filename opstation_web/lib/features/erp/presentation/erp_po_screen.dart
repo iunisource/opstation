@@ -23,6 +23,7 @@ import 'package:opstation_web/core/widgets/branch_empty_hint.dart';
 import 'package:opstation_web/core/widgets/voucher_sort.dart';
 import '../../../core/format/time_format.dart';
 import '../services/voucher_prefix.dart';
+import '../widgets/remarks_field.dart';
 
 class ErpPurchaseScreen extends ConsumerStatefulWidget {
   const ErpPurchaseScreen({super.key, this.focusId, this.seedProductId, this.seedQty, this.seedBranchId});
@@ -1291,6 +1292,21 @@ class _ErpPurchaseScreenState extends ConsumerState<ErpPurchaseScreen> {
     return (base == null || base.isEmpty) ? line : '$base\n$line';
   }
 
+  /// Autosaved remark. When "Copy to next vouchers" is on, GRNs and invoices of this PO that are still
+  /// open follow it (same as the sales flow, where the order's remark follows the DO and invoice).
+  Future<void> _autoSaveRemarks(String? text) async {
+    final id = _detail['id'] as String?;
+    if (id == null) return;
+    final db = Supabase.instance.client;
+    await db.from('purchase_orders').update({'remarks': text, 'copy_remarks': _copyRemarks}).eq('id', id);
+    _detail['remarks'] = text ?? '';
+    _detail['copy_remarks'] = _copyRemarks;
+    if (_copyRemarks) {
+      try { await db.from('purchase_grns').update({'remarks': text}).eq('po_id', id).eq('is_locked', false); } catch (_) {}
+      try { await db.from('purchase_invoices').update({'remarks': text}).eq('po_id', id).eq('is_locked', false); } catch (_) {}
+    }
+  }
+
   Future<void> _saveRemarks() async {
     final id = _detail['id'] as String?;
     if (id == null) return;
@@ -1750,23 +1766,25 @@ class _ErpPurchaseScreenState extends ConsumerState<ErpPurchaseScreen> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.sticky_note_2_outlined, size: 16, color: AppTheme.textSecondary),
-              const SizedBox(width: 6),
-              const Text('Remarks', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              const Spacer(),
-              TextButton.icon(onPressed: _isVoided ? null : _saveRemarks, icon: const Icon(Icons.save_outlined, size: 15), label: const Text('Save', style: TextStyle(fontSize: 12))),
+            const Row(children: [
+              Icon(Icons.sticky_note_2_outlined, size: 16, color: AppTheme.textSecondary),
+              SizedBox(width: 6),
+              Text('Remarks', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             ]),
-            TextField(
-              controller: _remarksCtrl,
-              readOnly: _isVoided,
-              minLines: 1, maxLines: 3,
-              decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Remarks (shown on the printed PO)'),
+            const SizedBox(height: 6),
+            RemarksField(
+              key: ValueKey('po-remarks-${_detail['id']}'),
+              orgId: _orgId ?? '',
+              initial: (_detail['remarks'] as String?) ?? '',
+              enabled: !_isVoided,
+              hint: 'Remarks (saved as you type; shown on the printed PO)',
+              onChanged: (v) => _remarksCtrl.text = v,
+              onSave: _autoSaveRemarks,
             ),
             const SizedBox(height: 4),
             Row(children: [
               Checkbox(value: _copyRemarks, visualDensity: VisualDensity.compact,
-                  onChanged: _isVoided ? null : (v) => setState(() => _copyRemarks = v ?? false)),
+                  onChanged: _isVoided ? null : (v) { setState(() => _copyRemarks = v ?? false); _autoSaveRemarks(_remarksCtrl.text.trim().isEmpty ? null : _remarksCtrl.text.trim()); }),
               const Expanded(child: Text('Copy to next vouchers (GRN & PI). Leave off to keep their remarks blank.', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
             ]),
           ]),

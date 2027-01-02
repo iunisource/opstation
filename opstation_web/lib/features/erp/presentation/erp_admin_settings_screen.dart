@@ -88,6 +88,7 @@ class _AdminToggle {
   final String subtitle;
   final _NumberField? number; // optional numeric companion
   final _TextSetting? text; // optional free-text companion
+  final List<_TextSetting> moreTexts; // further free-text companions
   final _BranchField? branch; // optional branch-picker companion
   final _UsersField? users; // optional user multi-select companion
   final _ChoiceField? choice; // optional one-of-several companion
@@ -95,7 +96,7 @@ class _AdminToggle {
   final bool defaultOn; // value used when no app_config row exists yet
   final bool companionWhenOff; // show the companion fields even while OFF
   const _AdminToggle(this.key, this.title, this.subtitle,
-      {this.number, this.text, this.branch, this.users, this.choice, this.moreChoices = const [], this.defaultOn = false,
+      {this.number, this.text, this.moreTexts = const [], this.branch, this.users, this.choice, this.moreChoices = const [], this.defaultOn = false,
       this.companionWhenOff = false});
 }
 
@@ -759,6 +760,17 @@ const List<_AdminToggle> _toggles = [
         'When OFF, a Sales Order shows quantities only.',
   ),
   _AdminToggle(
+    'org.so_save_prompt',
+    'Sales Order: show a message before an order is saved',
+    'When ON, confirming a Sales Order first shows your message with two buttons. The first button saves the order; the second returns to it. '
+        'Use it for a heads-up such as checking the rates, the customer or the delivery address. Leave the texts empty to use the defaults.',
+    text: _TextSetting('org.so_save_prompt_text', 'Message shown', hint: 'e.g. Please check the customer, rates and delivery address before saving.'),
+    moreTexts: [
+      _TextSetting('org.so_save_prompt_yes', 'First button (saves the order)', hint: 'Proceed'),
+      _TextSetting('org.so_save_prompt_no', 'Second button (goes back to the order)', hint: 'Go back'),
+    ],
+  ),
+  _AdminToggle(
     'org.si_aging_footer',
     'Sales Invoice print: customer aging and balance in the footer',
     'When ON, a printed Sales Invoice ends with the customer\'s aging grid (current, 1-30, 31-60, 61-90 and '
@@ -1390,6 +1402,7 @@ const List<_ToggleGroup> _toggleGroupsOrder = [
     'org.sri_supervise_flow',
     'org.si_print_choice',
     'org.si_aging_footer',
+    'org.so_save_prompt',
     'org.so_show_prices',
     'org.sri_reason_required',
     'org.customer_supervise_flow',
@@ -1592,6 +1605,7 @@ class _ErpAdminSettingsScreenState
       if (t.text != null) {
         _textCtrls[t.text!.key] = TextEditingController();
       }
+      for (final x in t.moreTexts) { _textCtrls[x.key] = TextEditingController(); }
     }
     // Start with every section collapsed — a clean overview the admin can
     // expand into, instead of one long wall of switches.
@@ -1691,6 +1705,10 @@ class _ErpAdminSettingsScreenState
             if (stored != null && stored.trim().isNotEmpty) {
               _numCtrls[n.key]!.text = stored.trim();
             }
+          }
+          for (final x in t.moreTexts) {
+            final sv = cfg[x.key];
+            if (sv != null) _textCtrls[x.key]!.text = sv;
           }
           final tx = t.text;
           if (tx != null) {
@@ -2423,7 +2441,7 @@ class _ErpAdminSettingsScreenState
   Widget _toggleCard(_AdminToggle t) {
     final on = _values[t.key] ?? false;
     final hasCompanion =
-        (on || t.companionWhenOff) && (t.number != null || t.text != null || t.branch != null || t.users != null || t.choice != null || t.moreChoices.isNotEmpty);
+        (on || t.companionWhenOff) && (t.number != null || t.text != null || t.moreTexts.isNotEmpty || t.branch != null || t.users != null || t.choice != null || t.moreChoices.isNotEmpty);
     return Container(
       decoration: BoxDecoration(
         color: on ? AppTheme.primary.withOpacity(0.045) : Colors.white,
@@ -2481,6 +2499,7 @@ class _ErpAdminSettingsScreenState
             const SizedBox(height: 12),
             if (t.number != null) _numberRow(t.number!),
             if (t.text != null) _textRow(t.text!),
+            for (final x in t.moreTexts) _textRow(x),
             if (t.branch != null) _branchRow(t.branch!),
             if (t.users != null) _usersRow(t.users!),
             if (t.choice != null) _choiceRow(t.choice!),

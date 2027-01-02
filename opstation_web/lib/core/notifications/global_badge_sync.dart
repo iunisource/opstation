@@ -51,6 +51,8 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     'purchase_invoices', // piReviewPendingProvider
     'purchase_return_invoices', // priReviewPendingProvider
     'sales_invoices', // siReviewPendingProvider + siSupervisePendingProvider
+    'sales_orders', // soShortCloseReviewPendingProvider
+    'delivery_orders', // doVoidReviewPendingProvider (+ doSupervisePendingProvider)
     'sales_return_invoices', // sriSupervisePendingProvider
     'purchase_grns', // grnPendingInvoiceCountProvider + grnSupervisePendingProvider
     'purchase_orders', // poPendingApprovalCountProvider
@@ -271,6 +273,8 @@ class _GlobalBadgeSyncState extends ConsumerState<GlobalBadgeSync> {
     ref.invalidate(priReviewPendingProvider);
     ref.invalidate(siReviewPendingProvider);
     ref.invalidate(siSupervisePendingProvider);
+    ref.invalidate(soShortCloseReviewPendingProvider);
+    ref.invalidate(doVoidReviewPendingProvider);
     ref.invalidate(sriSupervisePendingProvider);
     ref.invalidate(piSupervisePendingProvider);
     ref.invalidate(grnPendingInvoiceCountProvider);

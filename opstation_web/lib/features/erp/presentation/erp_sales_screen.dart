@@ -1663,6 +1663,36 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
 
+  /// Admin toggle org.so_save_prompt: a message with two buttons before the order is saved.
+  /// The first button carries on and saves; the second returns to the order.
+  Future<bool> _confirmSavePrompt() async {
+    final orgId = _orgId;
+    if (orgId == null) return true;
+    String msg = '', yes = '', no = '';
+    try {
+      final rows = await Supabase.instance.client.from('app_config').select('key,value,branch_id')
+          .eq('org_id', orgId)
+          .inFilter('key', ['org.so_save_prompt', 'org.so_save_prompt_text', 'org.so_save_prompt_yes', 'org.so_save_prompt_no']);
+      final m = <String, String>{};
+      for (final r in rows as List) {
+        final b = r['branch_id'];
+        if (b == null || '$b'.isEmpty) m['${r['key']}'] = '${r['value'] ?? ''}'.trim();
+      }
+      if (m['org.so_save_prompt'] != 'true') return true;
+      msg = m['org.so_save_prompt_text'] ?? '';
+      yes = m['org.so_save_prompt_yes'] ?? '';
+      no = m['org.so_save_prompt_no'] ?? '';
+    } catch (_) { return true; } // never block saving because the setting could not be read
+    final ok = await showDialog<bool>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+      content: SizedBox(width: 380, child: Text(msg.isEmpty ? 'Please check the order before saving.' : msg, style: const TextStyle(fontSize: 14))),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(false), child: Text(no.isEmpty ? 'Go back' : no)),
+        ElevatedButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(true), child: Text(yes.isEmpty ? 'Proceed' : yes)),
+      ],
+    ));
+    return ok == true;
+  }
+
   Future<void> _confirmOrder() async {
     if (_items.isEmpty) { _showSnack('Add items first'); return; }
     // A confirmed SO flows SO → DO → SI, and the SI posts to AR against
@@ -1675,6 +1705,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
       _showSnack('Select a customer before confirming');
       return;
     }
+    if (!await _confirmSavePrompt()) return;
     SavingOverlay.show(context, label: 'Confirming…');
     try {
       await Supabase.instance.client.from('sales_orders').update({
@@ -1741,9 +1772,102 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
   }
 
+  // ── Short close ────────────────────────────────────────────────────────────
+  // The customer will not take the rest of the order. Unlike Cancel (nothing delivered yet), this closes
+  // an order that is partly delivered: the undelivered quantity is dropped and the order shows as delivered.
+  // It happens at once, and lands in the admin's "Flagged for review" list. No stock or accounting effect.
+  double get _undeliveredQty {
+    var t = 0.0;
+    for (final it in _items) {
+      final q = (it['quantity'] as num?)?.toDouble() ?? 0;
+      final d = (it['qty_delivered'] as num?)?.toDouble() ?? 0;
+      if (q > d) t += q - d;
+    }
+    return t;
+  }
+
+  bool get _canShortClose =>
+      _detail['short_closed_at'] == null && _detail['status'] == 'partially_delivered' && _undeliveredQty > 0;
+
+  String _qtyTxt(double q) => q % 1 == 0 ? q.toStringAsFixed(0) : q.toStringAsFixed(2);
+
+  Future<void> _shortCloseSo() async {
+    final out = _undeliveredQty;
+    if (out <= 0) { _showSnack('Nothing left to deliver on this order.'); return; }
+    final reasonCtrl = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Close the remaining quantity?'),
+      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${_qtyTxt(out)} unit(s) not yet delivered will be dropped and ${_detail['voucher_number']} will show as delivered. '
+            'Stock and accounts are not affected. An admin will see this order in the review list.'),
+        const SizedBox(height: 12),
+        TextField(controller: reasonCtrl, minLines: 1, maxLines: 3,
+            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'Reason (optional)')),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(false), child: const Text('Cancel')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.orange.shade800),
+            onPressed: () => Navigator.of(context, rootNavigator: true).pop(true), child: const Text('Close remaining')),
+      ],
+    ));
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (ok != true) return;
+    try {
+      final now = DateTime.now().toUtc().toIso8601String();
+      await Supabase.instance.client.from('sales_orders').update({
+        'status': 'delivered',
+        'short_closed_at': now,
+        'short_closed_by': ref.read(currentUserProvider)?.id,
+        'short_close_reason': reason.isEmpty ? null : reason,
+        'short_close_reviewed_at': null, 'short_close_reviewed_by': null,
+        'updated_at': now,
+      }).eq('id', _detail['id']);
+      await _logAudit(_detail['id'] as String, 'SO', 'short_closed',
+          'Short-closed: ${_qtyTxt(out)} undelivered unit(s) dropped${reason.isEmpty ? '' : ' -- $reason'}');
+      _showSnack('Order closed. The remaining quantity is dropped and flagged for admin review.');
+      ref.invalidate(soShortCloseReviewPendingProvider);
+      await _loadList();
+      _loadDetail(_detail['id'] as String);
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  Future<void> _markShortCloseReviewed() async {
+    try {
+      await Supabase.instance.client.from('sales_orders').update({
+        'short_close_reviewed_at': DateTime.now().toUtc().toIso8601String(),
+        'short_close_reviewed_by': ref.read(currentUserProvider)?.id,
+      }).eq('id', _detail['id']);
+      await _logAudit(_detail['id'] as String, 'SO', 'short_close_reviewed', 'Short close reviewed by admin');
+      ref.invalidate(soShortCloseReviewPendingProvider);
+      await _loadList();
+      _loadDetail(_detail['id'] as String);
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  Widget _shortCloseBanner() {
+    final reviewed = _detail['short_close_reviewed_at'] != null;
+    final reason = ((_detail['short_close_reason'] as String?) ?? '').trim();
+    String when = '';
+    try { when = DateFormat(orgTime('d MMM yyyy HH:mm')).format(DateTime.parse(_detail['short_closed_at'] as String).toLocal()); } catch (_) {}
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFFDBA74))),
+      child: Row(children: [
+        Icon(reviewed ? Icons.check_circle_outline : Icons.flag_outlined, size: 18, color: reviewed ? AppTheme.success : Colors.orange.shade800),
+        const SizedBox(width: 8),
+        Expanded(child: Text(
+          'Short closed on $when${reason.isEmpty ? '' : ' -- $reason'}. ${reviewed ? 'Reviewed by admin.' : 'Waiting for admin review.'}',
+          style: const TextStyle(fontSize: 12.5))),
+        if (!reviewed && _isAdmin) TextButton(onPressed: _markShortCloseReviewed, child: const Text('Mark reviewed')),
+      ]),
+    );
+  }
+
   List<Map<String, dynamic>> get _filteredOrders {
     return _orders.where((o) {
-      final matchStatus = _statusFilter == 'all' || o['status'] == _statusFilter;
+      final matchStatus = _statusFilter == 'all' || (_statusFilter == 'review' ? _soNeedsReview(o) : o['status'] == _statusFilter);
       final matchSearch = matchesQuery('${o['voucher_number'] ?? ''} ${o['customers']?['shop_name'] ?? ''}', _search);
       return matchStatus && matchSearch;
     }).toList();
@@ -1799,7 +1923,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final f in const [['all', 'All'], ['draft', 'Draft'], ['confirmed', 'Confirmed'], ['partially_delivered', 'Partial'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']])
+                    for (final f in [['all', 'All'], ['draft', 'Draft'], ['confirmed', 'Confirmed'], ['partially_delivered', 'Partial'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], if (_isAdmin) ['review', 'Flagged for review']])
                       _soFilterChip(f[0], f[1]),
                   ]),
                 )
@@ -1807,13 +1931,14 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                 SizedBox(width: double.infinity, child: DropdownButtonFormField<String>(
                   value: _statusFilter,
                   decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-                  items: const [
+                  items: [
                     DropdownMenuItem(value: 'all', child: Text('All Status', style: TextStyle(fontSize: 12))),
                     DropdownMenuItem(value: 'draft', child: Text('Draft', style: TextStyle(fontSize: 12))),
                     DropdownMenuItem(value: 'confirmed', child: Text('Confirmed', style: TextStyle(fontSize: 12))),
                     DropdownMenuItem(value: 'partially_delivered', child: Text('Partial', style: TextStyle(fontSize: 12))),
                     DropdownMenuItem(value: 'delivered', child: Text('Delivered', style: TextStyle(fontSize: 12))),
                     DropdownMenuItem(value: 'cancelled', child: Text('Cancelled', style: TextStyle(fontSize: 12))),
+                    if (_isAdmin) DropdownMenuItem(value: 'review', child: Text('Flagged for review', style: TextStyle(fontSize: 12))),
                   ],
                   onChanged: (v) => setState(() => _statusFilter = v ?? 'all'),
                 )),
@@ -1880,9 +2005,12 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
     );
   }
 
+  /// A short-closed order that no admin has looked at yet.
+  bool _soNeedsReview(Map o) => o['short_closed_at'] != null && o['short_close_reviewed_at'] == null;
+
   Widget _soFilterChip(String value, String label) {
     final active = _statusFilter == value;
-    final count = value == 'all' ? _orders.length : _orders.where((o) => o['status'] == value).length;
+    final count = value == 'all' ? _orders.length : value == 'review' ? _orders.where(_soNeedsReview).length : _orders.where((o) => o['status'] == value).length;
     return GestureDetector(
       onTap: () => setState(() => _statusFilter = value),
       child: Container(
@@ -2017,6 +2145,10 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
             OutlinedButton(onPressed: _cancelOrder, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger), child: const Text('Cancel')),
             const SizedBox(width: 8),
           ],
+          if (_canShortClose) ...[
+            OutlinedButton(onPressed: _shortCloseSo, style: OutlinedButton.styleFrom(foregroundColor: Colors.orange.shade800), child: const Text('Short close')),
+            const SizedBox(width: 8),
+          ],
           if (!_isDraft && !isLocked && !_hasDo && status != 'cancelled') ...[
             OutlinedButton(onPressed: _cancelOrder, style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger), child: const Text('Cancel')),
             const SizedBox(width: 8),
@@ -2088,6 +2220,7 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
         child: SingleChildScrollView(
           padding: EdgeInsets.all(context.isMobile ? 12 : 24),
           child: ErpLook.columns(children: [
+            if (_detail['short_closed_at'] != null) _shortCloseBanner(),
             // ── Header Fields ───────────────────────────────────
             Container(
               padding: const EdgeInsets.all(16),
@@ -2893,6 +3026,34 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     }
   }
 
+  Future<void> _markVoidReviewed() async {
+    try {
+      await Supabase.instance.client.from('delivery_orders').update({
+        'void_reviewed_at': DateTime.now().toUtc().toIso8601String(),
+        'void_reviewed_by': ref.read(currentUserProvider)?.id,
+      }).eq('id', _detail['id']);
+      await _logAudit(_detail['id'] as String, 'DO', 'void_reviewed', 'Void reviewed by admin');
+      ref.invalidate(doVoidReviewPendingProvider);
+      await _loadList();
+      await _loadDetail(_detail['id'] as String);
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  Widget _voidReviewBanner() {
+    final reviewed = _detail['void_reviewed_at'] != null;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFFCA5A5))),
+      child: Row(children: [
+        Icon(reviewed ? Icons.check_circle_outline : Icons.flag_outlined, size: 18, color: reviewed ? AppTheme.success : AppTheme.danger),
+        const SizedBox(width: 8),
+        Expanded(child: Text('Voided: ${_detail['void_reason']}. ${reviewed ? 'Reviewed by admin.' : 'Waiting for admin review.'}', style: const TextStyle(fontSize: 12.5))),
+        if (!reviewed && _isAdmin) TextButton(onPressed: _markVoidReviewed, child: const Text('Mark reviewed')),
+      ]),
+    );
+  }
+
   Future<void> _deleteDO() async {
     // Cascade check: a non-voided SI for this DO blocks deletion
     try {
@@ -2904,16 +3065,25 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       }
     } catch (e) { _showSnack(friendlyError('Could not check', e)); return; }
 
-    final confirm = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+    final reasonCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
       title: const Text('Void Delivery Order?'),
-      content: Text('Void ${_detail['voucher_number']}? Stock will be added back and the delivery\'s accounting reversed. An audit trail is kept; this cannot be undone.'),
+      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Void ${_detail['voucher_number']}? Stock will be added back and the delivery\'s accounting reversed. An audit trail is kept; this cannot be undone. '
+            'The void is flagged for admin review.'),
+        const SizedBox(height: 12),
+        TextField(controller: reasonCtrl, autofocus: true, minLines: 1, maxLines: 3, onChanged: (_) => setD(() {}),
+            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), labelText: 'Reason for voiding (required)')),
+      ])),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop(false), child: const Text('Keep')),
+        TextButton(onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(false), child: const Text('Keep')),
         ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
-            onPressed: () => Navigator.of(context, rootNavigator: true).pop(true), child: const Text('Void')),
+            onPressed: reasonCtrl.text.trim().isEmpty ? null : () => Navigator.of(ctx, rootNavigator: true).pop(true), child: const Text('Void')),
       ],
-    ));
-    if (confirm != true) return;
+    )));
+    final voidReason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (confirm != true || voidReason.isEmpty) return;
 
     final orgId = _orgId;
     final branchId = _detail['branch_id'] as String;
@@ -2942,7 +3112,15 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
       );
       if (bankErr != null) _showSnack('Bank # failed: $bankErr');
 
-      await _logAudit(_detail['id'] as String, 'DO', 'voided', 'Voucher $vNum voided -- GL & stock reversed');
+      await _logAudit(_detail['id'] as String, 'DO', 'voided', 'Voucher $vNum voided -- GL & stock reversed. Reason: $voidReason');
+      // Flag the void for the admin's review list (the void itself has already happened).
+      try {
+        await Supabase.instance.client.from('delivery_orders').update({
+          'void_reason': voidReason, 'void_by': userId,
+          'void_reviewed_at': null, 'void_reviewed_by': null,
+        }).eq('id', _detail['id']);
+      } catch (_) { _showSnack('Voided, but the reason could not be saved for review.'); }
+      ref.invalidate(doVoidReviewPendingProvider);
       _showSnack('Voided — stock and accounting reversed');
       await _loadList();
       await _loadDetail(_detail['id'] as String);
@@ -3957,13 +4135,14 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Wrap(spacing: 5, runSpacing: 6, children: [
-                    for (final p in const [
+                    for (final p in [
                       ('all', 'All', false),
                       ('draft', 'Draft', false),
                       ('saved', 'Invoice pending', true),
                       ('partially_delivered', 'Partial', true),
                       ('invoiced', 'Sent for Invoice', false),
                       ('voided', 'Voided', false),
+                      if (_isAdmin) ('review', 'Flagged for review', true),
                     ])
                       VoucherFilterPill(
                         label: p.$2,
@@ -4234,6 +4413,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
         child: SingleChildScrollView(
           padding: EdgeInsets.all(context.isMobile ? 12 : 24),
           child: ErpLook.columns(children: [
+            if (_detail['is_voided'] == true && _detail['void_reason'] != null) _voidReviewBanner(),
             // Linked SO info
             Container(
               padding: const EdgeInsets.all(14),

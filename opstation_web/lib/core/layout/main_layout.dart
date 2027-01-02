@@ -852,6 +852,41 @@ final siSupervisePendingProvider = FutureProvider<int>((ref) async {
   } catch (_) { return 0; }
 });
 
+// Admin review: sales orders that were short-closed and voided delivery orders that still wait for an
+// admin to look at them. Not blocking: the action has already happened. Admins only.
+bool _isAdminRole(WebUser? u) => u != null && (u.role == WebUserRole.admin || u.role == WebUserRole.masterAdmin || u.role == WebUserRole.superAdmin);
+
+final soShortCloseReviewPendingProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null || !_isAdminRole(user)) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
+  try {
+    var q = Supabase.instance.client.from('sales_orders').select('id')
+        .eq('org_id', user.orgId!)
+        .not('short_closed_at', 'is', null)
+        .filter('short_close_reviewed_at', 'is', null);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    return ((await q) as List).length;
+  } catch (_) { return 0; }
+});
+
+final doVoidReviewPendingProvider = FutureProvider<int>((ref) async {
+  await ref.watch(badgeGateProvider.future);
+  final user = await ref.watch(authControllerProvider.future);
+  if (user == null || user.orgId == null || !_isAdminRole(user)) return 0;
+  final branchId = ref.watch(selectedBranchProvider)?['id'] as String?;
+  try {
+    var q = Supabase.instance.client.from('delivery_orders').select('id')
+        .eq('org_id', user.orgId!)
+        .eq('is_voided', true)
+        .not('void_reason', 'is', null)
+        .filter('void_reviewed_at', 'is', null);
+    if (branchId != null) q = q.eq('branch_id', branchId);
+    return ((await q) as List).length;
+  } catch (_) { return 0; }
+});
+
 // Count of Delivery Orders still awaiting supervision (non-blocking review
 // layer), gated by org.do_supervise_flow. Drives the Delivery Orders menu badge.
 final doSupervisePendingProvider = FutureProvider<int>((ref) async {
@@ -1844,7 +1879,8 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
   final doRemarkPending = gate('/erp/delivery-orders', ref.watch(doRemarkPendingProvider).valueOrNull ?? 0);
   final piRemarkPending = gate('/erp/purchase-invoices', ref.watch(piRemarkPendingProvider).valueOrNull ?? 0);
   final siRemarkPending = gate('/erp/sales-invoices', ref.watch(siRemarkPendingProvider).valueOrNull ?? 0);
-  final doSupervisePending = gate('/erp/delivery-orders', ref.watch(doSupervisePendingProvider).valueOrNull ?? 0);
+  final doSupervisePending = gate('/erp/delivery-orders', (ref.watch(doSupervisePendingProvider).valueOrNull ?? 0) + (ref.watch(doVoidReviewPendingProvider).valueOrNull ?? 0));
+  final soReviewPending = gate('/erp/sales', ref.watch(soShortCloseReviewPendingProvider).valueOrNull ?? 0);
   final grnSupervisePending = gate('/erp/grn', (ref.watch(grnSupervisePendingProvider).valueOrNull ?? 0) +
       (ref.watch(grnRemarkPendingProvider).valueOrNull ?? 0));
   final customerSupervisePending = gate('/customers', ref.watch(customerSupervisePendingProvider).valueOrNull ?? 0);
@@ -1945,7 +1981,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
     final salesDocs = <Widget>[
       if (show('/customers')) _menuItem(context, 'Customers',             Icons.store_outlined,             '/customers',                 location, badge: customerSupervisePending),
       if (show('/erp/quotation')) _menuItem(context, 'Quotation',            Icons.request_quote_outlined,     '/erp/quotation',             location),
-      if (show('/erp/sales')) _menuItem(context, 'Sales Orders',         Icons.receipt_long_outlined,      '/erp/sales',                 location),
+      if (show('/erp/sales')) _menuItem(context, 'Sales Orders',         Icons.receipt_long_outlined,      '/erp/sales',                 location, badge: soReviewPending),
       if (show('/erp/pdf-import')) _menuItem(context, 'Import from PDF',     Icons.upload_file_outlined,       '/erp/pdf-import',            location),
       if (show('/erp/field-orders')) _menuItem(context, 'Field Orders',         Icons.tablet_android_outlined,    '/erp/field-orders',          location, badge: fieldOrdersPending),
       if (show('/erp/retailer-orders')) _menuItem(context, 'Retailer Orders',      Icons.storefront_outlined,        '/erp/retailer-orders',       location, badge: retailerOrdersPending),
@@ -2157,7 +2193,7 @@ List<Widget> _buildNavItems(BuildContext context, WidgetRef ref, WebUser? user, 
           ['/customers', '/erp/quotation', '/erp/sales', '/erp/pdf-import', '/erp/field-orders', '/erp/retailer-orders', '/erp/fulfillment', '/erp/delivery-orders', '/erp/sales-invoices', '/erp/schemes', '/erp/npl',
            '/erp/field-returns', '/erp/sales-returns', '/erp/sales-return-invoices', '/erp/sales-report', '/erp/sales-return-report', '/erp/dealer-incentive-report', '/erp/post-incentives', '/erp/incentive-schemes', '/erp/dispatch-summary', '/erp/schemes-report', '/erp/scheme-vouchers-report', '/erp/balance-alert-overrides',
            '/erp/customer-ledger', '/erp/customer-aging', '/erp/customer-balance-report', '/erp/sale-vs-recovery', '/erp/sample-issuance', '/erp/sample-report'],
-          _trimDividers(salesItems), badge: sampleOverdue + fieldOrdersPending + fieldReturnsPending + retailerOrdersPending + shopNewOrders + siReviewPending + customerSupervisePending + doRemarkPending + doSupervisePending + siSupervisePending + sriSupervisePending + siRemarkPending),
+          _trimDividers(salesItems), badge: soReviewPending + sampleOverdue + fieldOrdersPending + fieldReturnsPending + retailerOrdersPending + shopNewOrders + siReviewPending + customerSupervisePending + doRemarkPending + doSupervisePending + siSupervisePending + sriSupervisePending + siRemarkPending),
       if (_hasItems(posItems))
         _navMenu(context, 'POS', Icons.storefront_outlined, location,
           ['/erp/pos', '/erp/pos-catalog', '/erp/pos-config', '/erp/pos-customer-history', '/erp/pos-held-bills', '/erp/pos-expense-management', '/erp/promoters', '/erp/promoter-ledger'], _trimDividers(posItems)),

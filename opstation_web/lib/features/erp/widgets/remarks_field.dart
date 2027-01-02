@@ -23,9 +23,18 @@ class RemarkTemplates {
     return [];
   }
 
+  /// Any user of the organisation may save templates (they are shared by every screen user):
+  /// the database function checks org membership. Falls back to a direct write (admins) when the
+  /// function is not installed yet.
   static Future<void> save(String orgId, List<String> list) async {
-    await Supabase.instance.client.from('app_config').upsert(
-        {'key': key, 'value': jsonEncode(list), 'org_id': orgId}, onConflict: 'key,org_id,branch_id');
+    final db = Supabase.instance.client;
+    try {
+      await db.rpc('save_remark_templates', params: {'p_org_id': orgId, 'p_value': jsonEncode(list)});
+    } on PostgrestException catch (e) {
+      if (e.code != 'PGRST202' && e.code != '42883') rethrow; // function missing -> old path
+      await db.from('app_config').upsert(
+          {'key': key, 'value': jsonEncode(list), 'org_id': orgId}, onConflict: 'key,org_id,branch_id');
+    }
   }
 }
 
@@ -105,7 +114,7 @@ class _RemarksFieldState extends State<RemarksField> {
       await RemarkTemplates.save(widget.orgId, next);
       if (mounted) setState(() => _templates = next);
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Only an admin can add templates.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not save the template. Try again.')));
     }
   }
 

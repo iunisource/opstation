@@ -24,7 +24,7 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
   bool _loading = true;
   DateTime _from = DateTime.now().subtract(const Duration(days: 30));
   DateTime _to = DateTime.now();
-  String _view = 'customer'; // customer | product
+  String _view = 'register'; // register | customer | product (Register is the default view)
   String _branch = 'all';
   String _search = '';
   bool _filtersOpen = false; // phone view: filters are collapsed by default
@@ -351,13 +351,14 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
             columnWidths: {0: const pw.FlexColumnWidth(0.5), 1: const pw.FlexColumnWidth(6), 2: const pw.FlexColumnWidth(1.2)},
             cellHeight: 22,
           )),
-          pw.Container(
-            width: 150, height: 22.0 * (part.length + 1),
-            alignment: pw.Alignment.topCenter,
-            padding: const pw.EdgeInsets.only(top: 6),
-            decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
-            child: pw.Text('Received by', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-          ),
+          for (final who in const ['Warehouse incharge', 'Received by'])
+            pw.Container(
+              width: 95, height: 22.0 * (part.length + 1),
+              alignment: pw.Alignment.topCenter,
+              padding: const pw.EdgeInsets.only(top: 6),
+              decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
+              child: pw.Text(who, style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+            ),
         ]));
       }
     }
@@ -382,19 +383,19 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
     String fmtDate(String d) { final dt = DateTime.tryParse(d); return dt != null ? DateFormat('dd/MM/yyyy').format(dt) : d; }
 
     final headers = registerMode
-        ? ['#', 'DO No', 'Date', 'Party', 'Product', 'Qty', 'Received by']
+        ? ['#', 'DO No', 'Date', 'Party', 'Product', 'Qty', 'Warehouse incharge', 'Received by']
         : productMode
-            ? ['#', 'Product', 'SKU', 'UOM', 'Qty', 'FOC', 'Customers', 'Received by']
-            : ['#', 'Customer', 'Code', 'DOs', 'Products', 'Qty', 'FOC', 'Received by'];
+            ? ['#', 'Product', 'SKU', 'UOM', 'Qty', 'FOC', 'Customers', 'Warehouse incharge', 'Received by']
+            : ['#', 'Customer', 'Code', 'DOs', 'Products', 'Qty', 'FOC', 'Warehouse incharge', 'Received by'];
     final data = <List<String>>[];
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
       if (registerMode) {
-        data.add(['${i + 1}', '${r['voucher_number']}', fmtDate('${r['date']}'), '${r['party']}', '${r['product']}${r['foc'] == true ? ' (FOC)' : ''}', _qtyFmt.format(r['qty']), '']);
+        data.add(['${i + 1}', '${r['voucher_number']}', fmtDate('${r['date']}'), '${r['party']}', '${r['product']}${r['foc'] == true ? ' (FOC)' : ''}', _qtyFmt.format(r['qty']), '', '']);
       } else if (productMode) {
-        data.add(['${i + 1}', '${r['name']}', '${r['sku']}', '${r['uom']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '${r['custs']}', '']);
+        data.add(['${i + 1}', '${r['name']}', '${r['sku']}', '${r['uom']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '${r['custs']}', '', '']);
       } else {
-        data.add(['${i + 1}', '${r['name']}', '${r['code']}', '${r['dos']}', '${r['prods']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '']);
+        data.add(['${i + 1}', '${r['name']}', '${r['code']}', '${r['dos']}', '${r['prods']}', _qtyFmt.format(r['qty']), _qtyFmt.format(r['foc']), '', '']);
       }
     }
     final totalQty = rows.fold<double>(0, (s, r) => s + (r['qty'] as double));
@@ -402,10 +403,10 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
         ? rows.fold<double>(0, (s, r) => s + ((r['foc'] == true) ? (r['qty'] as double) : 0))
         : rows.fold<double>(0, (s, r) => s + (r['foc'] as double));
     final totalRow = registerMode
-        ? ['', 'Total', '', '', '', _qtyFmt.format(totalQty), '']
+        ? ['', 'Total', '', '', '', _qtyFmt.format(totalQty), '', '']
         : productMode
-            ? ['', 'Total', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), '', '']
-            : ['', 'Total', '', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), ''];
+            ? ['', 'Total', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), '', '', '']
+            : ['', 'Total', '', '', '', _qtyFmt.format(totalQty), _qtyFmt.format(totalFoc), '', ''];
 
     final List<pw.Widget> tableWidgets = registerMode
         ? _registerSections(rows, fmtDate)
@@ -427,10 +428,10 @@ class _ErpDispatchSummaryScreenState extends ConsumerState<ErpDispatchSummaryScr
           columnWidths: {
             for (var i = 0; i < headers.length; i++)
               i: pw.FlexColumnWidth((registerMode
-                  ? const [0.5, 1.7, 1.2, 3.0, 3.4, 1.0, 2.4]
+                  ? const [0.5, 1.7, 1.2, 3.0, 3.4, 1.0, 2.0, 2.0]
                   : productMode
-                      ? const [0.5, 3.5, 1.6, 0.8, 1.0, 0.8, 1.1, 2.4]
-                      : const [0.5, 3.5, 1.3, 0.8, 1.1, 1.0, 0.8, 2.4])[i]),
+                      ? const [0.5, 3.2, 1.6, 0.8, 1.0, 0.8, 1.1, 2.0, 2.0]
+                      : const [0.5, 3.2, 1.3, 0.8, 1.1, 1.0, 0.8, 2.0, 2.0])[i]),
           },
           cellHeight: 22,
         )
