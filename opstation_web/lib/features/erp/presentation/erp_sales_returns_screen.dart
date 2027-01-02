@@ -43,6 +43,13 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
   int _addRowKey = 0;
   final _addQtyCtrl = TextEditingController(text: '1');
   final _addQtyFocus = FocusNode();
+  // Free-of-cost (FOC) lines: goods the customer returns that were given free. They go back to
+  // stock at cost (like the outgoing FOC left at cost) and carry no invoice value.
+  String? _focProductId;
+  String? _focUomId;
+  final _focQtyCtrl = TextEditingController(text: '1');
+  final _focQtyFocus = FocusNode();
+  bool _focEnabled = false; // org.foc_enabled — the same toggle as the Sales Order
 
   // ── Remarks ────────────────────────────────────────────────────────────────
   // Free text about this Sales Return Note; printed on the note. Editable on a draft; admins can
@@ -106,7 +113,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
   }
 
   @override void initState() { super.initState(); _loadList(); _loadLookups(); }
-  @override void dispose() { _addQtyCtrl.dispose(); _addQtyFocus.dispose(); _remarksCtrl.dispose(); super.dispose(); }
+  @override void dispose() { _addQtyCtrl.dispose(); _addQtyFocus.dispose(); _focQtyCtrl.dispose(); _focQtyFocus.dispose(); _remarksCtrl.dispose(); super.dispose(); }
 
   String? get _orgId => ref.read(currentUserProvider)?.orgId;
   String? get _branchId => ref.read(selectedBranchProvider)?['id'] as String?;
@@ -141,6 +148,10 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
     try {
       final cfg = await client.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.srn_date_editable').maybeSingle();
       if (mounted) setState(() => _datesEditable = (cfg?['value'] as String?) == 'true');
+    } catch (_) {}
+    try {
+      final rows = await client.from('app_config').select('value').eq('org_id', orgId).eq('key', 'org.foc_enabled');
+      if (mounted) setState(() => _focEnabled = (rows as List).any((r) => (r['value'] as String?) == 'true'));
     } catch (_) {}
     _ensureCustomers();
   }
@@ -358,7 +369,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
 
   Future<void> _addItem() async {
     if (_addProductId == null || _addUomId == null) { _showSnack('Select product and UOM'); return; }
-    if (_items.any((i) => i['product_id'] == _addProductId)) { _showSnack('Already added'); return; }
+    if (_items.any((i) => i['product_id'] == _addProductId && i['is_foc'] != true)) { _showSnack('Already added'); return; }
     final qty = double.tryParse(_addQtyCtrl.text.trim()) ?? 0;
     if (qty <= 0) { _showSnack('Qty must be > 0'); return; }
     final prod = _products.firstWhere((p) => p['id'] == _addProductId, orElse: () => {});
@@ -378,6 +389,129 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
         _addProductId = null; _addUomId = null; _addQtyCtrl.text = '1'; _addRowKey++;
       });
     } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  // ── Free-of-cost lines ────────────────────────────────────────────────────
+  Future<bool> _pickFocProduct() async {
+    final p = await pickProduct(context, _products, title: 'Add free product');
+    if (p == null || p.isEmpty) return false;
+    setState(() {
+      _focProductId = p['id'] as String?;
+      _focUomId = p['base_uom_id'] as String?;
+      _focQtyCtrl.text = '1';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focQtyCtrl.selection = TextSelection(baseOffset: 0, extentOffset: _focQtyCtrl.text.length);
+      _focQtyFocus.requestFocus();
+    });
+    return true;
+  }
+
+  Future<void> _addFocItemAndPickNext() async {
+    final before = _items.length;
+    await _addFocItem();
+    if (!mounted || _items.length <= before) return;
+    await Future.delayed(const Duration(milliseconds: 50));
+    if (!mounted) return;
+    await _pickFocProduct();
+  }
+
+  Future<void> _addFocItem() async {
+    if (_focProductId == null || _focUomId == null) { _showSnack('Select product and UOM'); return; }
+    if (_items.any((i) => i['product_id'] == _focProductId && i['is_foc'] == true)) { _showSnack('Already added to the free items'); return; }
+    final qty = double.tryParse(_focQtyCtrl.text.trim()) ?? 0;
+    if (qty <= 0) { _showSnack('Qty must be > 0'); return; }
+    final prod = _products.firstWhere((p) => p['id'] == _focProductId, orElse: () => {});
+    final uom  = _uoms.firstWhere((u) => u['id'] == _focUomId, orElse: () => {});
+    final itemId = 'sri_${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await Supabase.instance.client.from('sales_return_items').insert({
+        'id': itemId, 'return_id': _detail['id'],
+        'product_id': _focProductId, 'uom_id': _focUomId,
+        'quantity': qty, 'unit_price': 0, 'discount': 0, 'line_total': 0,
+        'is_foc': true,
+      });
+      setState(() {
+        _items.add({'id': itemId, 'return_id': _detail['id'],
+          'product_id': _focProductId, 'uom_id': _focUomId, 'quantity': qty,
+          'unit_price': 0, 'discount': 0, 'line_total': 0, 'is_foc': true,
+          'products': {'name': prod['name'], 'sku': prod['sku']}, 'uoms': {'abbreviation': uom['abbreviation']}});
+        _focProductId = null; _focUomId = null; _focQtyCtrl.text = '1';
+      });
+    } catch (e) { _showSnack(friendlyError('That did not save', e)); }
+  }
+
+  Widget _focSection(bool narrow) {
+    final foc = _items.where((i) => i['is_foc'] == true).toList();
+    if (foc.isEmpty && !(_isDraft && _focEnabled)) return const SizedBox.shrink();
+    final hp = EdgeInsets.symmetric(horizontal: narrow ? 10 : 16, vertical: 8);
+    return Padding(padding: const EdgeInsets.only(top: 16), child: Container(
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.teal.withOpacity(0.45))),
+      child: Column(children: [
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16, vertical: 10),
+          decoration: BoxDecoration(color: Colors.teal.withOpacity(0.07), borderRadius: const BorderRadius.vertical(top: Radius.circular(8))),
+          child: Row(children: [
+            const Icon(Icons.card_giftcard, size: 16, color: Colors.teal),
+            const SizedBox(width: 6),
+            const Text('Free of Cost Items', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.teal)),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(color: Colors.teal.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
+              child: const Text('No invoice value', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.teal)),
+            ),
+          ]),
+        ),
+        const Divider(height: 1),
+        if (foc.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: Text('No free items — add below', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12))),
+        ...foc.map((it) {
+          final qty = (it['quantity'] as num?)?.toDouble() ?? 0;
+          return Padding(padding: hp, child: Row(children: [
+            Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(it['products']?['name'] as String? ?? '-', style: const TextStyle(fontSize: 13)),
+              if (it['products']?['sku'] != null) Text(it['products']!['sku'] as String, style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary)),
+            ])),
+            Expanded(flex: 2, child: Text(it['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
+            Expanded(flex: 2, child: Text(qty.toStringAsFixed(qty % 1 == 0 ? 0 : 2), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600))),
+            SizedBox(width: 44, child: _isDraft ? IconButton(icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.danger), onPressed: () => _deleteItem(it['id'] as String)) : null),
+          ]));
+        }),
+        if (_isDraft && _focEnabled) ...[
+          const Divider(height: 1),
+          Container(padding: hp,
+            child: Flex(direction: narrow ? Axis.vertical : Axis.horizontal, crossAxisAlignment: narrow ? CrossAxisAlignment.stretch : CrossAxisAlignment.center, children: [
+              _flexOrFull(narrow, 5, Builder(builder: (ctx) {
+                final sel = _focProductId == null ? null : _products.firstWhere((x) => x['id'] == _focProductId, orElse: () => <String, dynamic>{});
+                final name = (sel == null || sel.isEmpty) ? null : sel['name'] as String?;
+                return InkWell(
+                  onTap: _pickFocProduct,
+                  child: InputDecorator(
+                    decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10), border: OutlineInputBorder()),
+                    child: Row(children: [
+                      Expanded(child: Text(name ?? '+ Add free product', maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, color: name == null ? AppTheme.primary : Colors.black87))),
+                      const Icon(Icons.arrow_drop_down, size: 20, color: AppTheme.textSecondary),
+                    ]),
+                  ),
+                );
+              })),
+              if (narrow) const SizedBox(height: 8),
+              _addControls(narrow, [
+                Expanded(flex: 2, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: DropdownButtonFormField<String>(value: _focUomId, isDense: true, isExpanded: true,
+                    decoration: const InputDecoration(hintText: 'UOM', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6)),
+                    items: _uoms.map((u) => DropdownMenuItem<String>(value: u['id'] as String, child: Text(u['abbreviation'] as String? ?? '', style: const TextStyle(fontSize: 12)))).toList(),
+                    onChanged: (v) => setState(() => _focUomId = v)))),
+                Expanded(flex: 2, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: TextField(controller: _focQtyCtrl, focusNode: _focQtyFocus, decoration: const InputDecoration(hintText: 'Qty', isDense: true), textAlign: TextAlign.right,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.done, onSubmitted: (_) => _addFocItemAndPickNext()))),
+                SizedBox(width: 44, child: IconButton(icon: const Icon(Icons.add_circle, color: AppTheme.primary), tooltip: 'Add free item', onPressed: _addFocItem)),
+              ]),
+            ])),
+        ],
+      ]),
+    ));
   }
 
   Future<void> _deleteItem(String itemId) async {
@@ -467,8 +601,10 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
             'id': 'srii_${stamp}_${n++}',
             'invoice_id': invId, 'srn_item_id': si['id'],
             'product_id': si['product_id'], 'uom_id': si['uom_id'],
-            'quantity': si['quantity'], 'unit_price': priceMap[si['product_id']] ?? 0, 'discount': 0,
-            'line_total': ((si['quantity'] as num?)?.toDouble() ?? 0) * (priceMap[si['product_id']] ?? 0),
+            'quantity': si['quantity'],
+            'unit_price': si['is_foc'] == true ? 0 : (priceMap[si['product_id']] ?? 0), 'discount': 0,
+            'line_total': si['is_foc'] == true ? 0 : ((si['quantity'] as num?)?.toDouble() ?? 0) * (priceMap[si['product_id']] ?? 0),
+            if (si['is_foc'] == true) 'is_foc': true,
           },
       ];
       try {
@@ -569,11 +705,18 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
       customerPhone: cust?['phone'] as String?,
       salespersonName: _meta.salespersonName,
       remarks: _remarksForPrint,
-      lines: _items.map((it) => VoucherLine(
+      lines: _items.where((it) => it['is_foc'] != true).map((it) => VoucherLine(
         product: it['products']?['name'] as String? ?? '-',
         sku: it['products']?['sku'] as String?, uom: it['uoms']?['abbreviation'] as String?,
         qty: (it['quantity'] as num?)?.toDouble() ?? 0,
       )).toList(),
+      focLines: _items.any((it) => it['is_foc'] == true)
+          ? _items.where((it) => it['is_foc'] == true).map((it) => VoucherLine(
+              product: it['products']?['name'] as String? ?? '-',
+              sku: it['products']?['sku'] as String?, uom: it['uoms']?['abbreviation'] as String?,
+              qty: (it['quantity'] as num?)?.toDouble() ?? 0,
+            )).toList()
+          : null,
       preparedBy: _meta.preparedBy, footerNote: _meta.footerNote,
     );
   }
@@ -724,8 +867,8 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
                 SizedBox(width: 44),
               ])),
             const Divider(height: 1),
-            if (_items.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('No items — add below', style: TextStyle(color: AppTheme.textSecondary))),
-            ..._items.map((it) {
+            if (_items.where((i) => i['is_foc'] != true).isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('No items — add below', style: TextStyle(color: AppTheme.textSecondary))),
+            ..._items.where((i) => i['is_foc'] != true).map((it) {
               final qty = (it['quantity'] as num?)?.toDouble() ?? 0;
               return Padding(padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16, vertical: 8),
                 child: Row(children: [
@@ -772,6 +915,7 @@ class _ErpSalesReturnsScreenState extends ConsumerState<ErpSalesReturnsScreen> {
                 ])),
             ],
           ])),
+        _focSection(narrow),
         const SizedBox(height: 8),
         Align(alignment: Alignment.centerRight, child: Builder(builder: (_) {
           final totalQty = _items.fold<double>(0, (s, it) => s + ((it['quantity'] as num?)?.toDouble() ?? 0));

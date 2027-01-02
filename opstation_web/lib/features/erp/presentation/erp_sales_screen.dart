@@ -1795,13 +1795,11 @@ class _ErpSalesScreenState extends ConsumerState<ErpSalesScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (ErpLook.modern)
-                SizedBox(
-                  height: 30,
-                  child: ListView(scrollDirection: Axis.horizontal, children: [
-                    for (final f in const [['all', 'All'], ['draft', 'Draft'], ['confirmed', 'Confirmed'], ['partially_delivered', 'Partial'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']]) ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final f in const [['all', 'All'], ['draft', 'Draft'], ['confirmed', 'Confirmed'], ['partially_delivered', 'Partial'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']])
                       _soFilterChip(f[0], f[1]),
-                      const SizedBox(width: 6),
-                    ],
                   ]),
                 )
                 else
@@ -3962,7 +3960,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
                       ('draft', 'Draft', false),
                       ('saved', 'Invoice pending', true),
                       ('partially_delivered', 'Partial', true),
-                      ('invoiced', 'Invoiced', false),
+                      ('invoiced', 'Sent for Invoice', false),
                       ('voided', 'Voided', false),
                     ])
                       VoucherFilterPill(
@@ -4106,7 +4104,7 @@ class _ErpDeliveryOrdersScreenState extends ConsumerState<ErpDeliveryOrdersScree
     String joinNn(List<String?> p) => p.where((s) => s != null && s.trim().isNotEmpty && s != '-').join(' · ');
     final statusChildren = <Widget>[
       if (_deliveryFlow) ...[
-        _StatusChip(status: DoListFilter.isDraft(_detail) ? 'Draft' : (status == 'invoiced' ? 'Invoiced' : 'Invoice Pending'),
+        _StatusChip(status: DoListFilter.isDraft(_detail) ? 'Draft' : (status == 'invoiced' ? 'Sent for Invoice' : 'Invoice Pending'),
             color: DoListFilter.isDraft(_detail) ? Colors.blueGrey : (status == 'invoiced' ? AppTheme.success : Colors.orange)),
         if (_detail['delivered_at'] != null) const _StatusChip(status: 'Delivered', color: AppTheme.success),
       ] else
@@ -5769,21 +5767,16 @@ class _ErpSalesInvoicesScreenState extends ConsumerState<ErpSalesInvoicesScreen>
                 ),
                 const SizedBox(height: 8),
                 // Status filter chips
-                SizedBox(
-                  height: 30,
-                  child: ListView(scrollDirection: Axis.horizontal, children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(spacing: 6, runSpacing: 6, children: [
                     _siFilterChip('all', 'All'),
-                    const SizedBox(width: 6),
-                    _siFilterChip('draft', 'Draft'),
+                    _siFilterChip('draft', 'Pending'),
                     if (_reviewFlow) ...[
-                      const SizedBox(width: 6),
-                      _siFilterChip('under_review', 'Under Review'),
-                      const SizedBox(width: 6),
-                      _siFilterChip('rejected', 'Rejected'),
+                        _siFilterChip('under_review', 'Under Review'),
+                        _siFilterChip('rejected', 'Rejected'),
                     ],
-                    const SizedBox(width: 6),
                     _siFilterChip('posted', 'Posted'),
-                    const SizedBox(width: 6),
                     _siFilterChip('voided', 'Voided'),
                   ]),
                 ),

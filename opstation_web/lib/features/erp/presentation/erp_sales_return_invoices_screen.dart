@@ -448,8 +448,10 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
             'id': 'srii_${stamp}_${n++}',
             'invoice_id': invId, 'srn_item_id': si['id'],
             'product_id': si['product_id'], 'uom_id': si['uom_id'],
-            'quantity': si['quantity'], 'unit_price': priceMap[si['product_id']] ?? 0, 'discount': 0,
-            'line_total': ((si['quantity'] as num?)?.toDouble() ?? 0) * (priceMap[si['product_id']] ?? 0),
+            'quantity': si['quantity'],
+            'unit_price': si['is_foc'] == true ? 0 : (priceMap[si['product_id']] ?? 0), 'discount': 0,
+            'line_total': si['is_foc'] == true ? 0 : ((si['quantity'] as num?)?.toDouble() ?? 0) * (priceMap[si['product_id']] ?? 0),
+            if (si['is_foc'] == true) 'is_foc': true,
           },
       ];
       try {
@@ -512,11 +514,12 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
     // Only flush edited prices when this user is allowed to edit them —
     // otherwise the guard inside _saveItemPrice would snack once per line.
     if (_canEditPrices) {
-      for (final it in _items) {
+      for (final it in _items.where((i) => i['is_foc'] != true)) {
         await _saveItemPrice(it['id'] as String);
       }
     }
     for (final it in _items) {
+      if (it['is_foc'] == true) continue; // free goods carry no price
       final price = (it['unit_price'] as num?)?.toDouble() ?? 0;
       if (price <= 0) { _showSnack('Unit price for "${it['products']?['name'] ?? 'item'}" must be greater than 0'); return; }
     }
@@ -599,7 +602,10 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
       customerContact: cust?['contact_person'] as String?,
       customerPhone: cust?['phone'] as String?,
       salespersonName: _meta.salespersonName,
-      lines: _items.map((it) { final qty = (it['quantity'] as num?)?.toDouble() ?? 0; final price = (it['unit_price'] as num?)?.toDouble() ?? 0; final disc = (it['discount'] as num?)?.toDouble() ?? 0; final lt = (it['line_total'] as num?)?.toDouble() ?? qty * price * (1 - disc / 100); return VoucherLine(product: it['products']?['name'] as String? ?? '-', sku: it['products']?['sku'] as String?, uom: it['uoms']?['abbreviation'] as String?, qty: qty, unitPrice: price, discountPct: disc, lineTotal: lt); }).toList(),
+      focLines: _items.any((it) => it['is_foc'] == true)
+          ? _items.where((it) => it['is_foc'] == true).map((it) => VoucherLine(product: it['products']?['name'] as String? ?? '-', sku: it['products']?['sku'] as String?, uom: it['uoms']?['abbreviation'] as String?, qty: (it['quantity'] as num?)?.toDouble() ?? 0)).toList()
+          : null,
+      lines: _items.where((it) => it['is_foc'] != true).map((it) { final qty = (it['quantity'] as num?)?.toDouble() ?? 0; final price = (it['unit_price'] as num?)?.toDouble() ?? 0; final disc = (it['discount'] as num?)?.toDouble() ?? 0; final lt = (it['line_total'] as num?)?.toDouble() ?? qty * price * (1 - disc / 100); return VoucherLine(product: it['products']?['name'] as String? ?? '-', sku: it['products']?['sku'] as String?, uom: it['uoms']?['abbreviation'] as String?, qty: qty, unitPrice: price, discountPct: disc, lineTotal: lt); }).toList(),
       subtotal: (_detail['subtotal'] as num?)?.toDouble() ?? 0,
       discountTotal: (_detail['discount_total'] as num?)?.toDouble() ?? 0,
       grandTotal: (_detail['grand_total'] as num?)?.toDouble() ?? 0,
@@ -844,7 +850,7 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
               ])),
             const Divider(height: 1),
             if (_items.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('No items', style: TextStyle(color: AppTheme.textSecondary))),
-            ..._items.map((it) {
+            ..._items.where((i) => i['is_foc'] != true).map((it) {
               final id = it['id'] as String;
               final qty   = (it['quantity']   as num?)?.toDouble() ?? 0;
               final price = (it['unit_price'] as num?)?.toDouble() ?? 0;
@@ -892,6 +898,38 @@ class _ErpSalesReturnInvoicesScreenState extends ConsumerState<ErpSalesReturnInv
                 ]));
             }),
           ])),
+        if (_items.any((i) => i['is_foc'] == true)) ...[
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.teal.withOpacity(0.45))),
+            child: Column(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(color: Colors.teal.withOpacity(0.07), borderRadius: const BorderRadius.vertical(top: Radius.circular(8))),
+                child: Row(children: [
+                  const Icon(Icons.card_giftcard, size: 16, color: Colors.teal),
+                  const SizedBox(width: 6),
+                  const Text('Free of Cost Items', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.teal)),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(color: Colors.teal.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
+                    child: const Text('No invoice value · returned to stock at cost', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.teal)),
+                  ),
+                ]),
+              ),
+              const Divider(height: 1),
+              ..._items.where((i) => i['is_foc'] == true).map((it) {
+                final qty = (it['quantity'] as num?)?.toDouble() ?? 0;
+                return Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Row(children: [
+                  Expanded(flex: 5, child: Text(it['products']?['name'] as String? ?? '-', style: const TextStyle(fontSize: 13))),
+                  Expanded(flex: 2, child: Text(it['uoms']?['abbreviation'] as String? ?? '-', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary))),
+                  Expanded(flex: 2, child: Text(qty.toStringAsFixed(qty % 1 == 0 ? 0 : 2), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600))),
+                ]));
+              }),
+            ]),
+          ),
+        ],
         const SizedBox(height: 16),
         Align(alignment: Alignment.centerRight, child: Container(padding: const EdgeInsets.all(12), width: 280,
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppTheme.border)),

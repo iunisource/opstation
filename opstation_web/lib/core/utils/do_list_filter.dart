@@ -42,7 +42,7 @@ class DoListFilter {
     switch (o['status'] as String? ?? 'saved') {
       case 'saved': return 'Invoice pending';
       case 'partially_delivered': return 'Partial';
-      case 'invoiced': return 'Invoiced';
+      case 'invoiced': return 'Sent for Invoice';
       default: return '${o['status']}';
     }
   }
