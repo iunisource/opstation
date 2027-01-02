@@ -652,17 +652,22 @@ class VoucherPdf {
           ? pw.SizedBox.shrink()
           : pw.Padding(
               padding: const pw.EdgeInsets.only(bottom: 8),
-              child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-                pw.Text(orgName, style: pw.TextStyle(fontSize: 9, color: _muted)),
-                pw.Text('$voucherTypeLabel  $voucherNumber',
-                    style: pw.TextStyle(fontSize: 9, color: _muted, fontWeight: pw.FontWeight.bold)),
+              child: pw.Column(children: [
+                pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+                  pw.Text(orgName, style: pw.TextStyle(fontSize: 9.5, color: _muted)),
+                  pw.Text('$voucherTypeLabel  $voucherNumber  (continued)',
+                      style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+                ]),
+                pw.SizedBox(height: 4),
+                pw.Divider(height: 1, thickness: 0.6, color: PdfColors.grey500),
               ]),
             ),
       footer: (ctx) => pw.Padding(
         padding: const pw.EdgeInsets.only(top: 8),
         child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-          pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}',
-              style: pw.TextStyle(fontSize: 9, color: _muted)),
+          // The voucher reference sits on every page so a loose sheet can be matched to its voucher.
+          pw.Text('$voucherTypeLabel $voucherNumber   ·   Page ${ctx.pageNumber} of ${ctx.pagesCount}',
+              style: pw.TextStyle(fontSize: 9, color: _muted, fontWeight: pw.FontWeight.bold)),
           pw.Text('Generated ${DateFormat(orgTime('d MMM yyyy HH:mm')).format(DateTime.now())}',
               style: pw.TextStyle(fontSize: 9, color: _muted)),
         ]),
