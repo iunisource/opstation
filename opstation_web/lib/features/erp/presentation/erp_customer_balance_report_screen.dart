@@ -793,6 +793,8 @@ class _ErpCustomerBalanceReportScreenState
                           border: Border.all(color: AppTheme.border)),
                       child: Column(children: [
                         _tableHeader(),
+                        // Net total pinned right under the column headers (one slim row).
+                        if (_items.isNotEmpty && _items.last['type'] == 'grand') _buildItem(_items.last),
                         const Divider(height: 1),
                         Expanded(
                           child: ListView.builder(
